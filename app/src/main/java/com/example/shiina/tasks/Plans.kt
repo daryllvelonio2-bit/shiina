@@ -2,6 +2,8 @@ package com.example.shiina.tasks
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,12 +17,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,9 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.core.trigger.CatchUpPolicy
 import com.example.shiina.core.trigger.ConditionNotify
 import com.example.shiina.core.trigger.ConditionOutcome
@@ -41,6 +52,10 @@ import com.example.shiina.core.trigger.plansTimeline
 import com.example.shiina.core.trigger.PlanExecutionWindow
 import com.example.shiina.core.trigger.PlanRepeat
 import com.example.shiina.core.trigger.PlanValidationException
+import com.example.shiina.core.trigger.formatPlanClock
+import com.example.shiina.core.trigger.normalizedClockText
+import com.example.shiina.core.trigger.parsePlanEditorTime
+import com.example.shiina.core.trigger.planClockEntries
 import com.example.shiina.core.trigger.planValidationMessage
 import com.example.shiina.core.trigger.TriggerDefinition
 import com.example.shiina.core.trigger.TriggerSource
@@ -62,7 +77,12 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ShiinaIcons
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -93,8 +113,10 @@ internal fun askShiinaPlanPrompt(description: String): String =
  * - Repeat: Once / Interval(minutes) / Daily / Weekly(weekdays).
  * - Multiple clock times for Daily/Weekly (comma field + add-chip from a
  *   time text field; stored via `normalizedCalendarTimes` by core).
- * - First-run date/time text (`yyyy-MM-dd HH:mm`, core EDIT_TIME) + timezone
- *   text field with system-default prefill (no fake picker DB).
+ * - First-run date/time text (`yyyy-MM-dd HH:mm`, core EDIT_TIME) with an
+ *   IMP-099 Material3 date+time picker, and timezone text with a searchable
+ *   zone picker (system-default prefill). Manual typing stays possible in
+ *   every field as a fallback.
  * - Condition text + [ConditionNotify] (BecomesMet/EachTimeMet — the only two
  *   core behaviours) + cooldown minutes ("at most once per X").
  * - Execution window: Anytime / DeepSeekOffPeak / Custom(start–end, core
@@ -102,8 +124,9 @@ internal fun askShiinaPlanPrompt(description: String): String =
  * - Wait until idle, enabled, preauthorized call number (core-validated).
  * - Fixed reminder toggle (core `reminderText`; disables condition).
  *
- * Save calls [editedTrigger]; validation errors from core are shown verbatim
- * (enum name) instead of being swallowed. On success the definition is
+ * Save calls [editedTrigger]; validation errors from core are shown as
+ * plain English via [planValidationMessage] (never the raw enum name).
+ * On success the definition is
  * persisted via [PlanStore], the scheduler is re-armed, and [onSaved] fires.
  * This dialog never executes anything.
  */
@@ -144,6 +167,14 @@ fun PlanEditorDialog(
     var windowEnd by remember(initial) { mutableStateOf(initial.windowEnd) }
     var preauthorizedCall by remember(initial) { mutableStateOf(initial.preauthorizedCallNumber) }
     var error by remember { mutableStateOf<String?>(null) }
+    // IMP-099 pickers. The text fields above/below stay editable so manual
+    // typing (including "24:00" window ends) remains a fallback.
+    var showFirstAtPicker by remember { mutableStateOf(false) }
+    var showClockPicker by remember { mutableStateOf(false) }
+    var showWindowStartPicker by remember { mutableStateOf(false) }
+    var showWindowEndPicker by remember { mutableStateOf(false) }
+    var showZonePicker by remember { mutableStateOf(false) }
+    var showExecutionZonePicker by remember { mutableStateOf(false) }
     // New plans open on Ask Shiina (the 1-line primary entry); the manual
     // form is the "Set it myself" alternative. Editing/copying has no Ask
     // mode, so it always opens the form.
@@ -272,11 +303,15 @@ fun PlanEditorDialog(
                             Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
                             TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { showFirstAtPicker = true }) { Text("Pick date & time", color = c.accent) }
                         }
                         PlanRepeat.Interval -> {
                             Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
                             TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { showFirstAtPicker = true }) { Text("Pick date & time", color = c.accent) }
                             Spacer(Modifier.height(8.dp))
                             Text("Every (minutes)", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
@@ -304,6 +339,9 @@ fun PlanEditorDialog(
                             Text("Times (HH:mm, comma separated)", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
                             TaskTextField(clockText, { clockText = it }, "08:00, 12:30, 20:00")
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { showClockPicker = true }) { Text("Add a time…", color = c.accent) }
+                            Text("The picker adds a time (sorted, de-duplicated). Clear the field first to start over.", style = ShiinaType.Caption, color = c.ink3)
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -318,6 +356,8 @@ fun PlanEditorDialog(
                         Text("Timezone", style = ShiinaType.Caption, color = c.ink3)
                         Spacer(Modifier.height(4.dp))
                         TaskTextField(zone, { zone = it }, ZoneId.systemDefault().id)
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(onClick = { showZonePicker = true }) { Text("Choose timezone…", color = c.accent) }
 
                         if (!reminder) {
                             Spacer(Modifier.height(14.dp))
@@ -374,18 +414,24 @@ fun PlanEditorDialog(
                                     Text("From HH:mm", style = ShiinaType.Caption, color = c.ink3)
                                     Spacer(Modifier.height(4.dp))
                                     TaskTextField(windowStart, { windowStart = it }, "22:00")
+                                    Spacer(Modifier.height(2.dp))
+                                    TextButton(onClick = { showWindowStartPicker = true }) { Text("Pick time", color = c.accent) }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text("To HH:mm (24:00 ok)", style = ShiinaType.Caption, color = c.ink3)
                                     Spacer(Modifier.height(4.dp))
                                     TaskTextField(windowEnd, { windowEnd = it }, "02:00")
+                                    Spacer(Modifier.height(2.dp))
+                                    TextButton(onClick = { showWindowEndPicker = true }) { Text("Pick time", color = c.accent) }
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
                             Text("Window timezone", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
                             TaskTextField(executionZone, { executionZone = it }, ZoneId.systemDefault().id)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { showExecutionZonePicker = true }) { Text("Choose timezone…", color = c.accent) }
                         }
 
                         Spacer(Modifier.height(10.dp))
@@ -438,6 +484,58 @@ fun PlanEditorDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) } },
         properties = DialogProperties(dismissOnClickOutside = false),
     )
+
+    // IMP-099 pickers (rendered only while their flag is set). Confirming
+    // writes back into the same text state the manual field edits; cancelling
+    // leaves the text untouched. Parsing failures fall back to now / 09:00 /
+    // midnight and never throw.
+    if (showFirstAtPicker) {
+        PlanFirstAtPickerDialog(
+            current = firstAt,
+            zone = zone.ifBlank { ZoneId.systemDefault().id },
+            onConfirm = { firstAt = it },
+            onDismiss = { showFirstAtPicker = false },
+        )
+    }
+    if (showClockPicker) {
+        PlanClockPickerDialog(
+            onConfirm = { picked ->
+                val existing = planClockEntries(clockText).orEmpty()
+                clockText = normalizedClockText(existing + picked)
+            },
+            onDismiss = { showClockPicker = false },
+        )
+    }
+    if (showWindowStartPicker) {
+        PlanTimePickerDialog(
+            title = "Window start",
+            initial = planClockEntries(windowStart)?.firstOrNull() ?: LocalTime.of(22, 0),
+            onConfirm = { windowStart = formatPlanClock(it) },
+            onDismiss = { showWindowStartPicker = false },
+        )
+    }
+    if (showWindowEndPicker) {
+        PlanTimePickerDialog(
+            title = "Window end",
+            initial = planClockEntries(windowEnd)?.firstOrNull() ?: LocalTime.of(2, 0),
+            onConfirm = { windowEnd = formatPlanClock(it) },
+            onDismiss = { showWindowEndPicker = false },
+        )
+    }
+    if (showZonePicker) {
+        PlanZonePickerDialog(
+            current = zone,
+            onConfirm = { zone = it },
+            onDismiss = { showZonePicker = false },
+        )
+    }
+    if (showExecutionZonePicker) {
+        PlanZonePickerDialog(
+            current = executionZone,
+            onConfirm = { executionZone = it },
+            onDismiss = { showExecutionZonePicker = false },
+        )
+    }
 }
 
 /**
@@ -481,6 +579,19 @@ fun PlansRoot(
 
     fun refresh() { tick++ }
 
+    // IMP-099: Readiness (and the plan list) re-read on ON_RESUME, so granting
+    // Exact alarms in system Settings and returning flips the row to "On"
+    // without re-entering the screen. Same DisposableEffect +
+    // LifecycleEventObserver pattern as KeepAliveRoot/PluginRegistryRoot.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     PlainPage(
         title = "Plans",
         onBack = onBack,
@@ -494,7 +605,7 @@ fun PlansRoot(
         // Readiness (P185): exact alarms / battery / screen / notifications.
         GroupLabel("Readiness")
         GroupCard {
-            PlanReadiness.rows(context).forEachIndexed { i, row ->
+            remember(tick) { PlanReadiness.rows(context) }.forEachIndexed { i, row ->
                 Row(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 52.dp)
@@ -908,4 +1019,196 @@ private fun PlanRow(
             )
         }
     }
+}
+
+// IMP-099 pickers. Each dialog only reads its starting value once (remember
+// on the current text), writes back on OK, and leaves the text untouched on
+// Cancel. The text fields in the form stay editable, so manual typing
+// (including a "24:00" window end, which TimePicker cannot express) remains
+// possible everywhere a picker is offered.
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanFirstAtPickerDialog(
+    current: String,
+    zone: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val initialDateTime = remember(current, zone) {
+        parsePlanEditorTime(current, zone) ?: LocalDateTime.now()
+    }
+    val zoneId = remember(zone) {
+        runCatching { ZoneId.of(zone.trim()) }.getOrNull() ?: ZoneId.systemDefault()
+    }
+    val initialUtcMillis = remember(initialDateTime, zoneId) {
+        initialDateTime.atZone(zoneId).toInstant().toEpochMilli()
+    }
+    // DatePicker works in UTC millis; rememberDatePickerState's default range
+    // is wide, so set the initial date via the selectable-dates-agnostic param.
+    val dateState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+    var timeText by remember(initialDateTime) {
+        mutableStateOf(formatPlanClock(initialDateTime.toLocalTime()))
+    }
+    var showTime by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text("Pick date & time", style = ShiinaType.Title, color = c.ink) },
+        text = {
+            Column {
+                if (showTime) {
+                    val parts = timeText.split(":")
+                    val hour = parts.getOrNull(0)?.toIntOrNull() ?: 9
+                    val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    val timeState = rememberTimePickerState(
+                        initialHour = hour,
+                        initialMinute = minute,
+                        is24Hour = true,
+                    )
+                    TimePicker(state = timeState)
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Time: $timeText", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            timeText = "%02d:%02d".format(timeState.hour, timeState.minute)
+                            showTime = false
+                        }) { Text("Use this time", color = c.accent) }
+                    }
+                } else {
+                    DatePicker(state = dateState)
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Time: $timeText", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showTime = true }) { Text("Change time", color = c.accent) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val dateMillis = dateState.selectedDateMillis ?: initialUtcMillis
+                val date: LocalDate = Instant.ofEpochMilli(dateMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                val time = runCatching { LocalTime.parse(timeText) }.getOrNull() ?: LocalTime.of(9, 0)
+                onConfirm(formatPlanEditorTime(LocalDateTime.of(date, time)))
+                onDismiss()
+            }) { Text("OK", color = c.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanTimePickerDialog(
+    title: String,
+    initial: LocalTime,
+    onConfirm: (LocalTime) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val timeState = rememberTimePickerState(
+        initialHour = initial.hour,
+        initialMinute = initial.minute,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text(title, style = ShiinaType.Title, color = c.ink) },
+        text = { TimePicker(state = timeState) },
+        confirmButton = {
+            TextButton(onClick = {
+                onConfirm(LocalTime.of(timeState.hour, timeState.minute))
+                onDismiss()
+            }) { Text("OK", color = c.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanClockPickerDialog(
+    onConfirm: (LocalTime) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val timeState = rememberTimePickerState(initialHour = 9, initialMinute = 0, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text("Add a time", style = ShiinaType.Title, color = c.ink) },
+        text = { TimePicker(state = timeState) },
+        confirmButton = {
+            TextButton(onClick = {
+                onConfirm(LocalTime.of(timeState.hour, timeState.minute))
+                onDismiss()
+            }) { Text("Add", color = c.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) } },
+    )
+}
+
+@Composable
+private fun PlanZonePickerDialog(
+    current: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val systemZone = remember { ZoneId.systemDefault().id }
+    val allZones = remember { ZoneId.getAvailableZoneIds().sorted() }
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query, allZones) {
+        if (query.isBlank()) allZones
+        else allZones.filter { it.contains(query.trim(), ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text("Choose timezone", style = ShiinaType.Title, color = c.ink) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp)) {
+                TaskTextField(query, { query = it }, "Search zones, e.g. Manila or Europe")
+                Spacer(Modifier.height(6.dp))
+                Text("…or keep typing a zone in the field (e.g. Europe/London).", style = ShiinaType.Caption, color = c.ink3)
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = {
+                    onConfirm(systemZone)
+                    onDismiss()
+                }) { Text("Use this device: $systemZone", color = c.accent) }
+                LazyColumn {
+                    items(filtered) { zoneOption ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                onConfirm(zoneOption)
+                                onDismiss()
+                            }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                zoneOption,
+                                style = ShiinaType.Body,
+                                color = if (zoneOption == current) c.accent else c.ink,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (zoneOption == current) {
+                                Text("Current", style = ShiinaType.Caption, color = c.accent)
+                            }
+                        }
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "No zones match. Check the spelling or use this device's zone.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) } },
+    )
 }

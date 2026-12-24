@@ -30,9 +30,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
@@ -370,7 +372,7 @@ object VoicePacksStore {
                 val beforeFile = completedBytes
                 var cancelled = false
                 http.inputStream.use { input ->
-                    part.outputStream(append).use { out ->
+                    FileOutputStream(part, append).use { out ->
                         val buf = ByteArray(DEFAULT_BUFFER_SIZE)
                         while (true) {
                             val n = input.read(buf)

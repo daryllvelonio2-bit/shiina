@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,9 +19,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.shiina.settings.TtsEngine
 import com.example.shiina.ui.components.FooterNote
@@ -35,9 +37,9 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,11 +77,18 @@ fun CallAudioCheckRoot(
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playingFile by remember { mutableStateOf<String?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
+    // IMP-096: bumped after a delete so captureFiles re-reads filesDir/call-audio/.
+    var filesTick by remember { mutableIntStateOf(0) }
+    var confirmingClear by remember { mutableStateOf(false) }
+    // True only after OnPrepared actually starts playback; until then the row
+    // honestly reads "Preparing", never "Playing".
+    var playerPrepared by remember { mutableStateOf(false) }
 
     fun releasePlayer() {
         player?.let { runCatching { it.release() } }
         player = null
         playingFile = null
+        playerPrepared = false
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -96,7 +105,7 @@ fun CallAudioCheckRoot(
     }
 
     val lastFile = audioState.lastCapturedFile
-    val captureFiles = remember(lastFile) {
+    val captureFiles = remember(lastFile, filesTick) {
         pipeline.captureDir().listFiles { f -> f.extension == "wav" }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
     }
@@ -145,7 +154,9 @@ fun CallAudioCheckRoot(
                         color = c.ink3,
                     )
                 }
-                if (audioState.recording && audioState.playing) {
+                // IMP-096: this screen's player never sets pipeline State.playing;
+                // the echo conflict is local recording vs local playback.
+                if (audioState.recording && playingFile != null) {
                     Text(
                         "Audio conflict: recording and playing at the same time can echo. Stop playback before judging the mic.",
                         style = ShiinaType.Caption,
@@ -232,17 +243,54 @@ fun CallAudioCheckRoot(
                                 .format(Date(file.lastModified())),
                         first = index == 0,
                         showIcon = false,
-                        value = if (isPlaying) "Playing" else "Tap to play",
+                        value = when {
+                            isPlaying && playerPrepared -> "Playing"
+                            isPlaying -> "Preparing"
+                            else -> "Tap to play"
+                        },
                         chevron = false,
+                        trailing = {
+                            // IMP-096: per-clip Delete. Stop/release this clip's
+                            // player before unlinking so the open file is not held.
+                            Text(
+                                "Delete",
+                                style = ShiinaType.Caption,
+                                color = c.bad,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) {
+                                        if (audioState.recording &&
+                                            audioState.lastCapturedFile?.absolutePath == file.absolutePath) {
+                                            statusLine = "Stop the live recording before deleting it."
+                                        } else {
+                                            if (playingFile == file.absolutePath) releasePlayer()
+                                            val ok = runCatching { file.delete() }.getOrDefault(false)
+                                            if (ok || !file.exists()) {
+                                                filesTick++
+                                                statusLine = "Deleted ${file.name}."
+                                            } else {
+                                                statusLine = "Could not delete ${file.name}."
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        },
                         onClick = {
                             if (isPlaying) {
-                                runCatching { player?.stop() }
+                                if (playerPrepared) runCatching { player?.stop() }
+                                // Preparing (not yet started): stop() would throw,
+                                // so only release; OnPrepared then finds player !== mp
+                                // and releases that player without starting it.
                                 releasePlayer()
                             } else {
                                 releasePlayer()
                                 if (!file.isFile) {
                                     statusLine = "Recording file is gone: ${file.name}"
                                 } else {
+                                    // IMP-096: prepareAsync so the Main thread never
+                                    // blocks on prepare(); start only once prepared.
+                                    // OnCompletion (below) is the only end-of-clip
+                                    // release — no fixed kill timer cuts long clips.
                                     runCatching {
                                         MediaPlayer().apply {
                                             setAudioAttributes(
@@ -252,17 +300,40 @@ fun CallAudioCheckRoot(
                                                     .build()
                                             )
                                             setDataSource(file.absolutePath)
-                                            prepare()
-                                            setOnCompletionListener {
-                                                runCatching { it.release() }
-                                                if (player === it) { player = null; playingFile = null }
+                                            setOnPreparedListener { mp ->
+                                                // player is installed by onSuccess
+                                                // right after prepareAsync(), before
+                                                // any callback can fire on this thread.
+                                                if (player === mp) {
+                                                    runCatching { mp.start() }
+                                                    playerPrepared = true
+                                                    statusLine = null
+                                                } else {
+                                                    runCatching { mp.release() }
+                                                }
                                             }
-                                            start()
+                                            setOnCompletionListener { mp ->
+                                                runCatching { mp.release() }
+                                                if (player === mp) {
+                                                    player = null; playingFile = null
+                                                    playerPrepared = false; statusLine = null
+                                                }
+                                            }
+                                            setOnErrorListener { mp, what, extra ->
+                                                runCatching { mp.release() }
+                                                if (player === mp) {
+                                                    player = null; playingFile = null
+                                                    playerPrepared = false
+                                                }
+                                                statusLine = "Playback failed (what=$what, extra=$extra): ${file.name}"
+                                                true
+                                            }
+                                            prepareAsync()
                                         }
                                     }.onSuccess { mp ->
                                         player = mp
                                         playingFile = file.absolutePath
-                                        statusLine = null
+                                        statusLine = "Preparing ${file.name}..."
                                     }.onFailure { e ->
                                         statusLine = "Playback failed: ${e.message ?: e.javaClass.simpleName}"
                                     }
@@ -270,6 +341,57 @@ fun CallAudioCheckRoot(
                             }
                         },
                     )
+                }
+                // IMP-096: Clear all. Confirmed inline (same pattern as CallHistoryRoot);
+                // releases the player first if the playing clip is among those deleted.
+                if (captureFiles.isNotEmpty()) {
+                    if (confirmingClear) {
+                        Text(
+                            "Delete all ${captureFiles.size} recordings? This cannot be undone.",
+                            style = ShiinaType.Caption,
+                            color = c.bad,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            ShiinaButton(
+                                text = "Delete all recordings",
+                                onClick = {
+                                    if (playingFile != null) releasePlayer()
+                                    val livePath = if (audioState.recording)
+                                        audioState.lastCapturedFile?.absolutePath else null
+                                    val targets = captureFiles.filter { it.absolutePath != livePath }
+                                    var n = 0
+                                    targets.forEach { f -> if (runCatching { f.delete() }.getOrDefault(false)) n++ }
+                                    filesTick++
+                                    confirmingClear = false
+                                    statusLine = when {
+                                        targets.isEmpty() ->
+                                            "No stopped recordings to delete — the live recording is kept."
+                                        n == targets.size && livePath == null -> "Deleted all recordings."
+                                        n == targets.size ->
+                                            "Deleted $n recordings; the live recording was kept."
+                                        else ->
+                                            "Deleted $n of ${targets.size} recordings; some files could not be removed."
+                                    }
+                                },
+                                large = false,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ShiinaButton(
+                                text = "Keep recordings",
+                                onClick = { confirmingClear = false },
+                                large = false,
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            ShiinaButton(
+                                text = "Clear all recordings",
+                                onClick = { confirmingClear = true },
+                                large = false,
+                            )
+                        }
+                    }
                 }
             }
             ErrorCaption(audioState.error)
@@ -288,13 +410,8 @@ fun CallAudioCheckRoot(
         Spacer(Modifier.height(8.dp))
     }
 
-    // Release a finished player promptly so the "Playing" row never lies.
-    LaunchedEffect(playingFile) {
-        if (playingFile != null) {
-            delay(60_000)
-            releasePlayer()
-        }
-    }
+    // IMP-096: no 60s kill timer. Completion (above) releases finished clips,
+    // tap-to-stop and dispose release early; long recordings play to the end.
 }
 
 @Composable

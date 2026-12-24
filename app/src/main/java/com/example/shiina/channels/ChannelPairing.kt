@@ -27,6 +27,8 @@ sealed interface ChannelPairingState {
         val code: String = "",
         val inviteUrl: String = "",
         val dmUrl: String = "",
+        /** WeChat `qrcode_img_content`: the scannable link rendered as a QR image (IMP-097). */
+        val qrContent: String = "",
     ) : ChannelPairingState
     data class Done(val line: String) : ChannelPairingState
     data class Failed(val line: String) : ChannelPairingState
@@ -132,6 +134,7 @@ class ChannelPairingHolder(
                 qrCode?.let { "QR id: $it" },
                 "Waiting for the scan to confirm…",
             ).joinToString("\n"),
+            qrContent = qrContent.orEmpty(),
         )
         val account = runtime.awaitLogin(qrCode ?: qrContent ?: "")
         _state.value = if (account == null) {

@@ -1,11 +1,16 @@
 package com.example.shiina.channels
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,17 +23,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.shiina.exporting.ExportShare
+import com.example.shiina.files.ShareFileExporter
+import com.example.shiina.settings.LinkResult
+import com.example.shiina.settings.SettingsLinks
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ProgressDots
+import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ShiinaTextField
+import com.example.shiina.ui.components.ValueRow
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -138,8 +154,10 @@ fun ChannelSetupRoot(onBack: () -> Unit, channelId: String? = null) {
  * Guardrails kept from the flat editor: no auto-enable Connect on save
  * (explicit toggle only), token/appToken stay PasswordVisualTransformation
  * fields, pairing codes stay explicit text, the flat Save/Save-and-back
- * actions remain, and test still requires connectEnabled -- Slack also
- * requires both tokens, WeChat follows its QR/state flow instead.
+ * actions remain, and Test reachability only needs a token entered
+ * (IMP-098; Slack also needs both tokens) -- WeChat follows its QR/state
+ * flow instead. Save restarts a running monitor so edited credentials
+ * take effect without a manual Connect toggle.
  */
 @Composable
 private fun ChannelEditorRoot(
@@ -159,6 +177,8 @@ private fun ChannelEditorRoot(
     var liveProbeLine by remember(config.id) { mutableStateOf("") }
     var liveSendLine by remember(config.id) { mutableStateOf("") }
     var connectLine by remember(config.id) { mutableStateOf("") }
+    // IMP-097: transient feedback for the pairing Copy/Open/Share pills below.
+    var pairingActionLine by remember(config.id) { mutableStateOf("") }
 
     val pairing = remember(config.id) { ChannelPairingHolder(context, scope) }
     DisposableEffect(config.id) { onDispose { pairing.cancel() } }
@@ -237,11 +257,38 @@ private fun ChannelEditorRoot(
 
     val runtime = remember(config.id) { ShiinaChannels.runtimeFor(context, config.id) }
     val groupPolicy by runtime?.groupPolicy?.collectAsState() ?: remember { mutableStateOf(ChannelGroupPolicy()) }
+    // IMP-098: live gateway state (same StateFlow the channel list reads).
+    val gatewayState = runtime?.state?.collectAsState()?.value
+
+    fun saveCredentials() {
+        onSaved(snapshot())
+        // IMP-098: edited credentials only take effect once the running
+        // monitor restarts on them; restartMonitor() no-ops when Connect
+        // is off or no monitor is active, so this never auto-enables.
+        runCatching { runtime?.restartMonitor() }
+            .exceptionOrNull()?.let { connectLine = "Saved, but the gateway did not restart: ${it.message ?: it::class.simpleName ?: "failed"}" }
+    }
 
     PlainPage(title = config.label, onBack = onBack) {
         GroupLabel("Status")
-        GroupCard(note = "Saved state only. \u201cReady to test\u201d means a token is stored and connect is on \u2014 it is not a live gateway connection.") {
+        GroupCard(note = "Saved state only except the gateway row, which is live. \u201cReady to test\u201d means a token is stored and connect is on \u2014 it is not a live gateway connection.") {
             ListRow(config.statusLine, subtitle = "Last test: ${config.probeLine}", icon = ShiinaIcons.Link, first = true, chevron = false)
+            ListRow(
+                "Gateway",
+                subtitle = when (val gs = gatewayState) {
+                    is ChannelConnectionState.Failed -> "Gateway failed: ${gs.message.ifBlank { "unknown error" }}"
+                    else -> config.gatewayLine(gs?.let { it::class.simpleName })
+                },
+                chevron = false,
+                value = when (gatewayState) {
+                    is ChannelConnectionState.Connected -> "Connected"
+                    is ChannelConnectionState.Connecting -> "Connecting"
+                    is ChannelConnectionState.Failed -> "Failed"
+                    is ChannelConnectionState.Off -> "Off"
+                    is ChannelConnectionState.NeedsBinding -> "Needs pairing"
+                    null -> null
+                },
+            )
             ListRow("Last test message", subtitle = config.sendLine, chevron = false)
         }
         ProgressDots(
@@ -276,14 +323,14 @@ private fun ChannelEditorRoot(
                     text = "Save",
                     large = false,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    onClick = { onSaved(snapshot()) },
+                    onClick = { saveCredentials() },
                 )
                 ShiinaButton(
                     text = "Save and back",
                     large = false,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     onClick = {
-                        onSaved(snapshot())
+                        saveCredentials()
                         onBack()
                     },
                 )
@@ -369,15 +416,118 @@ private fun ChannelEditorRoot(
                     )
                     is ChannelPairingState.Waiting -> {
                         Text(s.instruction, style = ShiinaType.Caption, color = colors.ink, modifier = captionMod)
+                        // IMP-097: scannable WeChat QR (qrContent) + 1-tap Copy/Open for
+                        // the /start, Discord and Slack pairing codes and links.
+                        if (s.qrContent.isNotBlank()) {
+                            val qrBitmap = remember(s.qrContent) { QrCodeBitmap.bitmap(s.qrContent) }
+                            if (qrBitmap != null) {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap.asImageBitmap(),
+                                        contentDescription = "WeChat pairing QR code. Scan it in WeChat to link.",
+                                        modifier = Modifier.size(220.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(androidx.compose.ui.graphics.Color.White)
+                                            .semantics { contentDescription = "WeChat pairing QR code. Scan it in WeChat to link." },
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    RowPill("Copy link") {
+                                        val ok = ExportShare.copyToClipboard(context, "WeChat pairing link", s.qrContent)
+                                        pairingActionLine = if (ok) "WeChat pairing link copied." else "Could not copy the pairing link."
+                                    }
+                                    RowPill("Share QR") {
+                                        val scope = scope
+                                        scope.launch {
+                                            val bmp = QrCodeBitmap.bitmap(s.qrContent, modulePx = 16)
+                                            if (bmp == null) {
+                                                pairingActionLine = "This pairing link is too long for a QR code. Use Copy link instead."
+                                            } else {
+                                                val png = withContext(Dispatchers.IO) {
+                                                    val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+                                                    val file = java.io.File(dir, "wechat-pairing-qr.png")
+                                                    java.io.FileOutputStream(file).use { out ->
+                                                        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                                    }
+                                                    file
+                                                }
+                                                val intent = ShareFileExporter.shareIntent(context, png)
+                                                if (intent == null) {
+                                                    pairingActionLine = "Sharing is unavailable on this build."
+                                                } else {
+                                                    context.startActivity(
+                                                        android.content.Intent.createChooser(intent, "Share WeChat QR code"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                ValueRow(
+                                    title = "WeChat pairing link",
+                                    value = s.qrContent,
+                                    onCopy = {
+                                        val ok = ExportShare.copyToClipboard(context, "WeChat pairing link", s.qrContent)
+                                        pairingActionLine = if (ok) "WeChat pairing link copied." else "Could not copy the pairing link."
+                                    },
+                                )
+                            }
+                        }
                         if (s.code.isNotBlank()) {
                             // Pairing code is an explicit credential: shown in plain text on purpose.
-                            Text("Code: ${s.code}", style = ShiinaType.Body, color = colors.ink, modifier = captionMod)
+                            val startCommand = if (config.id == ChannelCatalog.TELEGRAM) "/start ${s.code}" else s.code
+                            ValueRow(
+                                title = "Code",
+                                value = s.code,
+                                shown = startCommand,
+                                onCopy = {
+                                    val ok = ExportShare.copyToClipboard(context, "Pairing code", startCommand)
+                                    pairingActionLine = if (ok) "Pairing code copied. Send it to the bot." else "Could not copy the pairing code."
+                                },
+                            )
                         }
                         if (s.inviteUrl.isNotBlank()) {
-                            Text("Invite: ${s.inviteUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
+                            ValueRow(
+                                title = "Invite",
+                                value = s.inviteUrl,
+                                onCopy = {
+                                    val ok = ExportShare.copyToClipboard(context, "Invite link", s.inviteUrl)
+                                    pairingActionLine = if (ok) "Invite link copied." else "Could not copy the invite link."
+                                },
+                                more = {
+                                    if (SettingsLinks.isHttpUrl(s.inviteUrl)) {
+                                        RowPill("Open") { SettingsLinks.open(context, LinkResult.OpenUrl(s.inviteUrl)) }
+                                    }
+                                },
+                            )
                         }
                         if (s.dmUrl.isNotBlank()) {
-                            Text("DM: ${s.dmUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
+                            ValueRow(
+                                title = "DM",
+                                value = s.dmUrl,
+                                onCopy = {
+                                    val ok = ExportShare.copyToClipboard(context, "DM link", s.dmUrl)
+                                    pairingActionLine = if (ok) "DM link copied." else "Could not copy the DM link."
+                                },
+                                more = {
+                                    if (SettingsLinks.isHttpUrl(s.dmUrl)) {
+                                        RowPill("Open") { SettingsLinks.open(context, LinkResult.OpenUrl(s.dmUrl)) }
+                                    }
+                                },
+                            )
+                        }
+                        if (pairingActionLine.isNotBlank()) {
+                            Text(
+                                pairingActionLine,
+                                style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
+                            )
                         }
                     }
                     is ChannelPairingState.Done -> Text(
@@ -462,10 +612,10 @@ private fun ChannelEditorRoot(
                     val next = groupPolicy.copy(allowGroupMentions = on)
                     runtime?.setGroupPolicy(next)
                 }
-                GroupSwitchRow("Reply to anyone's @mentions", groupPolicy.allowAnyone) { on ->
+                GroupSwitchRow("Reply to anyone's @mentions", groupPolicy.allowAnyone, enabled = groupPolicy.allowGroupMentions) { on ->
                     runtime?.setGroupPolicy(groupPolicy.copy(allowAnyone = on))
                 }
-                GroupSwitchRow("Let others use phone tasks", groupPolicy.allowNonOwnerPhoneTasks) { on ->
+                GroupSwitchRow("Let others use phone tasks", groupPolicy.allowNonOwnerPhoneTasks, enabled = groupPolicy.allowGroupMentions) { on ->
                     runtime?.setGroupPolicy(groupPolicy.copy(allowNonOwnerPhoneTasks = on))
                 }
             }
@@ -477,7 +627,12 @@ private fun ChannelEditorRoot(
             ShiinaButton(
                 text = if (busy) "Testing\u2026" else "Test reachability",
                 large = false,
-                enabled = !busy && connectEnabled,
+                // IMP-098: reachable with just a token entered (Slack: both tokens).
+                enabled = !busy && when (config.id) {
+                    ChannelCatalog.WECHAT -> true
+                    ChannelCatalog.SLACK -> token.isNotBlank() && appToken.isNotBlank()
+                    else -> token.isNotBlank()
+                },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 onClick = {
                     busy = true
@@ -490,9 +645,9 @@ private fun ChannelEditorRoot(
                     }
                 },
             )
-            if (!connectEnabled) {
+            if (!connectEnabled && token.isBlank() && !isWechat) {
                 Text(
-                    "Turn Connect on (and Save) to enable testing. Saving alone does not enable it.",
+                    "Enter a token above to enable testing \u2014 Connect can stay off.",
                     style = ShiinaType.Caption,
                     color = colors.ink3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -554,14 +709,14 @@ private fun ChannelEditorRoot(
 
 /** P199 group-switch row: label left, switch right (matches Connect row). */
 @Composable
-private fun GroupSwitchRow(label: String, checked: Boolean, first: Boolean = false, onChange: (Boolean) -> Unit) {
+private fun GroupSwitchRow(label: String, checked: Boolean, first: Boolean = false, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val colors = LocalShiinaColors.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = ShiinaType.Body, color = colors.ink, modifier = Modifier.weight(1f))
-        ShiinaSwitch(checked, onChange)
+        ShiinaSwitch(checked, onChange, enabled = enabled)
     }
 }
 

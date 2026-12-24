@@ -307,6 +307,42 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     // speaking instead of resuming with the next delta.
     var turnEpoch by remember { mutableStateOf(0) }
 
+    // IMP-090: one routed session start for non-pack hands-free listening.
+    // System settles via the voiceState effect below; vendor finals arrive
+    // on onFinal and errors publish into the controller error state.
+    fun startRoutedHandsFree() {
+        routedPartial = ""
+        runCatching { routedSession?.cancel() }
+        val session = VoiceSource.session(
+            appContext, controller,
+            onFinal = { heard ->
+                val trimmed = heard.trim()
+                if (trimmed.isNotBlank()) {
+                    val epoch = turnEpoch
+                    scope.launch {
+                        settleTurn(
+                            appContext, host, readAloud, trimmed,
+                            { assistantLine = it }, { statusLine = it },
+                            { records = VoiceCallStore.load(appContext) },
+                            isCurrent = { turnEpoch == epoch },
+                            muted = { muted },
+                        )
+                        // Vendor finals do not move voiceState, so the restart
+                        // effect below never re-fires for this backend: relaunch
+                        // listening hands-free here (once per settled turn).
+                        if (handsFree && !micDisabled) startRoutedHandsFree()
+                    }
+                }
+            },
+            onError = { error ->
+                controller.publishRouterError(error.message ?: "Listening failed.")
+            },
+            onPartial = { routedPartial = it },
+        )
+        routedSession = session
+        runCatching { session.start() }
+    }
+
     fun startHandsFree() {
         VoiceCallAudioRouter.requestFocus(appContext)
         routeLabel = VoiceCallAudioRouter.applyFallback(
@@ -345,42 +381,6 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
         routedSession = null
         routedPartial = ""
         readAloud.stop()
-    }
-
-    // IMP-090: one routed session start for non-pack hands-free listening.
-    // System settles via the voiceState effect below; vendor finals arrive
-    // on onFinal and errors publish into the controller error state.
-    fun startRoutedHandsFree() {
-        routedPartial = ""
-        runCatching { routedSession?.cancel() }
-        val session = VoiceSource.session(
-            appContext, controller,
-            onFinal = { heard ->
-                val trimmed = heard.trim()
-                if (trimmed.isNotBlank()) {
-                    val epoch = turnEpoch
-                    scope.launch {
-                        settleTurn(
-                            appContext, host, readAloud, trimmed,
-                            { assistantLine = it }, { statusLine = it },
-                            { records = VoiceCallStore.load(appContext) },
-                            isCurrent = { turnEpoch == epoch },
-                            muted = { muted },
-                        )
-                        // Vendor finals do not move voiceState, so the restart
-                        // effect below never re-fires for this backend: relaunch
-                        // listening hands-free here (once per settled turn).
-                        if (handsFree && !micDisabled) startRoutedHandsFree()
-                    }
-                }
-            },
-            onError = { error ->
-                controller.publishRouterError(error.message ?: "Listening failed.")
-            },
-            onPartial = { routedPartial = it },
-        )
-        routedSession = session
-        runCatching { session.start() }
     }
 
     // IMP-090: routed hold-to-talk start (ball press). Off never reaches
