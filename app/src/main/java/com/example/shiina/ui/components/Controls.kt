@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.BringIntoViewRequester
+import androidx.compose.foundation.bringIntoViewRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -87,6 +89,10 @@ fun PlainPage(
     right: @Composable () -> Unit = {},
     focusKey: String? = null,
     focusTargetY: Float? = null,
+    /** IMP-075: created by the host page (`val r = remember { BringIntoViewRequester() }`)
+     *  and handed to its [settingsFocus] anchor; PlainPage brings it into view once the
+     *  measured-Y scroll lands. Null = measured-Y scroll only (existing call sites). */
+    focusRequester: BringIntoViewRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalShiinaColors.current
@@ -104,6 +110,8 @@ fun PlainPage(
         val y = focusTargetY ?: return@LaunchedEffect
         val offset = with(density) { ((y - containerY) - 72.dp.toPx()).toInt().coerceAtLeast(0) }
         if (reducedMotion) scroll.scrollTo(offset) else scroll.animateScrollTo(offset)
+        // IMP-075: also bring the anchor fully into view (covers tall cards).
+        if (focusKey != null) runCatching { focusRequester?.bringIntoView() }
     }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TopBar(title = title, onBack = onBack, right = right)
@@ -197,12 +205,24 @@ fun lazyGroupRowShape(index: Int, count: Int): RoundedCornerShape = when {
 private fun testTagSlug(text: String): String =
     text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }
 
-/** Mark [key] as this [PlainPage]'s deep-link focus target when it equals [focusKey]. */
-fun Modifier.settingsFocus(key: String, focusKey: String?, onPosition: (Float) -> Unit): Modifier {
+/** Mark [key] as this [PlainPage]'s deep-link focus target when it equals [focusKey]:
+ *  reports its root Y for the measured scroll and paints an accentSoft highlight
+ *  behind the row/card so the landing reads at a glance. When [requester] is given
+ *  the node also brings itself into view (host fires it via PlainPage). */
+@Composable
+fun Modifier.settingsFocus(
+    key: String,
+    focusKey: String?,
+    onPosition: (Float) -> Unit,
+    requester: BringIntoViewRequester? = null,
+): Modifier {
     if (focusKey != key) return this
-    return this
+    var modifier = this
         .testTag("settings/focus/$key")
+        .background(LocalShiinaColors.current.accentSoft)
         .onGloballyPositioned { onPosition(it.positionInRoot().y) }
+    if (requester != null) modifier = modifier.bringIntoViewRequester(requester)
+    return modifier
 }
 
 @Composable

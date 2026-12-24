@@ -44,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -648,15 +647,15 @@ private fun TerminalTabSession(
     }
 
     LaunchedEffect(liveShell, active) {
-        // IMP-173: only the visible tab may steal focus or raise the IME;
-        // a background tab finishing its open must not grab the keyboard.
+        // IMP-173: only the visible tab may steal focus; a background tab
+        // finishing its open must not grab focus. The soft keyboard is
+        // deliberately NOT raised here (keyboard gate): opening/scrolling
+        // the terminal never pops the IME — a double-tap on the surface
+        // shows it (see onTerminalDoubleTap). Focus alone keeps hardware
+        // keys routed to the invisible editor.
         if (active && liveShell != null) {
-            // Wait for the input editor to be attached, then focus it and
-            // explicitly raise the IME: requestFocus alone does not show the
-            // soft keyboard on Android.
             withFrameNanos { }
             runCatching { inputFocus.requestFocus() }
-            keyboard?.show()
         }
     }
 
@@ -665,15 +664,17 @@ private fun TerminalTabSession(
         inputQueue.trySend(bytes)
     }
 
-    // Tap on the surface: always focus the IME editor (typing goes to the
-    // shell), and when the running app asked for mouse reporting
-    // (?1000/?1002/?1003) forward the tap to it as a click at that cell —
-    // TUIs like opencode/vim take their buttons and menus from mouse
-    // events, and a plain shell never enables reporting, so its taps
-    // send nothing. Long-press forwards as a right click.
+    // Tap on the surface: focus the IME editor (typing goes to the shell)
+    // WITHOUT raising the soft keyboard — the keyboard is gated to
+    // double-tap (onTerminalDoubleTap below), so scrolling/reading and
+    // single-tap mouse clicks never pop the IME. When the running app
+    // asked for mouse reporting (?1000/?1002/?1003) forward the tap to it
+    // as a click at that cell — TUIs like opencode/vim take their buttons
+    // and menus from mouse events, and a plain shell never enables
+    // reporting, so its taps send nothing. Long-press forwards as a
+    // right click (also without raising the keyboard).
     fun onTerminalTap(offset: Offset, button: Int) {
         runCatching { inputFocus.requestFocus() }
-        keyboard?.show()
         val snap = termSnapshot
         if (snap.mouseReport == 0 || liveShell == null) return
         val scrolledPx = if (snap.altScreen) 0f else termScroll.value.toFloat()
@@ -684,6 +685,14 @@ private fun TerminalTabSession(
         val press = terminalMouseSequence(button, cell.first, cell.second, true, snap.sgrMouse, snap.urxvtMouse)
         val release = terminalMouseSequence(button, cell.first, cell.second, false, snap.sgrMouse, snap.urxvtMouse)
         sendInput(press + release)
+    }
+
+    // Double-tap on the surface: the one gesture that raises the virtual
+    // keyboard (plus focusing the invisible editor so typed text streams
+    // to the shell). Single taps/long-presses never show it.
+    fun onTerminalDoubleTap() {
+        runCatching { inputFocus.requestFocus() }
+        keyboard?.show()
     }
 
     // Extra-key bytes: an armed Alt ESC-prefixes that one keypress.
@@ -899,6 +908,7 @@ private fun TerminalTabSession(
                         ) {
                             detectTapGestures(
                                 onTap = { offset -> onTerminalTap(offset, 0) },
+                                onDoubleTap = { onTerminalDoubleTap() },
                                 onLongPress = { offset -> onTerminalTap(offset, 2) },
                             )
                         }
@@ -971,7 +981,8 @@ private fun TerminalTabSession(
                     onValueChange = { onInputChange(it) },
                     modifier = Modifier.align(Alignment.TopStart).size(32.dp)
                         .focusRequester(inputFocus)
-                        .onFocusChanged { if (it.isFocused) keyboard?.show() }
+                        // No auto-show on focus: the keyboard gate raises
+                        // the IME only on surface double-tap (above).
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             // Physical Ctrl+letter (hardware keyboards):

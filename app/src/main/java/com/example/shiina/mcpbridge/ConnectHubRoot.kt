@@ -33,6 +33,9 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.settingsFocus
+import com.example.shiina.settings2.SettingsFocusKey
+import androidx.compose.foundation.BringIntoViewRequester
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -98,6 +101,8 @@ fun ConnectHubRoot(
     remoteHost: RemoteHostHolder?,
     onOpenTaskLog: (() -> Unit)? = null,
     settingsState: SettingsState? = null,
+    /** IMP-075: in-page focus key (remote_device_access / mcp_history). */
+    focusKey: String? = null,
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -143,8 +148,12 @@ fun ConnectHubRoot(
         }
     }
 
-    PlainPage(title = "Use from other AIs", onBack = onBack) {
-        GroupCard {
+    var hubFocusY by remember { mutableStateOf<Float?>(null) }
+    val hubFocusRequester = remember { BringIntoViewRequester() }
+    PlainPage(title = "Use from other AIs", onBack = onBack, focusKey = focusKey, focusTargetY = hubFocusY, focusRequester = hubFocusRequester) {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.REMOTE_DEVICE_ACCESS, focusKey, { hubFocusY = it }, hubFocusRequester),
+        ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -314,7 +323,9 @@ fun ConnectHubRoot(
 
         if (onOpenTaskLog != null) {
             GroupLabel("Records")
-            GroupCard {
+            GroupCard(
+                modifier = Modifier.settingsFocus(SettingsFocusKey.MCP_HISTORY, focusKey, { hubFocusY = it }, hubFocusRequester),
+            ) {
                 ListRow(
                     "Computer task log",
                     subtitle = "Tasks a computer started on this phone (transport, source, goal summary)",

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -134,7 +135,9 @@ fun PermissionsRoot(
     val essential = rows.filter { it.requirement.group == AccessGroup.Essential }
     val phoneData = rows.filter { it.requirement.group == AccessGroup.PhoneData }
     var focusY by remember { mutableStateOf<Float?>(null) }
-    PlainPage(title = "Permissions", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
+    // IMP-075: the matched row brings itself into view; PlainPage fires it.
+    val focusRequester = remember { BringIntoViewRequester() }
+    PlainPage(title = "Permissions", onBack = onBack, focusKey = focusKey, focusTargetY = focusY, focusRequester = focusRequester) {
         Text(
             "These are this phone’s real switches. Tap a row to change it where Android keeps it.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -146,13 +149,13 @@ fun PermissionsRoot(
         GroupLabel("Shiina needs these to work")
         GroupCard {
             essential.forEachIndexed { i, row ->
-                AccessRequirementRow(row, first = i == 0, focused = focusKey != null, onFocusPosition = { focusY = it }) { openRow(row) }
+                AccessRequirementRow(row, first = i == 0, focusKey = focusKey, focusRequester = focusRequester, onFocusPosition = { focusY = it }) { openRow(row) }
             }
         }
         GroupLabel("Phone & personal data")
         GroupCard(note = "“Off” just means the feature that needs it is off; it doesn’t count as missing.") {
             phoneData.forEachIndexed { i, row ->
-                AccessRequirementRow(row, first = i == 0, focused = focusKey != null, onFocusPosition = { focusY = it }) { openRow(row) }
+                AccessRequirementRow(row, first = i == 0, focusKey = focusKey, focusRequester = focusRequester, onFocusPosition = { focusY = it }) { openRow(row) }
             }
         }
         // Only the Default assistant role remains in this group: unlike the
@@ -186,8 +189,10 @@ fun PermissionsRoot(
 }
 
 @Composable
-private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focused: Boolean = false, onFocusPosition: (Float) -> Unit = {}, onClick: () -> Unit) {
+private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focusKey: String? = null, focusRequester: BringIntoViewRequester? = null, onFocusPosition: (Float) -> Unit = {}, onClick: () -> Unit) {
     val on = row.state == AccessState.On
+    // IMP-075: exact match only — previously every row anchored (the last one
+    // won), so ?focus=screen_off_alarm scrolled to the bottom row, not Exact alarms.
     val focusTarget = when (row.requirement.id) {
         "accessibility" -> SettingsFocusKey.ACCESSIBILITY
         "notifications" -> SettingsFocusKey.PERM_NOTIFICATIONS
@@ -198,9 +203,10 @@ private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focused: B
         "contacts" -> SettingsFocusKey.PERM_CONTACTS
         else -> ""
     }
+    val matched = focusTarget.isNotEmpty() && focusKey == focusTarget
     Box(
         Modifier.fillMaxWidth()
-            .settingsFocus(focusTarget, if (focused) focusTarget else null, onFocusPosition),
+            .settingsFocus(focusTarget, focusKey, onFocusPosition, if (matched) focusRequester else null),
     ) {
         ListRow(
             title = row.requirement.title,

@@ -507,7 +507,21 @@ fun ShiinaRoot() {
     // The legacy "Route.Placeholder:<title>" form is dead (zero producers).
     fun openHostTarget(target: String, param: String? = null) {
         when {
-            target.startsWith("Route.Feature:") -> push(Route.Feature, target.removePrefix("Route.Feature:"))
+            target.startsWith("Route.Feature:") -> {
+                // IMP-075: carry an in-page focus key into the Feature param
+                // (`<key>#focus:<focus>`) so FeaturePage's focusKey lands.
+                // Channel suffixes already in the target (`#telegram`,
+                // `#focus:diagnostics`) are kept; a param that IS a known
+                // focus key (shell search / deep link pass the entry id)
+                // becomes the focus suffix. Page names (no focus entry)
+                // never match SettingsFocusKey.ALL and pass through untouched.
+                val base = target.removePrefix("Route.Feature:")
+                val focusParam = param?.takeIf {
+                    it.isNotBlank() && !it.startsWith("#") &&
+                        com.example.shiina.settings2.SettingsFocusKey.ALL.contains(it)
+                }
+                push(Route.Feature, if (focusParam != null && !base.contains("#focus:")) "$base#focus:$focusParam" else base)
+            }
             target.startsWith("Route.") -> {
                 // P225: direct routes carry the caller's param (settings
                 // shell passes the page name / search-focus entry id);
@@ -1375,7 +1389,7 @@ fun ShiinaRoot() {
                     // route now (settings2/SandboxRoot) instead of landing on
                     // the generic Runtime page. RuntimePage stays reachable
                     // via its Feature key; this door opens the sandbox facts.
-                    Route.Sandbox -> com.example.shiina.settings2.SandboxRoot(onBack = { pop() })
+                    Route.Sandbox -> com.example.shiina.settings2.SandboxRoot(onBack = { pop() }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     // IMP-190: per-app / per-action safety rules editor.
                     Route.SafetyPolicies -> com.example.shiina.settings.SafetyPoliciesScreen(onBack = { pop() })
                     // Connect hub (checklist #84/#103/#104/#105): all four former
@@ -1387,6 +1401,7 @@ fun ShiinaRoot() {
                             remoteHost = remoteHost,
                             onOpenTaskLog = { push(Route.McpTaskLog) },
                             settingsState = settings,
+                            focusKey = entry.param.takeIf { it.isNotBlank() },
                         )
                     Route.McpTaskLog -> com.example.shiina.mcpbridge.McpTaskLogRoot(
                         onBack = { pop() },
@@ -1733,6 +1748,7 @@ fun ShiinaRoot() {
                                 onOpenDirectory = { push(Route.Files, it) },
                                 remoteHost = remoteHost,
                                 onOpenTaskLog = { push(Route.McpTaskLog) },
+                                focusKey = featureFocus,
                             )
                         }
                     }

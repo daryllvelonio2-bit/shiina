@@ -158,7 +158,19 @@ fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
     PlainPage(title = "Floating capsule", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         // --- fixed top rows ---
         GroupLabel("Capsule")
-        GroupCard {
+        GroupCard(
+            // IMP-075: idle-opacity/card-size/hide-at-edge/hide-in-fullscreen/
+            // quick-settings have no rows on this page (those behaviors live
+            // in CapsuleService / the QS tile, not here) — anchor them to the
+            // master capsule card so a search/deep-link landing still scrolls
+            // and highlights the capsule's own controls instead of nowhere.
+            modifier = Modifier
+                .settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_IDLE_OPACITY, focusKey) { focusY = it }
+                .settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_CARD_SIZE, focusKey) { focusY = it }
+                .settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_HIDE_AT_EDGE, focusKey) { focusY = it }
+                .settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_HIDE_FULLSCREEN, focusKey) { focusY = it }
+                .settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_QUICK_SETTINGS, focusKey) { focusY = it },
+        ) {
             SwitchRow(
                 title = "Floating capsule",
                 subtitle = if (enabled) "On — show the capsule overlay."

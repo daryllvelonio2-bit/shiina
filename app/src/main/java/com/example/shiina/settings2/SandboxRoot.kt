@@ -65,9 +65,12 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
         }
     }
 
-    PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
+    val sandboxFocusRequester = remember { androidx.compose.foundation.BringIntoViewRequester() }
+    PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY, focusRequester = sandboxFocusRequester) {
         GroupLabel("Runtime")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_NETWORK, focusKey, { focusY = it }, sandboxFocusRequester),
+        ) {
             ListRow(
                 "Sandbox runtime",
                 subtitle = if (sandboxPortPresent) {
@@ -99,7 +102,9 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
             )
         }
         GroupLabel("Workspaces (filesDir/workspaces)")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_USAGE, focusKey, { focusY = it }, sandboxFocusRequester),
+        ) {
             val entries = workspaces
             when {
                 entries == null -> ListRow("Reading…", first = true, chevron = false)

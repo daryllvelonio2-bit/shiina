@@ -98,7 +98,7 @@ fun PhoneOpsRoot(
     // 1 = pace card, 2 = "Per app" label, 3 = search, 4.. = app rows,
     // then the note / alias row / footer items. Only the pace key is
     // wired today; any other focusKey leaves the list where it is.
-    val focusItemIndex = if (focusKey == SettingsFocusKey.OPERATING_PACE) 1 else null
+    val focusItemIndex = if (focusKey == SettingsFocusKey.OPERATING_PACE || focusKey == SettingsFocusKey.SHIZUKU) 1 else null
     val shown = apps.orEmpty().filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
     }

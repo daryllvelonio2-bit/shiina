@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.shiina.ui.components.FooterNote
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -329,7 +331,7 @@ fun FeaturePage(
         Feature.DOWNLOAD -> ExternalLinkRedirect(SettingsLinks.downloadSources(), onOpenExternalLink, onBack)
         Feature.FEEDBACK -> ExternalLinkRedirect(SettingsLinks.sendFeedback(), onOpenExternalLink, onBack)
         Feature.PLUGINS -> PluginsPage(context, onBack)
-        Feature.RUNTIME -> RuntimePage(context, onBack)
+        Feature.RUNTIME -> RuntimePage(context, onBack, focusKey = focusKey)
         // Checklist #74: one folder-grant owner, one canonical title.
         // "Folder access" (FOLDER) stays as a resolvable alias key so saved
         // stacks / deep links / open_* commands keep landing here, but both
@@ -346,8 +348,9 @@ fun FeaturePage(
             remoteHost = remoteHost,
             onOpenTaskLog = onOpenTaskLog,
             settingsState = state,
+            focusKey = focusKey,
         )
-        Feature.SHIZUKU -> ShizukuPage(context, onBack)
+        Feature.SHIZUKU -> ShizukuPage(context, onBack, focusKey = focusKey)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
         Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack, channelId = channelId)
         Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack, onOpenPersona = { onOpenFeature?.invoke(Feature.PERSONA) ?: onBack() }, onOpenRole = onOpenRole)
@@ -531,7 +534,7 @@ private fun PluginsPage(context: Context, onBack: () -> Unit) {
 }
 
 @Composable
-private fun RuntimePage(context: Context, onBack: () -> Unit) {
+private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? = null) {
     // A37 + checklist #95: one Runtime page — status, networking switch,
     // workspaces and clear in a single scroll (no facts→settings swap).
     // The app sandbox port is SandboxPortImpl (files/), shared by
@@ -555,8 +558,12 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
             workspaceBytes = com.example.shiina.settings.AppFacts.dirSize(java.io.File(context.filesDir, "workspace"))
         }
     }
-    PlainPage(title = Feature.RUNTIME, onBack = onBack) {
-        GroupCard {
+    var runtimeFocusY by remember { mutableStateOf<Float?>(null) }
+    val runtimeFocusRequester = remember { androidx.compose.foundation.BringIntoViewRequester() }
+    PlainPage(title = Feature.RUNTIME, onBack = onBack, focusKey = focusKey, focusTargetY = runtimeFocusY, focusRequester = runtimeFocusRequester) {
+        GroupCard(
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+        ) {
             if (sandboxPortPresent) {
                 ListRow("Sandbox runtime", subtitle = "App sandbox port is present on this build.", value = "Present", chevron = false, first = true)
             } else {
@@ -583,7 +590,9 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
             )
         }
         GroupLabel("Workspaces (filesDir/workspaces)")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_USAGE, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+        ) {
             val entries = workspaces
             when {
                 entries == null -> ListRow("Reading…", first = true, chevron = false)
@@ -603,7 +612,9 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         if (confirmClear) {
-            GroupCard {
+            GroupCard(
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+            ) {
                 ListRow(
                     "Clear all workspace files?",
                     subtitle = "Deletes filesDir/workspace contents. Conversations and settings stay.",
@@ -627,7 +638,11 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             ShiinaButton("Keep files", { confirmClear = false }, large = false)
         } else {
+            Box(
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+            ) {
             ShiinaButton("Clear workspace files…", { confirmClear = true }, large = false)
+            }
         }
         clearedMsg?.let { FooterNote(it) }
         FooterNote("Read from this build's wiring and this phone's filesDir, not from a fixture.")
@@ -635,7 +650,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ShizukuPage(context: Context, onBack: () -> Unit) {
+private fun ShizukuPage(context: Context, onBack: () -> Unit, focusKey: String? = null) {
     // P99: live Shizuku state from the controller (installed/running/permission);
     // "prefer Shizuku" is the Auto transport (ready Shizuku wins, wireless
     // debugging is the fallback; "don't turn on wireless debugging" follows
@@ -649,8 +664,12 @@ private fun ShizukuPage(context: Context, onBack: () -> Unit) {
         !shizukuState.permissionGranted -> PhoneSetupCopyShizukuPermNeeded
         else -> PhoneSetupCopyShizukuReady
     }
-    PlainPage(title = Feature.SHIZUKU, onBack = onBack) {
-        GroupCard {
+    var shizukuFocusY by remember { mutableStateOf<Float?>(null) }
+    val shizukuFocusRequester = remember { androidx.compose.foundation.BringIntoViewRequester() }
+    PlainPage(title = Feature.SHIZUKU, onBack = onBack, focusKey = focusKey, focusTargetY = shizukuFocusY, focusRequester = shizukuFocusRequester) {
+        GroupCard(
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SHIZUKU, focusKey, { shizukuFocusY = it }, shizukuFocusRequester),
+        ) {
             ListRow("Status", value = statusLine, chevron = false, first = true)
             ListRow(
                 "Helper transport",

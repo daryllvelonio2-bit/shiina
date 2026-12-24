@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -926,7 +927,7 @@ fun VendorDirectoryPage(
     PlainPage(title = "Add provider", onBack = onBack) {
         SearchField(query, { query = it }, "Search providers", Modifier.padding(bottom = ShiinaSpacing.base))
         // IMP-074: horizontal scroll so long chip rows never clip off-screen.
-        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.lg).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.lg).horizontalScroll(rememberScrollState())) {
             VendorFilter.entries.forEach { f ->
                 SelectChip(filterName(f), selected = filter == f) { filter = f }
             }
@@ -1062,7 +1063,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
             GroupLabel("Official address")
             GroupCard {
                 Row(
-                    Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md),
                 ) {
                     vendor.chatUrls.forEach { url ->
@@ -1329,7 +1330,7 @@ fun VendorFormPage(
         // Checklist #51: chips set the single Base URL field below; typing
         // a URL yourself selects Custom implicitly (no separate state).
         val official = catalogue?.chatUrls.orEmpty()
-        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.md).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.md).horizontalScroll(rememberScrollState())) {
             if (official.isEmpty()) {
                 SelectChip(vendor, selected = preset == vendor) { preset = vendor }
             } else {
@@ -1546,7 +1547,7 @@ fun AppearancePage(
         ) {
             GroupLabel("Background image")
             GroupCard(
-                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
+                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it }.settingsFocus(SettingsFocusKey.CUSTOM_LOGO, focusKey) { focusY = it },
             ) {
                 StudioBackgroundKindPicker(
                     selected = backgroundKind,
@@ -1726,7 +1727,7 @@ fun AppearancePage(
         ) {
             GroupLabel("Background gradient")
             GroupCard(
-                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
+                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it }.settingsFocus(SettingsFocusKey.CUSTOM_LOGO, focusKey) { focusY = it },
             ) {
                 StudioBackgroundKindPicker(
                     selected = backgroundKind,
