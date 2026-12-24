@@ -15,6 +15,8 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.example.shiina.core.trigger.afterCheck
+import com.example.shiina.core.trigger.revertFire
 import com.example.shiina.core.trigger.MemoryTriggerStore
 import com.example.shiina.core.trigger.TriggerDefinition
 import com.example.shiina.core.trigger.TriggerEngine
@@ -418,7 +420,7 @@ object TriggerRuntime {
      * Arm (or cancel, when [atMs] is null) the single shared plan alarm.
      * Exact only when the system allows exact alarms; inexact otherwise.
      */
-    fun scheduleAlarm(context: Context, atMs: Long?) = alarmLock.withLock {
+    fun scheduleAlarm(context: Context, atMs: Long?): Unit = alarmLock.withLock {
         val app = context.applicationContext
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
         val pending = alarmPendingIntent(app)

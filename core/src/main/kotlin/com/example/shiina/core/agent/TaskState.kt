@@ -27,6 +27,69 @@ sealed interface RunProgress {
     data class WaitingForApp(val app: String) : RunProgress
 }
 
+/**
+ * Lightweight sub-status while a long-running step keeps [TaskState.Running] live
+ * instead of freezing on the outer tool name (IMP-105). Pure data + formatting;
+ * producers (spawn_agent batches, ModelCaller retries/failovers) emit values,
+ * the loop tags them onto Running, and app UI prefers [text] over the outer label.
+ */
+sealed interface SubStatus {
+    /** The visible line, e.g. "2/4 subtasks done" or "Retrying (1/3) in 2s…". */
+    val text: String
+
+    /** A downstream batch is draining: [done] of [total] children finished ("failed-but-finished" counts as done). */
+    data class SubtasksDone(val done: Int, val total: Int) : SubStatus {
+        override val text: String get() = SubStatusText.subtasks(done, total)
+    }
+
+    /**
+     * Same-model retry: retry number [attempt] (1-based: the first retry is 1) of [maxAttempts]
+     * (total retries allowed = policy.maxRetries), waiting [waitMs] before the next send
+     * (0 = sending now). [waitText] is the pre-formatted wait shape; see [SubStatusText.fmtWait].
+     */
+    data class Retrying(
+        val attempt: Int, val maxAttempts: Int, val waitMs: Long,
+        val waitText: String? = null,
+    ) : SubStatus {
+        override val text: String get() = SubStatusText.retrying(attempt, maxAttempts, waitText ?: SubStatusText.fmtWait(waitMs))
+    }
+
+    /** Failover: the current model gave up and the next in the chain/group is being asked ("toModel" may be null when unknown). */
+    data class SwitchingModel(val fromModel: String, val toModel: String?) : SubStatus {
+        override val text: String
+            get() = if (toModel.isNullOrBlank()) "Switching model…" else "Switching to $toModel…"
+    }
+}
+
+/** Pure formatting for [SubStatus] (IMP-105). Kept separate so producers and tests share one wording. */
+object SubStatusText {
+    /**
+     * Wait shape for a pending retry: seconds rounded UP so a sub-second wait still reads
+     * "in 1s…" while pending (0 settles to "now"); over a minute reads "1m 5s".
+     */
+    fun fmtWait(waitMs: Long): String {
+        val secs = (waitMs + 999) / 1000
+        if (secs <= 0) return "now"
+        val mins = secs / 60
+        val rem = secs % 60
+        return if (mins > 0) "${mins}m ${rem}s" else "${rem}s"
+    }
+
+    /**
+     * "Retrying (1/3) in 2s…" — attempt is 1-based (the first retry is 1), [waitText] is
+     * [fmtWait]'s shape for the pending wait ("now" drops the "in …" tail).
+     * maxAttempts <= 0 renders without the count.
+     */
+    fun retrying(attempt: Int, maxAttempts: Int, waitText: String): String {
+        val count = if (maxAttempts > 0) " ($attempt/$maxAttempts)" else ""
+        return if (waitText == "now") "Retrying$count…" else "Retrying$count in $waitText…"
+    }
+
+    /** Subtasks progress line; total <= 0 (unknown) renders the done count alone. */
+    fun subtasks(done: Int, total: Int): String =
+        if (total > 0) "$done/$total subtasks done" else "$done subtask(s) done"
+}
+
 sealed interface TaskState {
     /** The finished kinds: answered, failed, cancelled. */
     sealed interface Terminal : TaskState
@@ -40,12 +103,16 @@ sealed interface TaskState {
      * [narration] is what the model wrote with this call (a progress note, not an answer); the UI's "what it is doing" prefers it, then [reason].
      * [preview] is visible text already streamed from the current model request, not yet confirmed as a final answer or tool progress.
      * [mcpConnector] is the external MCP connector being called right now (its name from config); non-empty only while that call runs.
+     * [subStatus] is a lightweight live sub-status (IMP-105): spawn_agent batch progress ("2/4 subtasks done"),
+     * a model retry countdown ("Retrying (1/3) in 2s…"), or a model switch — set only while that work runs,
+     * null otherwise; the UI prefers it over the outer tool/narration label but never over [preview] streaming.
      */
     data class Running(
         val step: Int, val note: String, val tool: String? = null, val progress: RunProgress? = null, val reason: String? = null,
         val narration: String? = null,
         val preview: String? = null,
         val mcpConnector: String? = null,
+        val subStatus: SubStatus? = null,
     ) : TaskState
     /** A capability prerequisite is currently unmet; wait here (see [GateReason]); resume Running once satisfied or the user taps continue. */
     data class Held(val reason: GateReason) : TaskState

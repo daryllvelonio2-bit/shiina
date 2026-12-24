@@ -92,15 +92,37 @@ class ChildAgentRunner(
     private val store: ChildRunStore,
     private val ownerAlive: (RunId) -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * IMP-135: the process-wide seat pool the child gates take seats from
+     * (same pool the main run releases into in teardownRun). When set, each
+     * child releases *its parent's* seat on exit (the gate takes seats
+     * under the parent owner — see ChatLoopRunner.createChildHost), so a
+     * child that borrowed the phone does not leak the seat. Null = no
+     * management (tests/hosts without seats).
+     */
+    private val phoneSeats: PhoneSeats? = null,
 ) : ChildRunHost {
     constructor(
         create: (RunSpec) -> AgentLoop,
         store: ChildRunStore,
         ownerAlive: (RunId) -> Boolean = { true },
         clock: () -> Long = System::currentTimeMillis,
-    ) : this({ spec, _ -> create(spec) }, store, ownerAlive, clock)
+        phoneSeats: PhoneSeats? = null,
+    ) : this({ spec, _ -> create(spec) }, store, ownerAlive, clock, phoneSeats)
 
     private val active = HashMap<RunId, MutableSet<AgentLoop>>()
+    /**
+     * IMP-135: live seat-capable children per parent (non-parallel only —
+     * SpawnAgent excludes the phone verb for parallel children, so they
+     * never take a seat). The phone seat itself is owned by the *parent*
+     * (the gate in createChildHost takes under the parent's id), so the
+     * release must happen in a child's exit — but only when the last
+     * seat-capable child of that parent finishes: parallel siblings share
+     * the parent owner and must not release each other's seats. A child
+     * whose gate never took a seat (no phone touch) releases nothing
+     * (holds() guard).
+     */
+    private val seatChildren = HashMap<RunId, MutableSet<AgentLoop>>()
 
     override suspend fun spawn(spec: RunSpec, format: String?): ChildResult {
         val resources = ResourceScope()
@@ -114,9 +136,36 @@ class ChildAgentRunner(
     private suspend fun runChild(spec: RunSpec, format: String?, resources: ResourceScope): ChildResult {
         require(spec.parent != null && spec.provenance.origin == com.example.shiina.core.run.RunOrigin.Child)
         val parent = spec.parent
+        // IMP-135: register the seat release FIRST, before create() runs, so
+        // reverse-order close runs it LAST — after the child's own trace/
+        // display teardowns registered during create (release-last, same
+        // guarantee as teardownRun). The agent ref is filled by create
+        // below; a create that throws never registers the child, and the
+        // release is then a no-op.
+        var agentRef: AgentLoop? = null
+        if (phoneSeats != null && !spec.parallelChild) {
+            resources.onClose {
+                val a = agentRef ?: return@onClose
+                val last = synchronized(seatChildren) {
+                    seatChildren[parent]?.remove(a)
+                    val empty = seatChildren[parent]?.isEmpty() != false
+                    if (empty) seatChildren.remove(parent)
+                    empty
+                }
+                if (last && phoneSeats.holds(parent.value)) phoneSeats.release(parent.value)
+            }
+        }
         val agent = create(spec, resources)
+        agentRef = agent
         val goal = spec.goal.take(200)
         synchronized(active) { active.getOrPut(parent) { mutableSetOf() } += agent }
+        // IMP-135: a non-parallel child may take the parent's phone seat
+        // (its gate does, under the parent owner); track it so the seat is
+        // released exactly once when the last seat-capable child of this
+        // parent exits. The release itself is registered first (above)
+        // and runs last in spawn()'s close. Parallel children never take
+        // seats (SpawnAgent excludes the phone verb for them).
+        if (!spec.parallelChild) synchronized(seatChildren) { seatChildren.getOrPut(parent) { mutableSetOf() } += agent }
         try {
             store.save(ChildRecord(spec.id.value, parent.value, ChildPhase.Running, atMs = clock(), goal = goal))
             val end = agent.run(spec, RunInbox())
@@ -148,6 +197,9 @@ class ChildAgentRunner(
             throw e
         } finally {
             synchronized(active) { active[parent]?.remove(agent); if (active[parent]?.isEmpty() == true) active.remove(parent) }
+            // IMP-135: the parent's phone-seat release runs LAST in
+            // spawn()'s resources.close() (registered first in runChild),
+            // after this child's own trace/display teardowns.
         }
     }
 

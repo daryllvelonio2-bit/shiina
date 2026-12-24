@@ -17,6 +17,7 @@ import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.Args
 import com.example.shiina.core.tool.Risk
+import com.example.shiina.core.agent.SubStatus
 import com.example.shiina.core.tool.ToolContext
 import com.example.shiina.core.tool.ToolDef
 import com.example.shiina.core.tool.ToolExecution
@@ -81,29 +82,42 @@ internal object SpawnAgent : AgentTool {
         // IMP-158: a Semaphore(3) bounds concurrent children — up to MAX_BATCH
         // goals may be queued, but only MAX_CONCURRENT run at once; the rest
         // wait for a permit (released in order as children finish).
+        // IMP-105: publish "$done/$total subtasks done" onto the parent's live
+        // Running while the batch drains (done = finished, success or failure);
+        // cleared in the finally so the outer step never freezes on "spawn_agent".
+        val total = goals.size
+        val finished = java.util.concurrent.atomic.AtomicInteger(0)
         val permits = Semaphore(MAX_CONCURRENT)
-        val results = coroutineScope {
-            goals.map { goal ->
-                async {
-                    goal to try {
-                        permits.withPermit {
-                            runOne(goal, parent, host, format, steps, limit, parallelChild = true)
+        try {
+            ctx.publishSubStatus(SubStatus.SubtasksDone(0, total))
+            val results = coroutineScope {
+                goals.map { goal ->
+                    async {
+                        goal to try {
+                            permits.withPermit {
+                                runOne(goal, parent, host, format, steps, limit, parallelChild = true)
+                            }
+                        }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) {
+                            val message = Redactor.text("Subtask failed to start: ${e.message ?: e::class.simpleName}").take(limit)
+                            ToolExecution(buildJsonObject {
+                                put("ok", false)
+                                put("goal", goal.take(200))
+                                put("status", "failed")
+                                put("error", Untrusted.wrap(message))
+                            })
+                        } finally {
+                            val done = finished.incrementAndGet()
+                            if (done < total) ctx.publishSubStatus(SubStatus.SubtasksDone(done, total))
                         }
                     }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        val message = Redactor.text("Subtask failed to start: ${e.message ?: e::class.simpleName}").take(limit)
-                        ToolExecution(buildJsonObject {
-                            put("ok", false)
-                            put("goal", goal.take(200))
-                            put("status", "failed")
-                            put("error", Untrusted.wrap(message))
-                        })
-                    }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+            return merge(results)
+        } finally {
+            ctx.publishSubStatus(null)
         }
-        return merge(results)
     }
 
     private suspend fun runOne(goal: String, parent: RunSpec, host: ChildRunHost,

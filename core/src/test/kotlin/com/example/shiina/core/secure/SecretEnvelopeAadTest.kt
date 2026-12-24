@@ -22,6 +22,24 @@ class SecretEnvelopeAadTest {
         assertTrue(r is SecretEnvelope.OpenResult.Opened && r.value == "sk-live-0123456789")
     }
 
+    // IMP-160: a cipher that cannot do AAD must fail closed when asked to seal
+    // with AAD — silently ignoring the AAD would write a v2 blob that
+    // authenticates under any context (the old default did exactly that).
+    @Test fun cipherWithoutAadSupportFailsClosed() {
+        val noAad = object : SecretCipher {
+            override fun encrypt(plain: ByteArray): ByteArray = plain
+            override fun decrypt(data: ByteArray): ByteArray = data
+        }
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            SecretEnvelope.sealText(noAad, "secret")
+        }
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            SecretEnvelope.sealBytes(noAad, "secret".toByteArray(Charsets.UTF_8))
+        }
+        // Legacy v1 sealing never asked for AAD and still works with such a cipher.
+        assertTrue(SecretEnvelope.sealTextLegacy(noAad, "secret").startsWith(SecretEnvelope.TEXT_PREFIX))
+    }
+
     @Test fun legacyV1BlobsStillOpen() {
         val cipher = cipher()
         val legacyText = SecretEnvelope.sealTextLegacy(cipher, "old-secret")

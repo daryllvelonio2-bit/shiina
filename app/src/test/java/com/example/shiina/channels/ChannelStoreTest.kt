@@ -288,6 +288,10 @@ class ChannelStoreTest {
     fun backoffParsesRetryAfterDeltaSecondsAndDates() {
         assertEquals(5_000L, ChannelBackoff.parseRetryAfterMs("5"))
         assertEquals(5_000L, ChannelBackoff.parseRetryAfterMs(" 5 "))
+        // Fractional delta-seconds (Discord retry_after is a Double).
+        assertEquals(1_500L, ChannelBackoff.parseRetryAfterMs("1.5"))
+        assertEquals(250L, ChannelBackoff.parseRetryAfterMs("0.25"))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs("-1.5"))
         assertEquals(null, ChannelBackoff.parseRetryAfterMs(null))
         assertEquals(null, ChannelBackoff.parseRetryAfterMs(""))
         assertEquals(null, ChannelBackoff.parseRetryAfterMs("garbage"))

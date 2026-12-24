@@ -157,8 +157,12 @@ object ChannelStore {
         if (!canOpenAll(context)) return
         val stored = loadStored(context).toMutableMap()
         stored[config.id] = config
-        writeAll(context, stored.values.toList())
-        mirrorToSettingsPrefs(context, config)
+        // IMP-155: mirror only on a landed write — a seal failure aborts
+        // writeAll with channels.json intact, and mirroring an unsaved
+        // config would claim an owner binding the file does not hold.
+        if (writeAll(context, stored.values.toList())) {
+            mirrorToSettingsPrefs(context, config)
+        }
     }
 
     private fun loadStored(context: Context): Map<String, ChannelConfig> = runCatching {
@@ -191,19 +195,22 @@ object ChannelStore {
         }
     }.getOrDefault(emptyMap())
 
-    private fun writeAll(context: Context, configs: List<ChannelConfig>) {
+    private fun writeAll(context: Context, configs: List<ChannelConfig>): Boolean {
         // IMP-155 fail-closed: seal EVERY row before touching the file.
         // Any seal failure aborts the whole write — channels.json keeps its
         // previous contents instead of being overwritten with empty tokens.
-        val sealedRows = sealedRowsOrNull(configs) { seal(it) } ?: return
-        runCatching {
+        // True only when the atomic write landed, so [save] mirrors derived
+        // state only for a config the file actually holds.
+        val sealedRows = sealedRowsOrNull(configs) { seal(it) } ?: return false
+        return runCatching {
             val arr = org.json.JSONArray()
             sealedRows.forEach { arr.put(it) }
             // IMP-155: atomic write (tmp + rename) — a crash mid-writeText
             // would truncate channels.json to unparseable JSON.
             AtomicFiles.write(file(context), JSONObject().put("channels", arr).toString(), durable = false,
                 move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
-        }
+            true
+        }.getOrDefault(false)
     }
 
     /**

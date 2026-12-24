@@ -95,9 +95,24 @@ class ChannelBackoff(
     }
 
     /** Sleep [nextDelayWhileOffline] would return right now, without advancing the sequence. */
-    fun peekDelay(retryAfterHeader: String? = null): Long =
-        if (shouldPauseOffline()) maxMs
-        else nextDelayWithRetryAfter(parseRetryAfterMs(retryAfterHeader))
+    fun peekDelay(retryAfterHeader: String? = null): Long {
+        if (shouldPauseOffline()) return maxMs
+        // IMP-155: peek must not advance `next` — compute the jittered
+        // envelope for the current base without consuming the step
+        // (nextDelayWithRetryAfter would double `next` on every peek).
+        val base = next
+        val computed = if (jitterFraction <= 0.0 || base <= 0L) base.coerceAtMost(maxMs) else {
+            val spread = (base * jitterFraction).toLong()
+            if (spread <= 0L) base.coerceAtMost(maxMs)
+            else {
+                val offset = (jitter().coerceIn(0.0, 1.0) * 2.0 - 1.0) * spread
+                (base + offset.toLong()).coerceIn(1L, maxMs)
+            }
+        }
+        val retryAfterMs = parseRetryAfterMs(retryAfterHeader)
+        if (retryAfterMs == null || retryAfterMs <= 0L) return computed
+        return maxOf(computed, retryAfterMs).coerceAtMost(maxMs)
+    }
 
     /**
      * Record that the server asked for a [retryAfterMs] wait (429): the
@@ -119,6 +134,13 @@ class ChannelBackoff(
             raw.toLongOrNull()?.let { secs ->
                 if (secs <= 0L) return null
                 return (secs * 1_000L).coerceAtMost(MAX_RETRY_AFTER_MS)
+            }
+            // IMP-155 fractional delta-seconds (Discord's retry_after is a
+            // Double, e.g. "1.5" -> 1500 ms; integer-only parsing above
+            // silently dropped it and fell back to plain backoff).
+            raw.toDoubleOrNull()?.let { secs ->
+                if (secs <= 0.0) return null
+                return (secs * 1_000.0).toLong().coerceAtMost(MAX_RETRY_AFTER_MS)
             }
             val dateMs = runCatching {
                 java.time.ZonedDateTime.parse(

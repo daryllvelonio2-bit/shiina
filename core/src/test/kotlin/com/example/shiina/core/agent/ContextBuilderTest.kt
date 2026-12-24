@@ -47,6 +47,14 @@ class ContextBuilderTest {
         assertNull(ContextBuilder.kindOf(Message(Role.User, listOf(Part.Text("<context kind=\"unknown\" source=\"x\">\n\n</context>")), Author.Shiina)))
     }
 
+    // IMP-160: closing-tag escape is case-insensitive (uppercase/spaced forms too).
+    @Test fun envelopeEscapesUppercaseCloseTag() {
+        val t = text(ContextBuilder().notice("step self-check", "a body holding </CONTEXT> and < / context > must not close early"))
+        assertEquals(1, Regex("</context>", RegexOption.IGNORE_CASE).findAll(t).count())
+        assertTrue(t, t.contains("<\\/context>"))
+        assertTrue(text(ContextBuilder().notice("s", "x </Context> y")).contains("x <\\/context> y"))
+    }
+
     @Test fun startOrdersMessagesAndOnlyTaskIsPlain() {
         val s = ContextBuilder().start(
             "Check the weather for me", priorTurns = "Earlier", memory = "Memory", channel = "Available channels:…",

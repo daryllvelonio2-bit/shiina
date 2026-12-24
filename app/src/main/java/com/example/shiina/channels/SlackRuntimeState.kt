@@ -99,7 +99,11 @@ class SlackRuntimeState(context: Context) {
 
     fun saveAccount(account: SlackAccount) = synchronized(lock) {
         // Bot token lives sealed in ChannelStore; app token sealed below. Neither persisted in the account record.
-        persisted = persisted.copy(account = account.copy(appToken = "", botToken = ""), appTokenSealed = seal(account.appToken))
+        // IMP-155 fail-closed: seal first, before mutating state — on a
+        // keystore failure neither the account record nor the previously
+        // sealed app token is touched (no "" wipe, no persist).
+        val appTokenSealed = seal(account.appToken) ?: return@synchronized
+        persisted = persisted.copy(account = account.copy(appToken = "", botToken = ""), appTokenSealed = appTokenSealed)
         persistLocked()
     }
 
@@ -212,10 +216,13 @@ class SlackRuntimeState(context: Context) {
 
     // --------------------------------------------------------------- persist
 
-    private fun seal(value: String): String =
+    // IMP-155: null on failure — saveAccount aborts instead of wiping the
+    // stored paired app token to "" on a transient keystore error (the
+    // same fail-closed rule as ChannelStore.seal).
+    private fun seal(value: String): String? =
         if (value.isBlank()) "" else runCatching {
             SecretEnvelope.sealText(KeystoreKeyCipher(DEFAULT_KEY_ALIAS), value)
-        }.getOrDefault("")
+        }.getOrNull()
 
     private fun openSealed(raw: String): String =
         if (raw.isBlank()) "" else runCatching {

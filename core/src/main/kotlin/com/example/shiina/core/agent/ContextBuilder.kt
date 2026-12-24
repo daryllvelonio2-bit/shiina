@@ -327,7 +327,15 @@ class ContextBuilder(
             "$OPEN${kind.wire}\" source=\"${attr(source)}\" trust=\"${kind.trust.label}\">\n" +
                 escapeBody(body) + "\n$CLOSE"
 
-        internal fun escapeBody(body: String): String = body.replace(CLOSE, "<\\/context>")
+        /**
+         * Any-case closing tag inside a body, with optional whitespace around
+         * the slash forms an attacker can write ("</CONTEXT>", "< / context >").
+         * IMP-160: escaped case-insensitively, like [com.example.shiina.core.screen.observation.Untrusted.escape];
+         * the exact-case replace let an uppercase "</CONTEXT>" close the envelope early.
+         */
+        private val CLOSE_ANY = Regex("<\\s*/\\s*context\\s*>", RegexOption.IGNORE_CASE)
+
+        internal fun escapeBody(body: String): String = CLOSE_ANY.replace(body) { "<\\/context>" }
 
         /** Which kind of context this message is; user original words, tool results, etc. are not context and return null. */
         fun kindOf(m: Message): ContextKind? {

@@ -1207,7 +1207,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             ContactsContract.Data.CONTENT_URI,
         )
             .withSelection(
-                "${ContactsContract.Data.RAW_CONTACT_ID} IN (SELECT ${ContactsContract.RawContacts.TABLE_NAME}._ID FROM ${ContactsContract.RawContacts.TABLE_NAME} WHERE ${ContactsContract.RawContacts.TABLE_NAME}.${ContactsContract.RawContacts.CONTACT_ID} = ?) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",
+                "${ContactsContract.Data.RAW_CONTACT_ID} IN (SELECT raw_contacts._ID FROM raw_contacts WHERE raw_contacts.${ContactsContract.RawContacts.CONTACT_ID} = ?) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",
                 arrayOf(id, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE),
             )
             .build()

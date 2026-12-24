@@ -2612,7 +2612,7 @@ class PhoneScreenPort(
         m.invoke(handle) as? Int
     }.getOrNull()
 
-    private companion object {
+    companion object {
         /** How long the installed-apps list stays reusable for the hallucination guard. */
         const val LIST_TTL_MS = 5 * 60_000L
         /** Shiina PhoneRuntime PLAYBACK_CHECK_MS: mute verification cadence. */

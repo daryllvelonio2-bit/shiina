@@ -227,14 +227,24 @@ class ChatChannelTaskRoute(
         // entry queued: the host's idle observer still delivers whenever the
         // conversation next settles/open, and a later channel message in the
         // same thread restarts the poller via newTask.
-        scope.launch {
-            val backoff = ChannelBackoff(jitterFraction = 0.0, online = ::isOnline)
+        // IMP-155 gap-fix: launch on Dispatchers.Default explicitly — the
+        // injected scope is the host's rememberCoroutineScope() (Main), so
+        // scope.launch would wake the UI thread every poll again. Jittered
+        // (default fraction) per the TTL/backoff comment above; Main is
+        // still entered explicitly around ChatState calls inside
+        // deliverSettledIfPending. Also honour the TTL while offline: cap
+        // the sleep at the remaining lifetime so an offline poller exits
+        // near its deadline instead of one full cap past it.
+        scope.launch(Dispatchers.Default) {
+            val backoff = ChannelBackoff(initialMs = DELIVERY_POLL_MS, online = ::isOnline)
             val deadlineMs = System.currentTimeMillis() + DELIVERY_POLL_TTL_MS
             try {
                 while (hasPendingResult(conversationId) && System.currentTimeMillis() < deadlineMs) {
                     runCatching { deliverSettledIfPending(conversationId) }
                     if (!hasPendingResult(conversationId)) break
-                    delay(backoff.nextDelayWhileOffline())
+                    val remainingMs = deadlineMs - System.currentTimeMillis()
+                    if (remainingMs <= 0L) break
+                    delay(minOf(backoff.nextDelayWhileOffline(), remainingMs))
                 }
             } finally {
                 synchronized(pollingConversations) { pollingConversations.remove(conversationId) }

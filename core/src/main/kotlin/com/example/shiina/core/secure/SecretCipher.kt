@@ -22,13 +22,17 @@ interface SecretCipher {
     /**
      * Encrypt with additional authenticated data (IMP-160): [aad] is bound
      * into the authentication tag but is not stored in the blob, so a blob
-     * sealed for one context cannot be spliced into another. The default
-     * ignores [aad] (legacy behaviour, no authentication of it); a cipher
-     * that supports AAD overrides both halves. Callers that seal WITH aad
-     * must never fall back to the no-aad form on failure.
+     * sealed for one context cannot be spliced into another. A cipher that
+     * supports AAD overrides both halves ([AesGcmCipher] does, and every
+     * production cipher delegates to it). The default **fails closed**:
+     * silently ignoring [aad] would write a v2 blob that authenticates under
+     * any context, defeating the binding. Callers that seal WITH aad must
+     * never fall back to the no-aad form on failure.
      */
-    fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray = encrypt(plain)
+    fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray =
+        throw UnsupportedOperationException("this cipher does not support AAD")
 
-    /** Decrypt a blob sealed with [aad]; see [encrypt]. */
-    fun decrypt(data: ByteArray, aad: ByteArray): ByteArray = decrypt(data)
+    /** Decrypt a blob sealed with [aad]; see [encrypt]. Fails closed like it. */
+    fun decrypt(data: ByteArray, aad: ByteArray): ByteArray =
+        throw UnsupportedOperationException("this cipher does not support AAD")
 }

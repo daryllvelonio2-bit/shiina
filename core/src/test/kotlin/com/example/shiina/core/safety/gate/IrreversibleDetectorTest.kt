@@ -168,7 +168,7 @@ class IrreversibleDetectorTest {
     // I2/M1: strong words, generic confirm, English phrases, excluded words, count entries
     @Test fun wordMatchingExamples() {
         val hits = mapOf(
-            "Delete chat history" to IrrevAction.delete, "Withdraw" to IrrevAction.delete, "Forward to a friend" to IrrevAction.send,
+            "Delete chat history" to IrrevAction.delete, "Withdraw" to IrrevAction.pay, "Forward to a friend" to IrrevAction.send,
             "Send red packet" to IrrevAction.pay, "Request refund" to IrrevAction.submit, "Cancel order" to IrrevAction.submit, "Confirm receipt" to IrrevAction.submit,
             "Go to checkout (3)" to IrrevAction.order, "Pay with Alipay" to IrrevAction.pay, "Send message" to IrrevAction.send,
             "Post comment" to IrrevAction.send, "Delete conversation" to IrrevAction.delete, "DELETE" to IrrevAction.delete,

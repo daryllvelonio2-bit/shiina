@@ -37,6 +37,35 @@ class DirectFetchSsrfTest {
         assertEquals(0, server.requestCount)
     }
 
+    // IMP-160 redirect guard, judged on the target alone (no server needed):
+    // a public page bouncing the fetch into a local/private address, or to a
+    // credentialed/non-http address, is refused before any connection.
+    @Test fun blockedRefusalCoversLoopbackLanCgnatAndMetadata() {
+        val f = DirectFetch(OkHttpClient())
+        for (u in listOf(
+            "http://127.0.0.1:8765/",
+            "http://127.1/",
+            "http://10.0.0.5/admin",
+            "http://172.16.0.9/",
+            "http://192.168.1.10/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://100.127.255.255/",
+            "http://[::1]/",
+            "http://localhost:8765/",
+            "http://router.local/",
+            "http://2130706433/", // 127.0.0.1 as a bare integer
+        )) {
+            val url = WebFetch.parseUrl(u)
+            assertTrue(u, url != null && f.blockedRefusal(url) != null)
+        }
+        // Public addresses pass the pre-check (DNS judgement happens at connect).
+        for (u in listOf("https://example.com/", "https://8.8.8.8/", "http://100.128.0.1/")) {
+            val url = WebFetch.parseUrl(u)
+            assertTrue(u, url != null && f.blockedRefusal(url) == null)
+        }
+    }
+
     @Test fun lanLiteralIsBlocked() {
         val r = fetch("http://192.168.1.10/admin")
         assertTrue(r.toString(), r is WebFetchResult.Failure && r.code == "blocked_url")
