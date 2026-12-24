@@ -1142,8 +1142,8 @@ object BackupZipEngine {
 
     /**
      * IMP-175 verify fix: the only paths exportBackup ever emits with
-     * [KIND_PORTABLE_SEALED] — the sealed-file registry (memory/*,
-     * task_memory/*) and the channels file. Any other path claiming that
+     * [KIND_PORTABLE_SEALED] — the sealed-file registry (the memory and
+     * task_memory trees) and the channels file. Any other path claiming that
      * kind at import is skipped, never re-sealed-and-swapped.
      */
     private fun isPortableSealedPath(path: String): Boolean =
