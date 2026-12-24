@@ -43,7 +43,7 @@ class RemoteHost(
      * (double-auth). Null means this host has no OAuth door and every path takes the
      * token gate.
      */
-    oauth: RemoteOAuth? = null,
+    private val oauth: RemoteOAuth? = null,
 ) {
     private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken, oauth = oauth, protocol = protocol, grants = grants)
     val activity get() = endpoints.activity
