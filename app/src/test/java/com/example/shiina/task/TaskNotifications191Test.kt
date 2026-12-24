@@ -18,8 +18,8 @@ class TaskNotifications191Test {
 
     @Test fun categoryMapping() {
         assertEquals("queued", TaskNotifications.categoryOf(TaskState.Idle, queued = true))
-        assertEquals("needs_you", TaskNotifications.categoryOf(TaskState.Held, queued = false))
-        assertEquals("running", TaskNotifications.categoryOf(TaskState.Running, queued = false))
+        assertEquals("needs_you", TaskNotifications.categoryOf(TaskState.Held(com.example.shiina.core.agent.GateReason("x")), queued = false))
+        assertEquals("running", TaskNotifications.categoryOf(TaskState.Running(0, ""), queued = false))
         assertEquals("result", TaskNotifications.categoryOf(TaskState.Cancelled, queued = false))
     }
 

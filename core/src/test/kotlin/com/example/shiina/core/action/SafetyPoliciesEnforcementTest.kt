@@ -128,25 +128,20 @@ class SafetyPoliciesEnforcementTest {
         assertTrue(sink.all.none { it is RunEvent.Approval && it.decision == "allowed" })
     }
 
-    @Test fun grantedAlwaysAskRunsOnceWithoutLooping() = runTest {
+    @Test fun alwaysAskNeverExecutesRepeatedTapsWithoutConsent() = runTest {
         val policies = SafetyPolicies(
             listOf(SafetyRule("com.gmail", null, SafetyRuleAction.ALWAYS_ASK)),
         )
         val s = Screen190("com.gmail")
-        val sink = Events190()
         val m = FakeModel(OBSERVE190, tap190("@e2"), tap190("@e2"), FINISH190)
-        val l = AgentLoop(
-            m, toolDispatcher(s), "BASE", sink = sink, confirmations = ConfirmationGate(),
+        AgentLoop(
+            m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
             approvals = ApprovalSettings.ASK, selfPackage = "com.shiina.self", safetyPolicies = policies,
-        )
-        val run = async { l.run("send it") }
-        advanceUntilIdle()
-        assertTrue("waiting for confirmation", l.state.value is com.example.shiina.core.agent.TaskState.WaitingConfirmation)
-        l.answerConfirmation(ConfirmChoice.Once)
-        run.await()
-        // First granted Send ran; the repeat needs a fresh ask (single use).
-        assertEquals(listOf("@e2"), s.taps)
-        assertEquals("confirmation_required", m.result190(4).s190("error"))
+        ).run("send it")
+        // Every forced-ask tap is refused until the model obtains consent; no tap runs.
+        assertEquals(emptyList<String>(), s.taps)
+        assertEquals("confirmation_required", m.result190(2).s190("error"))
+        assertEquals("confirmation_required", m.result190(3).s190("error"))
     }
 
     @Test fun autoAllowNeverSkipsPaymentStyleAsk() = runTest {

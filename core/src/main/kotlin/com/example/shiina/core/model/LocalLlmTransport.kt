@@ -190,7 +190,7 @@ class LocalLlmTransport(
     }
 
     /** Plain-text messages in wire order: system first (when non-blank), then each history message's text. */
-    internal fun wireMessages(system: String, messages: List<Message>): List<Pair<String, String>> {
+    fun wireMessages(system: String, messages: List<Message>): List<Pair<String, String>> {
         val out = mutableListOf<Pair<String, String>>()
         if (system.isNotBlank()) out += "system" to system
         for (m in messages) {
