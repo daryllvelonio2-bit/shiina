@@ -106,8 +106,11 @@ object BlanksEngine {
     fun nextBlank(text: String, caret: Int, wrap: Boolean): IntRange? {
         val occurrences = parse(text).occurrences
         if (occurrences.isEmpty()) return null
-        val anchor = caret.coerceIn(0, text.length)
-        val next = occurrences.firstOrNull { it.start >= anchor } ?: return if (wrap) {
+        // A negative caret (clamped from below) anchors before every blank,
+        // so a blank starting at 0 still counts; an in-range caret uses the
+        // strict step (caret on a blank's start advances to the next one).
+        val anchor = if (caret < 0) -1 else caret.coerceIn(0, text.length)
+        val next = occurrences.firstOrNull { it.start > anchor } ?: return if (wrap) {
             val first = occurrences.first()
             first.start..(first.endExclusive - 1)
         } else null
