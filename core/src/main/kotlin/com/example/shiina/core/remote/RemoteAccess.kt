@@ -7,7 +7,9 @@ import java.security.MessageDigest
 
 /**
  * Front door for computer connections: every request passes through here first and only then reaches the protocol layer. The order is fixed:
- * anything from a browser (carrying Origin) is 403; too many auth failures from one address gets 429 first; a wrong access token gets 401. Routing and error serialisation are left to the entry adapter.
+ * anything outside this phone's own web console is rejected when it looks like a foreign browser page — requests carrying an Origin header
+ * are 403 unless they are the same-origin companion console itself (the static [CompanionPage.PATH] page load, which needs no token,
+ * or the console's own same-origin API calls below) — too many auth failures from one address gets 429 first; a wrong access token gets 401. Routing and error serialisation are left to the entry adapter.
  * Tokens are compared in constant time; failures are counted per request source ([HttpRequest.source]), and [clock] is replaceable so tests can move time.
  * Even a correct token is not let through during cooldown: letting it through would tell the guesser "that guess was right", and the cooldown could not stop token guessing.
  * Requests forwarded through the gateway are counted per caller as the gateway sees it, so one anonymous caller guessing wrong only cools itself down.
@@ -37,8 +39,16 @@ class RemoteAccess(
     private val failures = HashMap<String, Failures>()
 
     fun check(req: HttpRequest): Verdict {
-        // Browser requests always carry Origin; MCP clients on a computer do not. A web page must not be able to reach this port (DNS rebinding protection)
-        if (req.header("origin") != null) return Verdict.Reject(403, "Browser requests are not allowed")
+        // Browser requests always carry Origin; MCP clients on a computer do not. A foreign web page must not be
+        // able to reach this port (DNS rebinding protection). IMP-186: the phone's own companion console is the one
+        // browser surface allowed in — its page load (no Origin; a browser navigation cannot send a bearer token,
+        // and the page is static HTML with no phone data) and its same-origin API calls (Origin equal to the
+        // request's own Host) pass this check. Everything else with an Origin header is rejected here, before any
+        // token comparison. The static page load is the single token exemption below (see isPageLoad); every data
+        // route, history included, still needs the bearer token.
+        if (isPageLoad(req)) return Verdict.Pass(RemoteOwnership.NETWORK)
+        val origin = req.header("origin")
+        if (origin != null && !browserAllowed(req, origin)) return Verdict.Reject(403, "Browser requests are not allowed")
         val who = req.source
         val now = clock()
         synchronized(failures) {
@@ -79,6 +89,45 @@ class RemoteAccess(
     }
 
     private fun matches(given: String, expected: String?) = !expected.isNullOrEmpty() && same(given, expected)
+
+    /**
+     * IMP-186: whether a browser Origin may reach this port at all. Only the phone's own web console qualifies:
+     * the page load (GET [CompanionPage.PATH], which navigations reach without an Origin header anyway) and the
+     * console's same-origin API calls (the conversation/history/task JSON under [RemoteTaskApi.ROOT] and the
+     * top-level history alias), where the Origin's host:port equals the request's own Host header. A foreign
+     * page (DNS rebinding, a malicious site on the LAN) has a different Origin host and stays 403, token or not.
+     * Non-browser clients (no Origin) are unaffected.
+     */
+    private fun browserAllowed(req: HttpRequest, origin: String): Boolean {
+        if (isCompanionPagePath(req.path)) return req.method == "GET" && originSameAsHost(origin, req)
+        if (!isCompanionApiPath(req.path)) return false
+        return originSameAsHost(origin, req)
+    }
+
+    private fun isCompanionPagePath(path: String): Boolean = CompanionPage.owns(path)
+
+    /**
+     * IMP-186: the one token exemption — loading the static console page itself. A browser navigation cannot
+     * attach a bearer token, so without this the page could never be reached to paste one into. The exemption
+     * is narrow by construction: GET only, on the page path only, no Origin (a navigation, not a fetch/XHR),
+     * and the page carries no phone data — every JSON/files route it then calls still presents the token and
+     * passes the normal check below. Data routes are never exempted.
+     */
+    private fun isPageLoad(req: HttpRequest): Boolean =
+        req.method == "GET" && isCompanionPagePath(req.path) && req.header("origin") == null
+
+    private fun isCompanionApiPath(path: String): Boolean =
+        path == RemoteTaskApi.ROOT || path.startsWith("${RemoteTaskApi.ROOT}/") ||
+            path == "/history" || path.startsWith("/history/") ||
+            path == "/api/v1/history" || path.startsWith("/api/v1/history/")
+
+    /** True when [origin] (scheme://host[:port]) names exactly the authority in the request's Host header. */
+    private fun originSameAsHost(origin: String, req: HttpRequest): Boolean {
+        val host = req.header("host")?.trim()?.lowercase() ?: return false
+        if (host.isEmpty()) return false
+        val authority = origin.trim().lowercase().substringAfter("://", "").substringBefore('/')
+        return authority.isNotEmpty() && authority == host
+    }
 
     private fun fail(who: String, now: Long) = synchronized(failures) {
         val f = failures.getOrPut(who) { Failures(0, now, 0) }

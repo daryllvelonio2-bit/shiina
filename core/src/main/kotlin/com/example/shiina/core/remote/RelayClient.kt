@@ -177,7 +177,9 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         private val RESPONSE_HEADERS = setOf("content-type", "allow", "retry-after", "www-authenticate", "mcp-protocol-version")
         /** The caller as seen by the gateway: an IPv4 address or the /64 prefix of an IPv6 address; empty when the gateway does not provide it, and those callers share one cooldown. */
         private val CLIENT = Regex("[0-9A-Fa-f.:/]{0,64}")
-        private fun relayPath(path: String) = path == "/mcp" || path == "/api/v1" || path.startsWith("/api/v1/")
+        private fun relayPath(path: String) = path == "/mcp" || path == "/api/v1" || path.startsWith("/api/v1/") ||
+            path == CompanionPage.PATH || path == "${CompanionPage.PATH}/" ||
+            path == "/history" || path.startsWith("/history/")
         private fun validHeaders(headers: Map<String, String>): Boolean = headers.size <= 16 &&
             headers.entries.sumOf { it.key.length + it.value.length } <= 8192 &&
             headers.all { (k, v) -> k in REQUEST_HEADERS && '\r' !in v && '\n' !in v }

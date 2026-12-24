@@ -11,6 +11,7 @@ import com.example.shiina.core.device.shell.RecoveryConsent
 import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.core.net.NetProxy
+import com.example.shiina.core.trigger.conditionCheckGoal
 import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.files.sandbox.ZenFreeTransport
 import com.example.shiina.keepalive.DeviceStateWatcher

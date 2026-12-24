@@ -1,5 +1,11 @@
 package com.example.shiina.memory
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +49,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.shiina.core.learn.memory.MemoryConflict
+import com.example.shiina.core.learn.memory.MemoryConflictResolution
+import com.example.shiina.core.learn.memory.MemoryConsolidation
+import com.example.shiina.core.learn.memory.MemoryImportResult
 import com.example.shiina.core.learn.memory.MemoryItem
 import com.example.shiina.core.learn.memory.MemoryKind
 import com.example.shiina.core.learn.memory.MemoryRecord
@@ -68,8 +78,11 @@ import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 
 /** User-facing memory categories offered when writing a memory by hand. */
 private enum class MemoryCategory(val label: String, val kind: MemoryKind, val keyword: String) {
@@ -911,15 +924,21 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
     var quotes by remember(tick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var autoCount by remember(tick) { mutableStateOf(0) }
     // IMP-184: conflicts (pending vs active with a different value in
-    // the same scope) and near-duplicate pairs for consolidation.
-    var conflicts by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MemoryConflict>>(emptyList()) }
+    // the same scope, or two disagreeing pending rows) and
+    // near-duplicate pairs for consolidation.
+    var conflicts by remember(tick) { mutableStateOf<List<MemoryConflict>>(emptyList()) }
     var duplicatePairs by remember(tick) { mutableStateOf<List<Pair<MetaView, MetaView>>>(emptyList()) }
-    // IMP-184 export/import: JSON/Markdown text is either shown (copy/
-    // share) or pasted in to import; nothing leaves the device silently.
+    // IMP-184 export/import: SAF save/open are the primary path (same
+    // contracts as BackupHubRoot); the inline text box + Copy stay as
+    // the paste fallback, and nothing leaves the device silently.
     var exportText by remember { mutableStateOf<String?>(null) }
     var exportTitle by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
     var importNote by remember { mutableStateOf<String?>(null) }
+    var denyBothConflict by remember { mutableStateOf<MemoryConflict?>(null) }
+    var confirmConsolidation by remember { mutableStateOf(false) }
+    var consolidationNote by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var moveMenuFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
@@ -930,12 +949,11 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                     .map { RecordScope.Session(it.id) }
             }.getOrDefault(emptyList())
             pending = scopes.flatMap { db.pendingFor(it) }.distinctBy { "${it.scope.wire}:${it.id}" }
-            // IMP-184: conflicts + near-duplicates (read-only here).
             conflicts = scopes.flatMap { scope ->
-                com.example.shiina.core.learn.memory.MemoryConsolidation.findConflicts(db, scope)
+                MemoryConsolidation.findConflicts(db, scope)
             }.distinctBy { "${it.scope.wire}:${it.incoming.id}" }
             duplicatePairs = scopes.flatMap { scope ->
-                com.example.shiina.core.learn.memory.MemoryConsolidation.nearDuplicatePairs(db, scope)
+                MemoryConsolidation.nearDuplicatePairs(db, scope)
                     .map { it.first to it.second }
             }.distinctBy { "${it.first.scope.wire}:${it.first.id}:${it.second.id}" }
             // Source quote context per pending row (MetaView has no quote):
@@ -952,9 +970,9 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
         }
         Spacer(Modifier.height(8.dp))
     }
-    // IMP-184: conflict resolution cards — pending proposal vs the
-    // active incumbent for the same (subject, predicate), side by side,
-    // before the plain approve/deny rows below. Keep one / merge both.
+    // IMP-184: conflict resolution cards — the current value and the
+    // newly noticed value side by side in one card, before the plain
+    // approve/deny rows below. Keep either, merge both, or deny both.
     if (conflicts.isNotEmpty()) {
         GroupCard(note = "Conflicts") {
             Column(Modifier.padding(16.dp)) {
@@ -964,54 +982,31 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                 )
                 Spacer(Modifier.height(10.dp))
                 conflicts.forEach { conflict ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text(
-                            "${conflict.subject}.${conflict.predicate}",
-                            style = ShiinaType.Body, color = colors.ink,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Kept now: ${conflict.existing.obj}",
-                            style = ShiinaType.Caption, color = colors.ink2,
-                        )
-                        Text(
-                            "Newly noticed: ${conflict.incoming.obj}",
-                            style = ShiinaType.Caption, color = colors.accent,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
+                    ConflictCard(
+                        conflict = conflict,
+                        onResolve = { resolution ->
+                            if (resolution == MemoryConflictResolution.DELETE_BOTH) {
+                                denyBothConflict = conflict
+                            } else {
                                 scope.launch(Dispatchers.IO) {
-                                    com.example.shiina.core.learn.memory.MemoryConsolidation.resolveConflict(
-                                        runtime.storeDb(), conflict, keepIncoming = false,
-                                    )
+                                    runCatching {
+                                        MemoryConsolidation.resolveConflict(
+                                            runtime.storeDb(), conflict, resolution,
+                                        )
+                                    }
                                     tick++
                                 }
-                            }) { Text("Keep kept") }
-                            TextButton(onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    com.example.shiina.core.learn.memory.MemoryConsolidation.resolveConflict(
-                                        runtime.storeDb(), conflict, keepIncoming = true,
-                                    )
-                                    tick++
-                                }
-                            }) { Text("Keep new") }
-                            TextButton(onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    com.example.shiina.core.learn.memory.MemoryConsolidation.resolveConflict(
-                                        runtime.storeDb(), conflict, keepIncoming = true, merge = true,
-                                    )
-                                    tick++
-                                }
-                            }) { Text("Merge both") }
-                        }
-                    }
+                            }
+                        },
+                    )
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
     }
     // IMP-184: near-duplicate consolidation — same fact stated twice.
+    // Shown first; the merge itself runs behind a confirm (below) and
+    // reports how many records were consolidated away.
     if (duplicatePairs.isNotEmpty()) {
         GroupCard(note = "Near-duplicates") {
             Column(Modifier.padding(16.dp)) {
@@ -1028,68 +1023,198 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val db = runtime.storeDb()
-                        listOf(RecordScope.Global).forEach { dbScope ->
-                            com.example.shiina.core.learn.memory.MemoryConsolidation
-                                .consolidateNearDuplicates(db, dbScope)
-                        }
-                        tick++
-                    }
-                }) { Text("Consolidate duplicates", color = colors.accent) }
+                TextButton(
+                    enabled = !busy,
+                    onClick = { confirmConsolidation = true },
+                ) { Text("Consolidate duplicates", color = colors.accent) }
+                consolidationNote?.let { note ->
+                    Text(note, style = ShiinaType.Caption, color = colors.ink3)
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
     }
-    // IMP-184: export/import memories as JSON/Markdown. Export shows the
-    // document inline (copy/share from the text); import pastes a
-    // document back through the normal put path (secret scan applies).
+    // IMP-184: export/import memories as JSON/Markdown. SAF save/open
+    // are the primary path (same contracts as BackupHubRoot): export
+    // stages the document through cacheDir then streams it to the
+    // picked Uri; import copies the picked file to cacheDir, reads
+    // its text, and only then imports. The inline text box + Copy
+    // button stay as the paste fallback; nothing leaves the device
+    // silently. Export/import cover Global + every session scope;
+    // each imported row lands in its own exported scope.
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri == null) {
+            if (!busy) importNote = "Export cancelled — nothing was written."
+            return@rememberLauncherForActivityResult
+        }
+        val text = exportText
+        if (text == null) {
+            importNote = "Export again — the document is no longer staged."
+            return@rememberLauncherForActivityResult
+        }
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val error = runCatching {
+                val staged = File(context.cacheDir, "memory-export.json")
+                staged.writeText(text)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    staged.inputStream().use { it.copyTo(out) }
+                } ?: error("no output stream for picked destination")
+            }.exceptionOrNull()?.message
+            withContext(Dispatchers.Main) {
+                busy = false
+                importNote = if (error != null) {
+                    "Export reached the picker but writing failed: $error"
+                } else {
+                    "Saved export: $exportTitle"
+                }
+            }
+        }
+    }
+    val exportMdLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri: Uri? ->
+        if (uri == null) {
+            if (!busy) importNote = "Export cancelled — nothing was written."
+            return@rememberLauncherForActivityResult
+        }
+        val text = exportText
+        if (text == null) {
+            importNote = "Export again — the document is no longer staged."
+            return@rememberLauncherForActivityResult
+        }
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val error = runCatching {
+                val staged = File(context.cacheDir, "memory-export.md")
+                staged.writeText(text)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    staged.inputStream().use { it.copyTo(out) }
+                } ?: error("no output stream for picked destination")
+            }.exceptionOrNull()?.message
+            withContext(Dispatchers.Main) {
+                busy = false
+                importNote = if (error != null) {
+                    "Export reached the picker but writing failed: $error"
+                } else {
+                    "Saved export: $exportTitle"
+                }
+            }
+        }
+    }
+    val openDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) {
+            if (!busy) importNote = "Import cancelled — nothing was imported."
+            return@rememberLauncherForActivityResult
+        }
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val outcome = runCatching {
+                val dest = File(context.cacheDir, "memory-import.json")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                } ?: error("no input stream for picked file")
+                if (!dest.isFile || dest.length() == 0L) error("picked file is empty")
+                val text = dest.readText()
+                val db = runtime.storeDb()
+                val result = MemoryConsolidation.importJson(db, RecordScope.Global, text)
+                result to memoryScopesOf(context)
+            }
+            withContext(Dispatchers.Main) {
+                busy = false
+                val failure = outcome.exceptionOrNull()
+                importNote = if (failure != null) {
+                    "Import failed: the picked file could not be read (${failure.message})."
+                } else {
+                    importSummary(outcome.getOrThrow().first)
+                }
+                tick++
+            }
+        }
+    }
     GroupCard(note = "Export / import") {
         Column(Modifier.padding(16.dp)) {
             Text(
-                "Export all active memories in this scope, or import a JSON export published earlier.",
+                "Export all memories (Global and every session) to a file, or import a JSON export back. Imported rows keep their exported scope.",
                 style = ShiinaType.Caption, color = colors.ink3,
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val result = com.example.shiina.core.learn.memory.MemoryConsolidation
-                            .exportStore(runtime.storeDb(), RecordScope.Global)
-                        exportTitle = "JSON export (${result.rows.size} records)"
-                        exportText = result.jsonText
-                    }
-                }) { Text("Export JSON") }
-                TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val result = com.example.shiina.core.learn.memory.MemoryConsolidation
-                            .exportStore(runtime.storeDb(), RecordScope.Global)
-                        exportTitle = "Markdown export (${result.rows.size} records)"
-                        exportText = result.markdownText
-                    }
-                }) { Text("Export Markdown") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val result = memoryExportAll(runtime, context)
+                            withContext(Dispatchers.Main) {
+                                exportTitle = "JSON export (${result.rows.size} records)"
+                                exportText = result.jsonText
+                                runCatching { exportJsonLauncher.launch(memoryExportFileName("json")) }
+                                    .onFailure { importNote = "Export picker unavailable: ${it.message}" }
+                            }
+                        }
+                    },
+                ) { Text("Save JSON…") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val result = memoryExportAll(runtime, context)
+                            withContext(Dispatchers.Main) {
+                                exportTitle = "Markdown export (${result.rows.size} records)"
+                                exportText = result.markdownText
+                                runCatching { exportMdLauncher.launch(memoryExportFileName("md")) }
+                                    .onFailure { importNote = "Export picker unavailable: ${it.message}" }
+                            }
+                        }
+                    },
+                ) { Text("Save Markdown…") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        runCatching {
+                            openDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        }.onFailure { importNote = "Import picker unavailable: ${it.message}" }
+                    },
+                ) { Text("Open JSON…") }
+            }
+            if (busy) {
+                Spacer(Modifier.height(4.dp))
+                Text("Working…", style = ShiinaType.Caption, color = colors.ink3)
             }
             if (exportTitle.isNotBlank() && exportText != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(exportTitle, style = ShiinaType.Caption, color = colors.ink2)
                 Spacer(Modifier.height(4.dp))
                 MemoryInputBox("Export", exportText ?: "", onValueChange = { _ -> })
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        copyToClipboard(context, exportTitle, exportText ?: "")
+                        importNote = "Copied $exportTitle to the clipboard."
+                    }) { Text("Copy") }
+                }
             }
             Spacer(Modifier.height(8.dp))
             MemoryInputBox("Paste JSON to import", importText, onValueChange = { importText = it })
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
-                    enabled = importText.isNotBlank(),
+                    enabled = importText.isNotBlank() && !busy,
                     onClick = {
+                        busy = true
                         scope.launch(Dispatchers.IO) {
-                            val (imported, skipped) = com.example.shiina.core.learn.memory.MemoryConsolidation
-                                .importJson(runtime.storeDb(), RecordScope.Global, importText)
-                            importNote = "Imported $imported record(s)" +
-                                if (skipped > 0) ", skipped $skipped" else "" +
-                                "."
-                            tick++
+                            val result = MemoryConsolidation.importJson(
+                                runtime.storeDb(), RecordScope.Global, importText,
+                            )
+                            withContext(Dispatchers.Main) {
+                                busy = false
+                                importNote = importSummary(result)
+                                tick++
+                            }
                         }
                     },
                 ) { Text("Import JSON", color = colors.accent) }
@@ -1100,6 +1225,84 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
         }
     }
     Spacer(Modifier.height(12.dp))
+    // IMP-184: Delete both is destructive and runs behind this confirm;
+    // both values are fingerprinted for 30 days on confirm.
+    denyBothConflict?.let { conflict ->
+        AlertDialog(
+            onDismissRequest = { denyBothConflict = null },
+            title = { Text("Delete both values?", style = ShiinaType.Title, color = colors.ink) },
+            text = {
+                Text(
+                    "${conflict.subject}.${conflict.predicate}\n" +
+                        "Kept now: ${conflict.existing.obj}\n" +
+                        "Newly noticed: ${conflict.incoming.obj}\n\n" +
+                        "Neither value will be kept. Shiina will not ask about these exact values again for 30 days.",
+                    style = ShiinaType.Body, color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    denyBothConflict = null
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            MemoryConsolidation.resolveConflict(
+                                runtime.storeDb(), conflict, MemoryConflictResolution.DELETE_BOTH,
+                            )
+                        }
+                        tick++
+                    }
+                }) { Text("Delete both", color = colors.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { denyBothConflict = null }) { Text("Cancel", color = colors.ink2) }
+            },
+            containerColor = colors.surface,
+        )
+    }
+    // IMP-184: consolidation merges each near-duplicate pair into its
+    // newer record (tags/pin/quote preserved, loser kept in history).
+    // Confirm first; the result is reported in the Near-duplicates card.
+    if (confirmConsolidation) {
+        AlertDialog(
+            onDismissRequest = { confirmConsolidation = false },
+            title = { Text("Consolidate duplicates?", style = ShiinaType.Title, color = colors.ink) },
+            text = {
+                Text(
+                    "${duplicatePairs.size} near-duplicate ${if (duplicatePairs.size == 1) "pair" else "pairs"} will merge into the newer record " +
+                        "in each scope. Tags, pins and quotes carry over; merged-away records stay in history.",
+                    style = ShiinaType.Body, color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmConsolidation = false
+                    busy = true
+                    scope.launch(Dispatchers.IO) {
+                        val merged = MemoryConsolidation.consolidateAllScopes(
+                            runtime.storeDb(), memoryScopesOf(context),
+                        )
+                        withContext(Dispatchers.Main) {
+                            busy = false
+                            consolidationNote = if (merged == 0) {
+                                "No duplicates needed merging."
+                            } else {
+                                "Consolidated $merged duplicate(s) away."
+                            }
+                            // The Near-duplicates card hides once pairs hit
+                            // zero, so also surface the result in the
+                            // export/import note, which always renders.
+                            importNote = consolidationNote
+                        }
+                        tick++
+                    }
+                }) { Text("Consolidate", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmConsolidation = false }) { Text("Cancel", color = colors.ink2) }
+            },
+            containerColor = colors.surface,
+        )
+    }
     // Learned notes (#29 follow-up): same AppKnowledgeFiles store Knowledge
     // used to decide from. Read here alongside the record rows so both
     // kinds of "waiting for you" are decided in one inbox. The store is
@@ -1250,6 +1453,112 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
     }
     learnedNotesSection()
     Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * IMP-184: one conflict, values side by side. The current value sits
+ * on the left (weight 1) and the newly noticed value on the right;
+ * each column names its provenance (kept now / waiting, pinned,
+ * source, scope+folder, quote). Actions: keep current, keep new,
+ * merge both (new value with current tags/pin/quote/body merged in),
+ * or deny both (confirm dialog in the caller). Two pending rows put
+ * "Waiting" on both sides.
+ */
+@Composable
+private fun ConflictCard(
+    conflict: MemoryConflict,
+    onResolve: (MemoryConflictResolution) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    val existing = conflict.existing
+    val incoming = conflict.incoming
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(
+            "${conflict.subject}.${conflict.predicate}",
+            style = ShiinaType.Body, color = colors.ink,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (existing.pending) "Waiting" else "Kept now",
+                    style = ShiinaType.Caption, color = colors.ink2,
+                )
+                Text(existing.obj, style = ShiinaType.Body, color = colors.ink)
+                Text(conflictMetaLine(existing), style = ShiinaType.Caption, color = colors.ink3)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Newly noticed", style = ShiinaType.Caption, color = colors.accent)
+                Text(incoming.obj, style = ShiinaType.Body, color = colors.ink)
+                Text(conflictMetaLine(incoming), style = ShiinaType.Caption, color = colors.ink3)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { onResolve(MemoryConflictResolution.KEEP_EXISTING) }) {
+                Text("Keep kept")
+            }
+            TextButton(onClick = { onResolve(MemoryConflictResolution.KEEP_INCOMING) }) {
+                Text("Keep new")
+            }
+            TextButton(onClick = { onResolve(MemoryConflictResolution.MERGE) }) {
+                Text("Merge both")
+            }
+            TextButton(onClick = { onResolve(MemoryConflictResolution.DELETE_BOTH) }) {
+                Text("Delete both", color = colors.bad)
+            }
+        }
+    }
+}
+
+/** Provenance line under one conflict value: scope, folder, pin, source. */
+private fun conflictMetaLine(meta: MetaView): String = buildString {
+    append(meta.scope.wire)
+    if (meta.folder.isNotBlank()) append(" · ${meta.folder}")
+    if (meta.pinned) append(" · Pinned")
+    if (meta.sourceType.isNotBlank()) append(" · ${meta.sourceType}")
+    if (meta.tags.isNotEmpty()) append(" · ${meta.tags.joinToString(", ")}")
+}
+
+/** IMP-184: one-line import outcome shared by the SAF and paste paths. */
+private fun importSummary(result: MemoryImportResult): String = buildString {
+    append("Imported ${result.imported} record(s)")
+    if (result.skipped > 0) append(", skipped ${result.skipped}")
+    if (result.secretSkipped > 0) append(", skipped ${result.secretSkipped} secret-shaped")
+    append(".")
+}
+
+/** IMP-184: copy [text] under [label] with the system clipboard. */
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+/** IMP-184: file name offered by the SAF save pickers. */
+private fun memoryExportFileName(ext: String): String {
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    return "shiina-memories-$stamp.$ext"
+}
+
+/**
+ * IMP-184: export Global plus every session scope (the same scope
+ * list the Inbox reads). Call on Dispatchers.IO.
+ */
+private fun memoryExportAll(runtime: MemoryRuntime, context: Context) =
+    MemoryConsolidation.exportAllScopes(runtime.storeDb(), memoryScopesOf(context))
+
+/** Global plus every session scope, newest conversations first as listed. */
+private fun memoryScopesOf(context: Context): List<RecordScope> {
+    val scopes = mutableListOf<RecordScope>(RecordScope.Global)
+    scopes += runCatching {
+        com.example.shiina.chat.ConversationStore.of(context).list()
+            .map { RecordScope.Session(it.id) }
+    }.getOrDefault(emptyList())
+    return scopes
 }
 
 /**

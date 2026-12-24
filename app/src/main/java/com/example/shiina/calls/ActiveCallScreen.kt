@@ -72,6 +72,14 @@ import kotlinx.coroutines.withContext
  * face. [ShiinaInCallService] raises MainActivity on every added call,
  * and the host auto-navigates here while a call is live (see
  * ShiinaApp wiring) until the user leaves manually.
+ *
+ * IMP-180: live captions below the controls — settled lines from
+ * [LiveTranscriptionHost] (the service's mic/VAD transcription), each
+ * labelled by source ("Mic" = this device's microphone capture). When
+ * no transcription is attached (mic unavailable, call not yet active),
+ * the honest note says so; the remote party's cellular audio is never
+ * tapped, so captions are mic-side only and the screen never claims
+ * otherwise.
  */
 
 /** Real Contacts display name for [number], or null (no permission / no match / no number). */
@@ -95,8 +103,9 @@ internal suspend fun contactNameFor(context: Context, number: String?): String? 
                     val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                     val stored = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
                     val normalized = normalizeNumber(stored).removePrefix("+")
-                    // Suffix identity (>= last 9 digits), same rule as the answer policy.
-                    if (normalized.length >= 7 && digits.endsWith(normalized.takeLast(9))) {
+                    // Suffix identity (>= last 9 digits), same rule as the
+                    // answer policy and the shared numbersMatch helper.
+                    if (numbersMatch(number, stored)) {
                         found = if (nameIdx >= 0) cursor.getString(nameIdx) else null
                         break
                     }
@@ -118,6 +127,54 @@ private fun liveTimerText(): String {
         }
     }
     return CallStateHolder.formatElapsed(CallStateHolder.elapsedSeconds(tick))
+}
+
+/** IMP-180: live captions for the active call (mic-side only, labelled). */
+@Composable
+private fun LiveTranscriptCard(callActive: Boolean) {
+    val c = LocalShiinaColors.current
+    val instance by LiveTranscriptionHost.currentFlow.collectAsState()
+    val emptyState = LiveCallTranscription.State()
+    val state by (instance?.state ?: kotlinx.coroutines.flow.flowOf(emptyState))
+        .collectAsState(initial = emptyState)
+    GroupLabel("Live transcript")
+    GroupCard {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            when {
+                instance == null -> Text(
+                    "Live transcription is not attached for this call yet. It starts when the call connects and the microphone is available — the other party's cellular audio is never tapped, so captions are from this device's microphone only.",
+                    style = ShiinaType.Caption, color = c.ink3,
+                )
+                state.lines.isEmpty() -> Text(
+                    state.note ?: if (callActive) {
+                        "Listening… words spoken near this phone's microphone will appear here as they are transcribed."
+                    } else {
+                        "Waiting for the call to connect — transcription starts then."
+                    },
+                    style = ShiinaType.Caption, color = c.ink3,
+                )
+                else -> {
+                    state.lines.takeLast(12).forEach { line ->
+                        val who = when (line.speaker) {
+                            "caller" -> "Caller"
+                            "you" -> "You"
+                            else -> "Mic"
+                        }
+                        Text(
+                            "$who: ${line.text}",
+                            style = ShiinaType.Caption, color = c.ink2,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        "From this device's microphone capture — sealed onto call history when the call ends (with a summary when produced).",
+                        style = ShiinaType.Caption, color = c.ink3,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -349,6 +406,10 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                 }
             }
         }
+
+        // IMP-180: live transcript (mic-side captions, labelled).
+        Spacer(Modifier.height(12.dp))
+        LiveTranscriptCard(callActive = call.isActive)
 
         if (showKeypad) {
             Spacer(Modifier.height(8.dp))

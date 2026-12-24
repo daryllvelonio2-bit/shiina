@@ -58,6 +58,14 @@ class RemoteEndpoints(
             seen(req, req.header("x-shiina-client")?.take(64))
             return HttpResponse(200, CompanionPage.html().toByteArray(Charsets.UTF_8), mapOf("Content-Type" to CompanionPage.CONTENT_TYPE))
         }
+        // IMP-186: top-level history alias (`/history`, `/history/*`). The canonical route is under the API
+        // root; [RemoteTaskApi] maps this prefix onto it so the phone-side switch, bounds and redaction stay
+        // in one handler. Only reached when historyAccess allows it (see the API construction below).
+        if (req.path == "/history" || req.path.startsWith("/history/")) {
+            seen(req, req.header("x-shiina-client")?.take(64))
+            val api = RemoteTaskApi(service, serverVersion, device.takeIf { deviceAccess }, history.takeIf { historyAccess }, companion = companion != null, phone = phone)
+            return api.handle(req)
+        }
         if (req.path == RemoteTaskApi.ROOT || req.path.startsWith("${RemoteTaskApi.ROOT}/")) {
             seen(req, req.header("x-shiina-client")?.take(64))
             if (companionApi != null && CompanionApi.owns(req.path)) return companionApi.handle(req)

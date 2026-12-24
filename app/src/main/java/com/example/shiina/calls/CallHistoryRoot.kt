@@ -41,11 +41,14 @@ import java.util.Locale
  * — see [callTranscriptText]). Null — the default host state — shows the
  * honest no-source line; this screen never invents words a caller said.
  *
- * IMP-180: the host wires [LiveCallTranscription] here — its `finish`
- * seals transcript + summary onto the record at call end, and this
- * screen stays a pure reader (stored sealed text wins, then this
- * provider, then the honest no-source line). "Draft follow-up" hands
- * the record to Chat ([LiveCallTranscription.followUpDraft] seeds the
+ * IMP-180: the in-call service seals transcript + summary onto the
+ * record at call end via [LiveCallTranscription.finish] (live mic lines,
+ * else the recorded WAV transcribed post-call), and this screen stays a
+ * pure reader (stored sealed text wins, then this provider, then the
+ * honest no-source line). The detail can also transcribe a stored
+ * recording on demand, sealing both transcript and summary (LLM seam
+ * when the saved provider answers, else the extractive excerpt). "Draft
+ * follow-up" hands the record to Chat ([callFollowUpDraft] seeds the
  * exact text the host fills the draft with).
  */
 fun interface CallTranscriptProvider {
@@ -324,7 +327,18 @@ private fun CallHistoryDetail(
                     first = live.transcript.isBlank(),
                     showIcon = false,
                     chevron = false,
-                    onClick = { playCallRecording(appContext, live.audioPath) },
+                    onClick = {
+                        // IMP-180: honest failure — a missing file or a
+                        // refused player says so here instead of silence.
+                        val f = File(live.audioPath)
+                        transcribeNote = if (!f.isFile) {
+                            "Could not play — the recording file is no longer on this phone (${live.audioPath})."
+                        } else if (playCallRecording(appContext, live.audioPath)) {
+                            null
+                        } else {
+                            "Could not open a player for this recording. It is saved at ${live.audioPath} — check that a music player is installed."
+                        }
+                    },
                 )
                 if (live.transcript.isBlank()) {
                     ListRow(
@@ -347,11 +361,28 @@ private fun CallHistoryDetail(
                                 if (lines.isEmpty()) {
                                     transcribeNote = "Nothing was transcribed — no on-device voice pack is enabled, or the recording held no speech. Enable a pack in Voice packs, or connect a model, then try again."
                                 } else {
-                                    // Seal transcript (summary stays host-produced: only a
-                                    // host summarizer writes it; here we seal words only).
-                                    val sealed = live.copy(transcript = lines.joinToString("\n") { "Mic: ${it.text}" })
+                                    // IMP-180: seal transcript + summary. Summary
+                                    // via the host LLM seam when the saved provider
+                                    // answers, else the honest extractive excerpt;
+                                    // it is never invented prose.
+                                    val transcript = lines.joinToString("\n") {
+                                        val who = when (it.speaker) {
+                                            "caller" -> "Caller"
+                                            "you" -> "You"
+                                            else -> "Mic"
+                                        }
+                                        "$who: ${it.text}"
+                                    }
+                                    val summary = LlmCallSummarizer(appContext)
+                                        .summarize(transcript, live)
+                                        ?: extractiveCallSummary(transcript)
+                                    val sealed = live.copy(
+                                        transcript = transcript,
+                                        summary = summary.ifBlank { live.summary },
+                                    )
                                     CallSummariesStore.save(appContext, sealed)
-                                    transcribeNote = "Transcribed ${lines.size} line(s) and sealed them on this record."
+                                    transcribeNote = "Transcribed ${lines.size} line(s) and sealed them on this record" +
+                                        if (summary.isNotBlank()) " with a summary." else "."
                                     tick++
                                 }
                                 transcription.close()
@@ -395,21 +426,23 @@ private fun CallHistoryDetail(
     }
 }
 
-/** Play one recorded call file when it still exists (IMP-143 FileProvider URI). */
-private fun playCallRecording(context: Context, audioPath: String) {
+/** Play one recorded call file when it still exists (IMP-143 FileProvider URI).
+ *  Returns false honestly when no player/URI could be opened. */
+private fun playCallRecording(context: Context, audioPath: String): Boolean {
     val f = File(audioPath)
-    if (!f.isFile) return
+    if (!f.isFile) return false
     val uri = runCatching {
         androidx.core.content.FileProvider.getUriForFile(
             context, context.packageName + ".fileprovider", f,
         )
-    }.getOrNull() ?: return
-    runCatching {
+    }.getOrNull() ?: return false
+    return runCatching {
         context.startActivity(
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "audio/*")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         )
-    }
+        true
+    }.getOrDefault(false)
 }

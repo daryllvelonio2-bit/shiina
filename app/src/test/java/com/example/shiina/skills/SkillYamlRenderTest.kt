@@ -69,6 +69,28 @@ class SkillYamlRenderTest {
         assertTrue(SkillYaml.parse(md).body.contains("2. Two"))
     }
 
+    @Test
+    fun taughtMarkdownNamesPlaceholdersAsParameters185() {
+        // IMP-185: {{name}} typed in a manually written skill is extracted
+        // and named as a parameter, in first-use order, without rewriting
+        // the steps themselves.
+        val md = buildTaughtMarkdown(
+            title = "Search the web",
+            instructions = "Search for {{query}} in {{city}}.",
+            steps = listOf("Type {{query}} and submit", "Check results for {{city}}"),
+        )
+        val body = SkillYaml.parse(md).body
+        assertTrue(body.contains("Parameters: {{query}}, {{city}}"))
+        assertTrue(body.contains("Type {{query}} and submit"))
+        assertTrue(body.contains("Check results for {{city}}"))
+    }
+
+    @Test
+    fun taughtMarkdownWithoutPlaceholdersNamesNoParameters185() {
+        val md = buildTaughtMarkdown("Pay bills", "Open each app.", listOf("One"))
+        assertTrue(!SkillYaml.parse(md).body.contains("Parameters:"))
+    }
+
     // ------------------------------------------------------------ SkillsScreen
 
     @Test

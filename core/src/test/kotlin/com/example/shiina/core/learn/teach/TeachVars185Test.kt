@@ -43,4 +43,63 @@ class TeachVars185Test {
         )
         assertEquals(listOf("query", "city"), TeachReplay.variables(s))
     }
+
+    @Test fun setVariableRejectsNonTypeSteps() {
+        val s = session(
+            listOf(TeachStep(1, 1, "com.x", "Search", TeachKind.Click, "Go", null, false, false, false)),
+        )
+        assertTrue(TeachTrace.setVariable(s, 1, "query") is TeachEdit.Secret)
+        assertEquals(null, s.step(1)?.varName)
+    }
+
+    @Test fun extractVarsFindsPlaceholdersInFirstUseOrder() {
+        assertEquals(
+            listOf("query", "city"),
+            teachExtractVars("Search {{query}} near {{City}} then {{query}} again"),
+        )
+        assertEquals(listOf("baseDir"), TeachReplay.variablesIn("cd {{baseDir}}"))
+        assertEquals(emptyList<String>(), teachExtractVars("no placeholders {query} here"))
+        assertEquals(emptyList<String>(), teachExtractVars(""))
+    }
+
+    @Test fun verifyReportsMissingAndBlankValues() {
+        val s = session(
+            listOf(
+                TeachStep(1, 1, "com.x", "Search", TeachKind.Type, "Box", null, false, false, false, varName = "query"),
+                TeachStep(2, 2, "com.x", "Search", TeachKind.Type, "City", null, false, false, false, varName = "city"),
+            ),
+        )
+        val route = TeachRoute.fold(s.steps, setOf("com.android.launcher"), emptySet()) { it }
+        val declared = TeachReplay.variables(s)
+
+        val empty = TeachReplay.verify(route, declared, emptyMap())
+        assertEquals(declared, empty.missing)
+        assertTrue(!empty.ok)
+        assertTrue(empty.lines.joinToString("\n").contains("typed {{query}} in"))
+
+        // A blank test value counts as missing, never as filled.
+        val blank = TeachReplay.verify(route, declared, mapOf("query" to "cats", "city" to "  "))
+        assertEquals(listOf("city"), blank.missing)
+        assertTrue(!blank.ok)
+
+        val full = TeachReplay.verify(route, declared, mapOf("query" to "cats", "city" to "Manila"))
+        assertTrue(full.ok)
+        assertEquals(emptyList<String>(), full.missing)
+        val joined = full.lines.joinToString("\n")
+        assertTrue(joined.contains("typed cats in"))
+        assertTrue(joined.contains("typed Manila in"))
+        assertTrue(!joined.contains("{{"))
+    }
+
+    @Test fun verifyTextSubstitutesOnlySuppliedValues() {
+        val text = "Search {{query}} for news about {{topic}}."
+        val partial = TeachReplay.verifyText(text, mapOf("query" to "cats"))
+        assertEquals(listOf("topic"), partial.missing)
+        assertTrue(!partial.ok)
+        assertEquals(listOf("Search cats for news about {{topic}}."), partial.lines)
+
+        val full = TeachReplay.verifyText(text, mapOf("query" to "cats", "topic" to "dogs"))
+        assertTrue(full.ok)
+        assertEquals(listOf("Search cats for news about dogs."), full.lines)
+    }
 }

@@ -103,6 +103,14 @@ fun teachSubstituteVars(text: String, values: Map<String, String>): String =
         values[m.groupValues[1].lowercase()] ?: m.value
     }
 
+/**
+ * IMP-185: distinct {{name}} placeholders in [text], in first-use order,
+ * lowercased to match [teachSubstituteVars]. Used to extract the parameters
+ * a manually written skill declares, straight from its text.
+ */
+fun teachExtractVars(text: String): List<String> =
+    TEACH_VAR_REGEX.findAll(text).map { it.groupValues[1].lowercase() }.distinct().toList()
+
 val TEACH_VAR_REGEX = Regex("\\{\\{([A-Za-z][A-Za-z0-9_]*)\\}\\}")
 
 private const val MAX_STEPS = 24
@@ -178,11 +186,13 @@ object TeachTrace {
     /**
      * IMP-185: mark a typed step as a parameterized input. Blank or invalid
      * names clear the marker; a sensitive stored note can never become a
-     * variable (its typed text was never saved).
+     * variable (its typed text was never saved), and only a Type step can
+     * carry a variable (the placeholder replaces typed text, nothing else).
      */
     fun setVariable(session: TeachSession, id: Int, name: String?): TeachEdit {
         val step = session.step(id) ?: return TeachEdit.Missing
         if (step.sensitiveOmitted) return TeachEdit.Secret
+        if (step.kind != TeachKind.Type) return TeachEdit.Secret
         val cleaned = name?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
         val updated = step.copy(varName = cleaned)
         return TeachEdit.Ok(session.copy(steps = session.steps.map { if (it.id == id) updated else it }))
@@ -302,13 +312,56 @@ fun teachLine(step: TeachStep): String {
 }
 
 object TeachReplay {
+    /**
+     * IMP-185 dry-run outcome: the substituted [lines] plus, for each
+     * declared variable, whether a non-blank test value was supplied
+     * ([missing] lists the ones still unfilled, in first-use order).
+     * [ok] means every declared variable has a value and no step is left
+     * holding an unsubstituted placeholder.
+     */
+    data class Report(val lines: List<String>, val missing: List<String>) {
+        val ok: Boolean get() = missing.isEmpty()
+    }
+
     /** Dry-run lines for [route]: parameter placeholders substituted from [values]; no step executes. */
     fun dryRun(route: TeachRoute, values: Map<String, String>): List<String> =
         route.steps.mapIndexed { i, step -> "${i + 1}. ${teachSubstituteVars(step.text, values)}" }
 
+    /**
+     * Dry-run [route] and report which declared variables are still
+     * unfilled. Values are trimmed; a blank value counts as missing, so a
+     * test value of spaces never masquerades as filled.
+     */
+    fun verify(route: TeachRoute, declared: List<String>, values: Map<String, String>): Report {
+        val clean = values.mapKeys { it.key.trim().lowercase() }
+            .mapValues { it.value.trim() }
+            .filterValues { it.isNotEmpty() }
+        val missing = declared.map { it.trim().lowercase() }.distinct()
+            .filter { clean[it].isNullOrEmpty() }
+        return Report(dryRun(route, clean), missing)
+    }
+
     /** Variable names in first-use order across the session steps. */
     fun variables(session: TeachSession): List<String> =
         session.steps.mapNotNull { it.varName }.distinct()
+
+    /** Placeholder names in [text] (e.g. a saved skill body), first-use order. */
+    fun variablesIn(text: String): List<String> = teachExtractVars(text)
+
+    /**
+     * Dry-run a saved skill text: extract its {{name}} placeholders, prompt
+     * for each, substitute from [values], and report the unfilled ones.
+     * Executes nothing; the filled text is for preview/verification only.
+     */
+    fun verifyText(text: String, values: Map<String, String>): Report {
+        val declared = teachExtractVars(text)
+        val clean = values.mapKeys { it.key.trim().lowercase() }
+            .mapValues { it.value.trim() }
+            .filterValues { it.isNotEmpty() }
+        val missing = declared.filter { clean[it].isNullOrEmpty() }
+        val filled = text.lineSequence().map { teachSubstituteVars(it, clean) }.toList()
+        return Report(filled, missing)
+    }
 }
 
 object TeachSkill {
@@ -372,7 +425,7 @@ object TeachDraft {
         appendLine("- Write only the entry points, concrete buttons, options, criteria and stop conditions that really decide the outcome; do not write waiting, repeated scrolling or meaningless back-navigation.")
         appendLine("- Typed text was not saved. Do not invent coordinates, passwords, verification codes or payment content.")
         // IMP-185: parameters are placeholders, not demonstration values.
-        val vars = TeachReplay.variables(session)
+        val vars = (TeachReplay.variables(session) + route.steps.flatMap { teachExtractVars(it.text) }).distinct()
         if (vars.isNotEmpty()) appendLine("Parameters (fill at use time, never invent a value): ${vars.joinToString(", ") { "{{$it}}" }}")
         appendLine("Every step comes from the same demonstration. Sources are only: observed, your correction, your explanation. An unwritten entry point must not be inferred to be nonexistent.")
         if (session.truncated) appendLine("There were many steps; only the first ${session.steps.size} were kept.")
@@ -395,7 +448,7 @@ object TeachDraft {
             if (route.steps.isEmpty()) appendLine("(No steps were left to look at)")
             route.steps.forEachIndexed { i, step -> appendLine("${i + 1}. ${step.text}") }
             // IMP-185: name the parameters so a later run fills them instead of guessing.
-            val vars = TeachReplay.variables(session)
+            val vars = (TeachReplay.variables(session) + route.steps.flatMap { teachExtractVars(it.text) }).distinct()
             if (vars.isNotEmpty()) appendLine("Parameters: ${vars.joinToString(", ") { "{{$it}}" }} (supplied at use time)")
             appendLine("These are entry-point clues and operating strategy, not a coordinate macro.")
             appendLine(TeachSkill.NOT_ABSENT)

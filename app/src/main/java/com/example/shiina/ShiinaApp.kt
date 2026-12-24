@@ -1825,11 +1825,10 @@ fun ShiinaRoot() {
                         onBack = { pop() },
                         transcriptProvider = null,
                         onDraftFollowUp = { record ->
-                            chat.requestFillDraft(
-                                "Draft a follow-up message for the call with ${record.number.ifBlank { record.contactName.ifBlank { "this contact" } }} " +
-                                    "on ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(record.startedAtMillis))} " +
-                                    "(${record.durationSeconds}s, ${record.outcome.ifBlank { "unknown outcome" }}).",
-                            )
+                            // IMP-180: shared pure helper — who/when/duration/
+                            // outcome from the sealed record, plus its summary
+                            // and transcript when present. Nothing is sent.
+                            chat.requestFillDraft(com.example.shiina.calls.callFollowUpDraft(record))
                             popToChat()
                         },
                     )

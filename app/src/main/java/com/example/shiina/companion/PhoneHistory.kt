@@ -32,6 +32,12 @@ import kotlinx.serialization.json.putJsonArray
  * phone UI. Viewing history never registers a remotely controllable task.
  * Run events/bodies are redacted exactly like Mika's (secrets never leave
  * the phone through the companion surface).
+ *
+ * IMP-186 (history sync): served at the canonical API-root history routes
+ * and at the top-level history alias (see [com.example.shiina.core.remote.RemoteEndpoints]).
+ * Turn text below is the owner's own chat, but it still passes
+ * [Redactor.text] before it leaves the phone — a bearer token or API key
+ * pasted into a conversation must not travel to the browser/CLI.
  */
 class PhoneHistory(
     private val context: android.content.Context,
@@ -79,8 +85,8 @@ class PhoneHistory(
         turn.runId?.let { put("run_id", it) }
         turn.remoteTaskId?.let { put("source_task_id", it) }
         started?.let { put("started_at_ms", it) }
-        val goal = turn.userText
-        val answer = turn.outcome
+        val goal = Redactor.text(turn.userText)
+        val answer = Redactor.text(turn.outcome)
         put("goal", goal.take(TEXT_LIMIT)); put("answer", answer.take(TEXT_LIMIT))
         put("text_truncated", goal.length > TEXT_LIMIT || answer.length > TEXT_LIMIT)
         put("status", when {
@@ -88,10 +94,10 @@ class PhoneHistory(
             turn.status == "cancelled" -> "cancelled"
             else -> "failed"
         })
-        val failure = DeskTurn.failure(turn) ?: turn.outcome.takeIf { turn.status == "failed" }
+        val failure = DeskTurn.failure(turn) ?: Redactor.text(turn.outcome).takeIf { turn.status == "failed" }
         failure?.let { put("reason", it.take(TEXT_LIMIT)) }
         turn.verified?.let { put("verified", it) }
-        turn.note?.let { put("verification_note", it.take(TEXT_LIMIT)) }
+        turn.note?.let { put("verification_note", Redactor.text(it).take(TEXT_LIMIT)) }
         turn.result?.let { put("result", it) }
     }
 
@@ -166,7 +172,12 @@ class PhoneHistory(
 }
 
 /** Shiina parity with Mika `RemoteConversationReader`: console-facing
- *  conversation list/page/running over the same stores. */
+ *  conversation list/page/running over the same stores.
+ *
+ *  IMP-186: titles and turn text are redacted like [PhoneHistory] before
+ *  they reach the browser (a secret pasted into chat never leaves the
+ *  phone); the page-marker stripping the API layer already applies
+ *  (`PageValues.plain`) still runs on top in [CompanionApi]. */
 class RemoteConversationReader(
     private val conversations: ConversationStore,
     private val runningNow: () -> List<RemoteRunning> = { emptyList() },
@@ -179,7 +190,7 @@ class RemoteConversationReader(
             .map { c ->
                 RemoteConversation(
                     id = c.id,
-                    title = c.title.take(RemoteCompanion.MAX_TITLE),
+                    title = Redactor.text(c.title).take(RemoteCompanion.MAX_TITLE),
                     updatedAtMs = c.updatedAtMs,
                     pinnedAtMs = if (c.pinned) c.updatedAtMs else null,
                     turnCount = c.turns.size,
@@ -194,19 +205,24 @@ class RemoteConversationReader(
         val page = all.drop(start).take(capped)
         return RemoteConversationPage(
             id = record.id,
-            title = record.title.take(RemoteCompanion.MAX_TITLE),
+            title = Redactor.text(record.title).take(RemoteCompanion.MAX_TITLE),
             total = all.size,
             from = start,
             turns = page.mapIndexed { i, turn ->
-                val userOver = turn.userText.length > RemoteCompanion.MAX_USER_TEXT
-                val outOver = turn.outcome.length > RemoteCompanion.MAX_OUTCOME
+                // IMP-186: redact before measuring/truncating, so a masked
+                // secret never counts toward (or leaks past) the page caps.
+                val user = Redactor.text(turn.userText)
+                val out = Redactor.text(turn.outcome)
+                val userOver = user.length > RemoteCompanion.MAX_USER_TEXT
+                val outOver = out.length > RemoteCompanion.MAX_OUTCOME
                 RemoteTurn(
                     index = start + i,
-                    userText = turn.userText.take(RemoteCompanion.MAX_USER_TEXT),
-                    outcome = turn.outcome.take(RemoteCompanion.MAX_OUTCOME),
+                    userText = user.take(RemoteCompanion.MAX_USER_TEXT),
+                    outcome = out.take(RemoteCompanion.MAX_OUTCOME),
                     status = turn.status,
-                    note = turn.note?.take(RemoteCompanion.MAX_NOTE),
+                    note = turn.note?.let { Redactor.text(it).take(RemoteCompanion.MAX_NOTE) },
                     runId = turn.runId,
+                    steers = turn.steers.map { Redactor.text(it) }.take(RemoteCompanion.MAX_STEERS),
                     truncated = userOver || outOver,
                 )
             },

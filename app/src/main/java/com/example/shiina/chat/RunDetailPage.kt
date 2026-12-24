@@ -1193,7 +1193,7 @@ fun InteractiveOperationScreen(
                             val tracker = VelocityTracker()
                             tracker.addPosition(down.uptimeMillis, down.position)
                             down.consume()
-                            val heldJob = launch {
+                            val heldJob = scope.launch {
                                 delay(longMs.toLong())
                                 if (!dragged) {
                                     longFired = true

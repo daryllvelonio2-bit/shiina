@@ -53,6 +53,7 @@ import com.example.shiina.core.learn.skills.SkillDrafter
 import com.example.shiina.core.learn.skills.SkillMeta
 import com.example.shiina.core.learn.skills.SkillStatus
 import com.example.shiina.core.learn.skills.SkillYaml
+import com.example.shiina.core.learn.teach.TeachReplay
 import com.example.shiina.core.tool.Verb
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SkillEntry
@@ -1128,6 +1129,12 @@ private fun PersonalSkillDetailDialog(
     val colors = LocalShiinaColors.current
     val meta = SkillMeta.of(skill.markdown)
     val body = meta.body.takeIf { it.isNotBlank() && (meta.name != null || meta.hadHeader) } ?: skill.markdown
+    // IMP-185: prompt for each {{name}} this skill declares and dry-run the
+    // filled text. Read-only verification — nothing executes and the stored
+    // skill is never rewritten here.
+    val declaredVars = remember(skill.name, skill.markdown) { TeachReplay.variablesIn(body) }
+    var dryValues by remember(skill.name) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var dryReport by remember(skill.name) { mutableStateOf<TeachReplay.Report?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(meta.display ?: SkillsRegistry.displayName(skill.name)) },
@@ -1169,6 +1176,69 @@ private fun PersonalSkillDetailDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 SkillReadingView(body, Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                if (declaredVars.isNotEmpty()) {
+                    Text(
+                        "Inputs: " + declaredVars.joinToString(", ") { "{{$it}}" } +
+                            " — you will be asked for each value when this skill is used.",
+                        style = ShiinaType.Hint, color = colors.ink3,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    declaredVars.forEach { name ->
+                        var dvalue by remember(skill.name, name) { mutableStateOf(dryValues[name] ?: "") }
+                        BasicTextField(
+                            value = dvalue,
+                            onValueChange = {
+                                dvalue = it
+                                dryValues = dryValues + (name to it)
+                                dryReport = null
+                            },
+                            singleLine = true,
+                            textStyle = ShiinaType.Caption.copy(color = colors.ink),
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (dvalue.isEmpty()) {
+                                        Text(
+                                            "Test value for {{" + name + "}}",
+                                            style = ShiinaType.Caption, color = colors.ink3,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                    TextButton(onClick = { dryReport = TeachReplay.verifyText(body, dryValues) }) {
+                        Text("Test replay (dry-run)")
+                    }
+                    dryReport?.let { report ->
+                        if (report.ok) {
+                            Text(
+                                "Dry-run passed: every variable has a test value. Nothing was executed.",
+                                style = ShiinaType.Caption, color = colors.ok,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        } else {
+                            Text(
+                                "Still missing: " + report.missing.joinToString(", ") { "{{$it}}" } +
+                                    ". Fill those in to pass the dry-run.",
+                                style = ShiinaType.Caption, color = colors.warn,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        Text(
+                            "Filled preview:",
+                            style = ShiinaType.Hint, color = colors.ink3,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        SkillReadingView(
+                            report.lines.joinToString("\n"),
+                            Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                        )
+                    }
+                }
                 if (revisions.isNotEmpty()) {
                     Text(
                         "Earlier versions (${revisions.size} archived) — tap one to restore it; " +

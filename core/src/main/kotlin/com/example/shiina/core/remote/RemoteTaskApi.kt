@@ -52,6 +52,15 @@ class RemoteTaskApi(
 
     private fun route(req: HttpRequest): HttpResponse {
         val query = query(req)
+        // IMP-186: top-level history alias. `/history/*` and `/history` name the same read model as
+        // `$ROOT/history/*` below; both go through the one [history] handler so the phone-side switch,
+        // pagination bounds and redaction are identical. A bare `/history` lists conversations.
+        val historyPath = when {
+            req.path == "/history" -> "$ROOT/history/conversations"
+            req.path.startsWith("/history/") -> "$ROOT" + req.path
+            else -> req.path
+        }
+        if (historyPath.startsWith("$ROOT/history/")) return history(req.copyPath(historyPath), query)
         UPLOAD.matchEntire(req.path)?.let { match ->
             if (query.isNotEmpty()) invalid("Uploads do not accept query parameters")
             return upload(req, match.groupValues[1], match.groupValues[2])
@@ -63,7 +72,6 @@ class RemoteTaskApi(
             val (taskId, fileId) = match.destructured
             return ok(fileChunk(service.readFile(taskId, fileId, offset)))
         }
-        if (req.path.startsWith("$ROOT/history/")) return history(req, query)
         if (req.path != "$ROOT/tasks" && !EXPORT_PATH.matches(req.path) && query.isNotEmpty()) invalid("This endpoint accepts no query parameters")
         if (req.path == ROOT) {
             method(req, "GET")
@@ -274,6 +282,9 @@ class RemoteTaskApi(
     private fun wrongMethod(allow: String): Nothing = throw ApiError(405, "method_not_allowed", "Method not allowed", mapOf("Allow" to allow))
     private fun invalid(message: String): Nothing = throw ApiError(400, "invalid_argument", message)
     private fun ok(body: JsonObject, status: Int = 200) = HttpResponse.json(status, body.toString())
+    /** Same request under the canonical history path (IMP-186 top-level alias), so [history] parses one shape. */
+    private fun HttpRequest.copyPath(path: String) =
+        HttpRequest(method, path, headers, body, remote, query, source, accessOwner, accessClient, watch, accessGrant)
     private class ApiError(val status: Int, val code: String, message: String, val headers: Map<String, String> = emptyMap()) : Exception(message)
 
     companion object {

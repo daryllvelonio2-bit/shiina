@@ -46,6 +46,8 @@ import com.example.shiina.core.learn.teach.TeachSession
 import com.example.shiina.core.learn.teach.TeachStep
 import com.example.shiina.core.learn.teach.TeachTrace
 import com.example.shiina.core.learn.teach.teachGoalAccepted
+import com.example.shiina.core.learn.teach.TEACH_VAR_NAME
+import com.example.shiina.core.learn.teach.teachExtractVars
 import com.example.shiina.a11y.AccessibilityTeachCapture
 import com.example.shiina.settings.SkillsRegistry
 import com.example.shiina.ui.components.ListRow
@@ -90,6 +92,15 @@ fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>
             appendLine("## Example steps")
             cleanSteps.forEachIndexed { i, step -> appendLine("${i + 1}. $step") }
         }
+        // IMP-185: placeholders typed in a manually written skill are its
+        // parameters. Name them so a later run asks for each value instead
+        // of inventing one; the {{name}} text itself stays in the steps.
+        val vars = (teachExtractVars(cleanTitle) + teachExtractVars(instructions) +
+            cleanSteps.flatMap { teachExtractVars(it) }).distinct()
+        if (vars.isNotEmpty()) {
+            appendLine()
+            appendLine("Parameters: " + vars.joinToString(", ") { "{{$it}}" } + " (supplied at use time; ask for any missing value)")
+        }
     }.trimEnd()
     val fields = linkedMapOf<String, Any?>(
         "name" to name,
@@ -132,6 +143,10 @@ fun TeachRoot(
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<String?>(null) }
     var showManual by remember { mutableStateOf(false) }
+    // IMP-185 manual dry-run: test values for the {{name}} placeholders found
+    // in the typed title/instructions/steps, and the verification report.
+    var manualValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var manualReport by remember { mutableStateOf<TeachReplay.Report?>(null) }
     // IMP-073: system Back closes the inline manual editor instead of popping Teach.
     androidx.activity.compose.BackHandler(enabled = showManual) { showManual = false }
     val teachScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -218,14 +233,14 @@ fun TeachRoot(
         }
         if (showManual) {
             GroupCard {
-                TeachTextField("Title", title) { title = it }
+                TeachTextField("Title", title) { title = it; manualReport = null }
                 Box(
                     Modifier.fillMaxWidth().padding(start = 16.dp)
                         .height(0.5.dp).background(colors.hair),
                 )
                 TeachTextField(
                     "Instructions", instructions, singleLine = false, minHeight = 72.dp,
-                ) { instructions = it }
+                ) { instructions = it; manualReport = null }
             }
             Spacer(Modifier.height(16.dp))
             GroupLabel("Example steps")
@@ -242,7 +257,7 @@ fun TeachRoot(
                     Box(Modifier.weight(1f)) {
                         BasicTextField(
                             value = step,
-                            onValueChange = { v -> steps = steps.toMutableList().also { it[idx] = v } },
+                            onValueChange = { v -> steps = steps.toMutableList().also { it[idx] = v }; manualReport = null },
                             singleLine = false,
                             textStyle = ShiinaType.Body.copy(color = colors.ink),
                             cursorBrush = SolidColor(colors.accent),
@@ -275,6 +290,74 @@ fun TeachRoot(
         }
         Spacer(Modifier.height(8.dp))
         ShiinaButton("Add a step", { steps = steps + "" }, large = false)
+
+        // IMP-185: manual placeholders — extract every {{name}} from what was
+        // typed, prompt for a test value per name, and dry-run the filled
+        // text. Nothing executes; this only verifies the skill reads whole.
+        val manualDeclared = remember(title, instructions, steps) {
+            (teachExtractVars(title) + teachExtractVars(instructions) +
+                steps.flatMap { teachExtractVars(it) }).distinct()
+        }
+        if (manualDeclared.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            GroupLabel("Variables · ${manualDeclared.size}")
+            GroupCard {
+                manualDeclared.forEach { name ->
+                    var mvalue by remember(name) { mutableStateOf(manualValues[name] ?: "") }
+                    BasicTextField(
+                        value = mvalue,
+                        onValueChange = { mvalue = it; manualValues = manualValues + (name to it); manualReport = null },
+                        singleLine = true,
+                        textStyle = ShiinaType.Body.copy(color = colors.ink),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (mvalue.isEmpty()) {
+                                    Text(
+                                        "Test value for {{" + name + "}}",
+                                        style = ShiinaType.Body, color = colors.ink3,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton("Test replay", {
+                val text = buildTaughtMarkdown(title, instructions, steps.filter { it.isNotBlank() })
+                manualReport = TeachReplay.verifyText(text, manualValues)
+            }, large = false)
+            manualReport?.let { report ->
+                if (report.ok) {
+                    Text(
+                        "Dry-run passed: every variable has a test value. Nothing was executed.",
+                        style = ShiinaType.Caption, color = colors.ok,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                } else {
+                    Text(
+                        "Still missing: " + report.missing.joinToString(", ") { "{{$it}}" } +
+                            ". Fill those in to pass the dry-run.",
+                        style = ShiinaType.Caption, color = colors.warn,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                Text(
+                    "Filled preview:",
+                    style = ShiinaType.Caption, color = colors.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                Text(
+                    report.lines.joinToString("\n"),
+                    style = ShiinaType.Caption, color = colors.ink2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
 
         if (error != null) {
             Text(
@@ -397,10 +480,17 @@ fun TeachCaptureSection(
     // resume restarts it against the same session.
     var paused by remember { mutableStateOf(false) }
     var annotations by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
-    // IMP-185: per-step variable names + dry-run test values/lines.
+    // IMP-185: per-step variable names (keyed by TeachStep.id, never by
+    // display position, so deleting a step cannot shift a name onto its
+    // neighbour) + dry-run test values/report.
     var varNames by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var replayValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var replayLines by remember { mutableStateOf<List<String>?>(null) }
+    var replayReport by remember { mutableStateOf<TeachReplay.Report?>(null) }
+    // IMP-185: two-phase save. Finish only moves to Reviewing and shows the
+    // per-step review (variable fields, annotate, delete) plus the dry-run
+    // section; the draft is created and stored only when the user taps
+    // "Save as skill" after reviewing. [reviewing] gates that phase.
+    var reviewing by remember { mutableStateOf(false) }
 
     fun start() {
         if (!teachGoalAccepted(goal)) {
@@ -408,6 +498,12 @@ fun TeachCaptureSection(
             return
         }
         notice = null; draft = null; draftId = null
+        reviewing = false
+        annotations = emptyMap()
+        varNames = emptyMap()
+        replayValues = emptyMap()
+        replayReport = null
+        paused = false
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(32)
         session = TeachSession(id = id, goal = goal.trim(), phase = TeachPhase.Recording)
         recording = true
@@ -429,14 +525,35 @@ fun TeachCaptureSection(
         captureJob = null
         val current = session ?: return
         recording = false
+        paused = false
+        // IMP-185: phase 1 only — stop collecting and open the review. No
+        // draft is folded or stored here, so variable names and annotations
+        // typed afterwards (and any step deletions) are what save() uses.
+        // Seeding varNames from already-marked steps writes back what a
+        // resumed demo left, keyed by step id.
+        varNames = current.steps.mapNotNull { s -> s.varName?.let { s.id to it } }.toMap()
+        replayReport = null
+        reviewing = true
+        session = current.copy(phase = TeachPhase.Reviewing)
+        notice = "Review the steps below. Mark typed steps with a variable name, check the dry-run, then tap Save as skill."
+    }
+
+    fun save() {
+        val current = session ?: return
         busy = true
         scope.launch(Dispatchers.IO) {
-            val done0 = current.copy(phase = TeachPhase.Reviewing)
-            // IMP-185: fold the per-step variable markers into the reviewed session first.
-            val done = varNames.entries.fold(done0) { acc, (stepId, name) ->
+            // IMP-185: fold per-step variable markers (by step id) and
+            // annotations into the reviewed session before drafting, so the
+            // saved skill carries both. A sensitive note is refused by
+            // TeachTrace.annotate and simply not folded.
+            var done = current.copy(phase = TeachPhase.Reviewing)
+            done = varNames.entries.fold(done) { acc, (stepId, name) ->
                 (TeachTrace.setVariable(acc, stepId, name) as? TeachEdit.Ok)?.session ?: acc
             }
-            replayLines = null
+            done = annotations.entries.fold(done) { acc, (stepId, note) ->
+                (TeachTrace.annotate(acc, stepId, note, null) as? TeachEdit.Ok)?.session ?: acc
+            }
+            replayReport = null
             val route = TeachRoute.fold(done.steps, launcherPackages, browserPackages, appLabel)
             val result = if (route.steps.any { it.kind != null }) {
                 TeachDraft.draft(
@@ -457,6 +574,7 @@ fun TeachCaptureSection(
                     val id = java.util.UUID.randomUUID().toString()
                     runCatching { store.putPending(id, result.skill) }
                     draft = result.skill; draftId = id
+                    reviewing = false
                     notice = "Draft saved for your approval in Skills."
                     onSaved()
                 }
@@ -493,6 +611,7 @@ fun TeachCaptureSection(
             when {
                 busy -> "Saving the demo…"
                 recording -> "Recording… ${live?.steps?.size ?: 0} step(s) so far"
+                reviewing -> "Reviewing — ${live?.steps?.size ?: 0} step(s). Mark variables, run the dry-run, then Save as skill."
                 draft != null -> "Draft: ${draft!!.name} — approve or reject it in Skills."
                 else -> "Not recording."
             },
@@ -535,6 +654,8 @@ fun TeachCaptureSection(
                     }, enabled = !busy, large = false)
                 }
             }
+        } else if (reviewing) {
+            ShiinaButton("Save as skill", { save() }, enabled = !busy)
         } else {
             ShiinaButton("Start demonstration", { start() }, enabled = !busy)
         }
@@ -557,31 +678,56 @@ fun TeachCaptureSection(
                             "Delete", style = ShiinaType.Caption, color = colors.bad,
                             modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                 val current = session ?: return@clickable
-                                session = current.copy(steps = current.steps.filterIndexed { j, _ -> j != absIndex - 1 })
-                                annotations = annotations.filterKeys { it != absIndex }
+                                session = current.copy(steps = current.steps.filter { it.id != step.id })
+                                annotations = annotations.filterKeys { it != step.id }
                                 varNames = varNames.filterKeys { it != step.id }
+                                replayReport = null
                             },
                         )
                     }
                 }
-                // IMP-185: mark a typed step as a {{variable}} input.
+                // IMP-185: mark a typed step as a {{variable}} input. Keyed by
+                // step.id (remembered on it too), so deletions cannot shift a
+                // name onto a neighbouring step. A sensitive step's text was
+                // never saved, so its field is disabled with an explanation.
                 if (!recording && step.kind == TeachKind.Type) {
-                    var vname by remember(absIndex) { mutableStateOf(varNames[absIndex] ?: "") }
-                    BasicTextField(
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
-                        value = vname, onValueChange = { vname = it; varNames = varNames + (absIndex to it) },
-                        singleLine = true,
-                        textStyle = ShiinaType.Caption.copy(color = colors.ink3),
-                        decorationBox = { inner ->
-                            Box {
-                                if (vname.isEmpty()) Text("Variable name, e.g. query", style = ShiinaType.Caption, color = colors.ink3)
-                                inner()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
-                    )
+                    if (step.sensitiveOmitted) {
+                        Text(
+                            "Typed text was not saved, so this step cannot become a variable.",
+                            style = ShiinaType.Caption, color = colors.ink3,
+                            modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+                        )
+                    } else {
+                        var vname by remember(step.id) { mutableStateOf(varNames[step.id] ?: step.varName ?: "") }
+                        BasicTextField(
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
+                            value = vname,
+                            onValueChange = { v ->
+                                vname = v
+                                varNames = varNames + (step.id to v)
+                                replayReport = null
+                            },
+                            singleLine = true,
+                            textStyle = ShiinaType.Caption.copy(color = colors.ink3),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (vname.isEmpty()) Text("Variable name, e.g. query", style = ShiinaType.Caption, color = colors.ink3)
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
+                        )
+                        val cleaned = vname.trim().lowercase()
+                        if (cleaned.isNotEmpty() && !TEACH_VAR_NAME.matches(cleaned)) {
+                            Text(
+                                "Use letters, digits and underscores, starting with a letter (e.g. query).",
+                                style = ShiinaType.Caption, color = colors.bad,
+                                modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+                            )
+                        }
+                    }
                 }
-                if (!recording && step.varName != null) {
+                if (!recording && step.varName != null && varNames[step.id].isNullOrBlank()) {
                     Text(
                         "Parameter {{" + step.varName + "}}",
                         style = ShiinaType.Caption, color = colors.accent,
@@ -589,10 +735,11 @@ fun TeachCaptureSection(
                     )
                 }
                 if (!recording) {
-                    var note by remember(absIndex) { mutableStateOf(annotations[absIndex] ?: "") }
+                    var note by remember(step.id) { mutableStateOf(annotations[step.id] ?: "") }
                     BasicTextField(
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
-                        value = note, onValueChange = { note = it; annotations = annotations + (absIndex to it) },
+                        value = note,
+                        onValueChange = { note = it; annotations = annotations + (step.id to it) },
                         singleLine = true,
                         textStyle = ShiinaType.Caption.copy(color = colors.ink3),
                         decorationBox = { inner ->
@@ -606,15 +753,38 @@ fun TeachCaptureSection(
                 }
             }
         }
-        // IMP-185: dry-run replay — substitute test values, execute nothing.
-        val vars = live?.let { TeachReplay.variables(it) }.orEmpty()
-        if (!recording && vars.isNotEmpty()) {
+        // IMP-185: dry-run replay verification — substitute test values,
+        // execute nothing, and report what is still missing. Shown whenever
+        // there are captured steps (not only after a committed varName), so
+        // the user can see the prompt list from the fields currently typed.
+        if (!recording && liveSteps.isNotEmpty()) {
+            val declared = remember(liveSteps, varNames) {
+                val typed = liveSteps.mapNotNull { s ->
+                    varNames[s.id]?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
+                        ?: s.varName
+                }
+                val fromText = liveSteps.flatMap { teachExtractVars(teachStepLine(it)) }
+                (typed + fromText).distinct()
+            }
             Spacer(Modifier.height(8.dp))
-            vars.forEach { name ->
+            Text(
+                "Dry-run replay (nothing is executed)",
+                style = ShiinaType.Caption, color = colors.ink,
+                modifier = Modifier.padding(start = 18.dp, top = 4.dp),
+            )
+            if (declared.isEmpty()) {
+                Text(
+                    "No variables yet. Mark a typed step with a name like query and it will be asked for at run time.",
+                    style = ShiinaType.Caption, color = colors.ink3,
+                    modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+                )
+            }
+            declared.forEach { name ->
                 var value by remember(name) { mutableStateOf(replayValues[name] ?: "") }
                 BasicTextField(
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
-                    value = value, onValueChange = { value = it; replayValues = replayValues + (name to it) },
+                    value = value,
+                    onValueChange = { value = it; replayValues = replayValues + (name to it); replayReport = null },
                     singleLine = true,
                     textStyle = ShiinaType.Caption.copy(color = colors.ink3),
                     decorationBox = { inner ->
@@ -627,18 +797,39 @@ fun TeachCaptureSection(
                 )
             }
             ShiinaButton("Test replay", {
-                val reviewed = live?.copy(
-                    steps = live.steps.map { s ->
-                        val n = varNames[s.id]?.trim()?.lowercase()
-                        s.copy(varName = n?.takeIf { it.matches(com.example.shiina.core.learn.teach.TEACH_VAR_NAME) })
-                    },
-                )
-                val route = reviewed?.let { TeachRoute.fold(it.steps, launcherPackages, browserPackages, appLabel) }
-                replayLines = route?.let { TeachReplay.dryRun(it, replayValues) }.orEmpty()
-                    .ifEmpty { listOf("No steps to replay yet.") }
+                // Apply the currently typed names (by step id) before folding,
+                // so the dry-run substitutes exactly what Save as skill would.
+                var reviewed = live?.copy(phase = TeachPhase.Reviewing) ?: return@ShiinaButton
+                reviewed = varNames.entries.fold(reviewed) { acc, (stepId, raw) ->
+                    (TeachTrace.setVariable(acc, stepId, raw) as? TeachEdit.Ok)?.session ?: acc
+                }
+                val route = TeachRoute.fold(reviewed.steps, launcherPackages, browserPackages, appLabel)
+                val reportDeclared = (TeachReplay.variables(reviewed) +
+                    route.steps.flatMap { teachExtractVars(it.text) }).distinct()
+                replayReport = if (route.steps.isEmpty()) {
+                    TeachReplay.Report(listOf("No steps to replay yet."), reportDeclared)
+                } else {
+                    TeachReplay.verify(route, reportDeclared, replayValues)
+                }
             }, enabled = !busy, large = false)
-            replayLines?.forEach { line ->
-                Text(line, style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
+            replayReport?.let { report ->
+                if (report.ok && report.lines.firstOrNull() != "No steps to replay yet.") {
+                    Text(
+                        "Dry-run passed: every variable has a test value. Nothing was executed.",
+                        style = ShiinaType.Caption, color = colors.ok,
+                        modifier = Modifier.padding(start = 18.dp, top = 4.dp),
+                    )
+                } else if (report.missing.isNotEmpty()) {
+                    Text(
+                        "Still missing: " + report.missing.joinToString(", ") { "{{$it}}" } +
+                            ". Fill those in to pass the dry-run.",
+                        style = ShiinaType.Caption, color = colors.warn,
+                        modifier = Modifier.padding(start = 18.dp, top = 4.dp),
+                    )
+                }
+                report.lines.forEach { line ->
+                    Text(line, style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
+                }
             }
         }
         notice?.let {

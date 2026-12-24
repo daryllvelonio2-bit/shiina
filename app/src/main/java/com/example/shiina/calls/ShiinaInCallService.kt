@@ -10,6 +10,10 @@ import android.telecom.InCallService
 import android.telecom.VideoProfile
 import androidx.core.content.ContextCompat
 import com.example.shiina.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * In-call service (P161): receives Telecom call callbacks while Shiina is the
@@ -23,6 +27,22 @@ import com.example.shiina.MainActivity
  *    Telecom requires;
  * 3. hands a finished Telecom call to [CallSummaryRecorder] so P170 history
  *    gets a real duration — it never invents outcome/transcript text.
+ *
+ * IMP-180: while a call is ACTIVE the service also (a) starts the
+ * [StandardAudioPipeline] mic capture into `filesDir/call-audio/` (only
+ * with RECORD_AUDIO granted — the pipeline refuses honestly without it)
+ * and (b) attaches [LiveTranscriptionHost], whose live mic/VAD lines are
+ * shown on the active-call screen. On removal the recorder takes the
+ * sealed transcript: lines captured live (host-STT/vendor via
+ * `appendLine`) win; otherwise the recorded WAV is transcribed
+ * post-call (`transcribeWav` over the pipeline output) and sealed with
+ * the record's `audioPath`; a short LLM summary (host seam
+ * [LlmCallSummarizer]) is sealed when the saved provider answers, else
+ * the deterministic [extractiveCallSummary] excerpt. The remote party's
+ * cellular audio is never tapped — transcript lines are labelled "Mic"
+ * (this device's microphone), so history never overclaims whose words
+ * they are. When the mic cannot start the call still records history
+ * with the honest no-source line; nothing is faked.
  *
  * Without the default-dialer role this service never binds, [CallStateHolder]
  * stays empty, and the settings checklist reports "not default dialer"
@@ -45,15 +65,21 @@ class ShiinaInCallService : InCallService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val pendingAnswers = mutableMapOf<String, Runnable>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var audioPipeline: StandardAudioPipeline? = null
+    private var capturedWav: java.io.File? = null
+    private var transcriptionAttached: Boolean = false
 
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             CallStateHolder.onCallStateChanged(call)
+            maybeStartCapture(call)
             maybeAutoAnswer(call)
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
             CallStateHolder.onCallStateChanged(call)
+            maybeStartCapture(call)
             maybeAutoAnswer(call)
         }
 
@@ -91,6 +117,7 @@ class ShiinaInCallService : InCallService() {
         super.onCallAdded(call)
         call.registerCallback(callback)
         CallStateHolder.onCallAdded(call)
+        maybeStartCapture(call)
         // IMP-179: bring the in-call UI forward. MainActivity opts into
         // show-when-locked / turn-screen-on while a call is live; here we
         // only raise it. Failure to start an activity (background-start
@@ -122,8 +149,105 @@ class ShiinaInCallService : InCallService() {
         super.onCallRemoved(call)
         pendingAnswers.remove(callKey(call))?.let { handler.removeCallbacks(it) }
         call.unregisterCallback(callback)
-        CallSummaryRecorder.recordFinished(this, call, CallStateHolder.current.value)
+        val snapshot = CallStateHolder.current.value
+        // IMP-180: stop capture first so the WAV is complete, then seal
+        // transcript/summary onto the history record (async: STT + LLM
+        // are IO work; Telecom removal must stay prompt).
+        val wav = capturedWav
+        capturedWav = null
+        val wasAttached = transcriptionAttached
+        transcriptionAttached = false
+        audioPipeline?.stopCapture()
+        audioPipeline?.release()
+        audioPipeline = null
+        scope.launch {
+            runCatching {
+                CallSummaryRecorder.recordFinished(this@ShiinaInCallService, call, snapshot)
+                val record = CallSummariesStore.load(this@ShiinaInCallService)
+                    .lastOrNull { it.callId == snapshot?.phoneCallId } ?: return@runCatching
+                if (wasAttached) {
+                    val instance = LiveTranscriptionHost.current()
+                    if (instance != null && instance.state.value.lines.isNotEmpty()) {
+                        // Live lines win; also seal the recorded WAV path so
+                        // the recording stays playable from history.
+                        val withAudio = if (wav != null && wav.isFile) {
+                            record.copy(audioPath = wav.absolutePath)
+                        } else record
+                        LiveTranscriptionHost.finishFor(this@ShiinaInCallService, withAudio)
+                    } else if (wav != null && wav.isFile) {
+                        val post = LiveCallTranscription(
+                            this@ShiinaInCallService,
+                            summarizer = LlmCallSummarizer(this@ShiinaInCallService),
+                        )
+                        val lines = runCatching { post.transcribeWav(wav) }.getOrDefault(emptyList())
+                        if (lines.isNotEmpty()) {
+                            val transcript = lines.joinToString("\n") {
+                                val who = when (it.speaker) {
+                                    "caller" -> "Caller"
+                                    "you" -> "You"
+                                    else -> "Mic"
+                                }
+                                "$who: ${it.text}"
+                            }
+                            val summary = LlmCallSummarizer(this@ShiinaInCallService)
+                                .summarize(transcript, record)
+                                ?: extractiveCallSummary(transcript)
+                            CallSummariesStore.save(
+                                this@ShiinaInCallService,
+                                record.copy(
+                                    transcript = transcript,
+                                    summary = summary,
+                                    audioPath = wav.absolutePath,
+                                ),
+                            )
+                        } else {
+                            CallSummariesStore.save(
+                                this@ShiinaInCallService,
+                                record.copy(audioPath = wav.absolutePath),
+                            )
+                        }
+                        post.close()
+                    } else if (wav != null && wav.isFile) {
+                        CallSummariesStore.save(
+                            this@ShiinaInCallService,
+                            record.copy(audioPath = wav.absolutePath),
+                        )
+                    }
+                } else if (wav != null && wav.isFile) {
+                    CallSummariesStore.save(
+                        this@ShiinaInCallService,
+                        record.copy(audioPath = wav.absolutePath),
+                    )
+                }
+            }
+        }
         CallStateHolder.onCallRemoved(call)
+    }
+
+    /**
+     * IMP-180: once Telecom reports the call ACTIVE, start the mic
+     * capture ([StandardAudioPipeline] WAV — only with RECORD_AUDIO;
+     * the pipeline refuses honestly without it) and attach live
+     * transcription ([LiveTranscriptionHost]) for on-screen captions.
+     * Idempotent per call; a mic that cannot start simply means no
+     * captions/recording — history still records the call itself.
+     */
+    private fun maybeStartCapture(call: Call) {
+        if (callState(call) != Call.STATE_ACTIVE) return
+        if (transcriptionAttached) return
+        val key = callKey(call)
+        val number = call.details?.handle?.schemeSpecificPart
+        val pipeline = audioPipeline ?: StandardAudioPipeline(this).also { audioPipeline = it }
+        val wavFile = java.io.File(pipeline.captureDir(), "call-$key-${System.currentTimeMillis()}.wav")
+        val recording = runCatching { pipeline.startCapture(wavFile) }.getOrDefault(false)
+        capturedWav = if (recording) wavFile else null
+        val started = LiveTranscriptionHost.startFor(
+            this,
+            callId = key,
+            number = number,
+            summarizer = LlmCallSummarizer(this),
+        )
+        transcriptionAttached = started || recording
     }
 
     /** Stable per-call key without deprecated Call.state/Call.id: Details.creationTimeMillis. */
@@ -149,10 +273,10 @@ class ShiinaInCallService : InCallService() {
         val callerNumber = call.details?.handle?.schemeSpecificPart
         // IMP-180: contact-group inputs are resolved live (real Contacts
         // reads; unknown stays null/false and the policy then simply does
-        // not admit by group). The lookup runs on the main handler thread
-        // — bounded, single query — Telecom callbacks must stay prompt;
-        // a slow contacts provider returning late only means this ring
-        // was not group-admitted, never a wrong answer.
+        // not admit by group). The lookup is bounded (300 ms) — Telecom
+        // callbacks must stay prompt; a slow contacts provider returning
+        // late only means this ring was not group-admitted, never a wrong
+        // answer. Number identity uses the shared numbersMatch rule.
         val groupRules = AnswerPolicyStore.getGroupRules(this)
         val groupLookup = runBlockingLookup(callerNumber)
         val allowed = shouldAutoAnswer(
@@ -164,7 +288,6 @@ class ShiinaInCallService : InCallService() {
             groupRules = groupRules,
             inContacts = groupLookup?.inContacts,
             isFavorite = groupLookup?.isFavorite ?: false,
-            // No contact lookup is wired in this wave; BLOCKED pieces name it.
         )
         if (!allowed) return
         val waitMs = AnswerPolicyStore.getWaitSeconds(this) * 1000L
@@ -203,8 +326,9 @@ class ShiinaInCallService : InCallService() {
  * Writes the P170 record for a finished Telecom call. Called from
  * [ShiinaInCallService.onCallRemoved] only, with the final Telecom details:
  * number, direction, connect/disconnect timestamps and the real connected
- * duration. Summary/transcript stay empty — those come only from a host
- * callback (see CallHistoryRoot), never from here.
+ * duration. Summary/transcript stay empty here — IMP-180 seals them
+ * afterwards from the live/post-call transcription (see
+ * [LiveTranscriptionHost] in the service's removal path), never invented.
  */
 internal object CallSummaryRecorder {
     fun recordFinished(
@@ -233,12 +357,21 @@ internal object CallSummaryRecorder {
             Call.Details.DIRECTION_OUTGOING -> "outgoing"
             else -> "unknown"
         }
+        // IMP-180: contact display name from Telecom details when present
+        // (history header prefers it over the raw number); never guessed.
+        val contactName = runCatching {
+            details?.contactDisplayName?.takeIf { it.isNotBlank() }
+                ?: details?.callerDisplayName?.takeIf { it.isNotBlank() }
+                ?: snapshotBeforeRemoval?.contactDisplayName
+                ?: snapshotBeforeRemoval?.callerDisplayName
+        }.getOrNull().orEmpty()
         val record = CallSummaryRecord(
             // Call.getId() is new/deprecated path; Details.creationTimeMillis is the stable key on all APIs.
             callId = snapshotBeforeRemoval?.phoneCallId
                 ?: details?.creationTimeMillis?.takeIf { it > 0 }?.toString()
                 ?: "call-$startedAt",
             number = details?.handle?.schemeSpecificPart ?: snapshotBeforeRemoval?.number.orEmpty(),
+            contactName = contactName,
             direction = direction,
             startedAtMillis = startedAt,
             endedAtMillis = endedAt,
@@ -248,7 +381,17 @@ internal object CallSummaryRecorder {
         // De-dupe: a re-delivered removal for the same telecom call must not
         // double-write history.
         val existing = CallSummariesStore.load(context)
-        if (existing.any { it.callId == record.callId }) return
+        val already = existing.firstOrNull { it.callId == record.callId }
+        if (already != null) {
+            // IMP-180: a re-delivered removal must still seal its (newer)
+            // transcript/summary onto the existing row instead of dropping
+            // it — update contactName when Telecom now provides one.
+            val merged = already.copy(
+                contactName = contactName.ifBlank { already.contactName },
+            )
+            if (merged != already) CallSummariesStore.save(context, merged)
+            return
+        }
         CallSummariesStore.append(context, record)
     }
 }
