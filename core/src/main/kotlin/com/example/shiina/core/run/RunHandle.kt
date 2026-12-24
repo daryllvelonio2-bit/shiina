@@ -21,6 +21,11 @@ class RunHandle internal constructor(
     val id: RunId get() = spec.id
     val phase: StateFlow<RunPhase> get() = phaseState
 
+    /** IMP-158: the job running this run. The app layer attaches a
+     *  [ChildAgentRunner] to it so cancelling the parent job interrupts
+     *  live children even when the cancel bypasses the stop button. */
+    internal var job: Job? = null
+
     suspend fun send(input: RunInput): InputReceipt = inbox.send(input)
     fun cancel(): InputReceipt = inbox.cancel()
     suspend fun await(): TaskState = completion.await()
@@ -33,7 +38,7 @@ fun AgentLoop.start(scope: CoroutineScope, spec: RunSpec): RunHandle {
     val phase = MutableStateFlow<RunPhase>(RunPhase.Queued)
     val done = CompletableDeferred<TaskState>()
     val handle = RunHandle(spec, inbox, events, phase, done)
-    scope.launch {
+    handle.job = scope.launch {
         phase.value = RunPhase.Preparing
         val watch: Job = launch {
             state.collect { current ->

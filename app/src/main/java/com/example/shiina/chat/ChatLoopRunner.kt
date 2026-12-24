@@ -2203,6 +2203,9 @@ class ChatLoopRunner(
         val runHandle = agent.start(runScope, spec)
         handle = runHandle
         _handleFlow.value = runHandle
+        // IMP-158: cancel the run's children when the parent job is
+        // cancelled, not only when the stop button goes through stop().
+        childHost?.attachToParent(spec.id, runHandle.job)
         withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
         closePreviousSubscription()
         publishSubscription(agent.events.subscribe(object : RunSink {
