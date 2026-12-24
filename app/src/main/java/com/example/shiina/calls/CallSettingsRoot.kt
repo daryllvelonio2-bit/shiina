@@ -203,7 +203,7 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
         GroupLabel("Current call")
         GroupCard {
             Text(
-                "${liveCall!!.number ?: "unknown number"} · ${liveCall!!.direction} · state ${liveCall!!.state}",
+                "${liveCall!!.number ?: "unknown number"} · ${liveCall!!.direction} · ${CallStateHolder.stateLabel(liveCall!!.state)}",
                 style = ShiinaType.Body,
                 color = c.ink,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

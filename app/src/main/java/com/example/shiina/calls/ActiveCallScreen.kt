@@ -246,7 +246,7 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                         call.onHold -> "On hold · $timer"
                         call.isRinging -> if (call.direction == "incoming") "Incoming call…" else "Calling…"
                         call.isActive -> timer
-                        else -> "State ${call.state}"
+                        else -> CallStateHolder.stateLabel(call.state)
                     },
                     style = ShiinaType.Body, color = c.ink2,
                 )

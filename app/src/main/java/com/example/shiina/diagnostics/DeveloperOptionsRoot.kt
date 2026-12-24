@@ -2,7 +2,9 @@ package com.example.shiina.diagnostics
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +30,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.runrecords.OtlpSender
 import com.example.shiina.debug.ChatDebugViewerRoot // CHAT-DEBUG
+import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -38,16 +41,22 @@ import com.example.shiina.ui.theme.ShiinaType
  *
  * Every switch is persisted immediately to `filesDir/diag/dev-options.json`
  * via [DevOptionsStore] and loaded back on entry, so the toggles are real.
- * LIVE READERS (verified): ChatLoopRunner reads this store once per run —
+ * The traces text fields are the exception (IMP-063): they keep local
+ * drafts and persist only via Save. LIVE READERS (verified):
+ * ChatLoopRunner reads this store once per run —
  * verboseLoopLog mirrors every RunEvent into DiagLog, recordRunHistory
- * gates the P238 run-record write. The two Device switches below have no
- * reader anywhere and say so on their rows.
+ * gates the P238 run-record write. IMP-063: the former Device switches
+ * (mockLocationEnabled, captureScreenshotsForRuns) were removed — no code
+ * read them anywhere. Their flags remain in DevOptions/DevOptionsStore
+ * (ignored on load/save round-trips) for stored-file compatibility.
  *
  * P238 traces fields (endpoint + one custom header name/value) are read by
  * `runrecords/OtlpSender.send(context, runId)` from the run-records
  * screen; validation shown here is OtlpSender's own (https-or-local
  * endpoint, reserved-header rejection). Blank endpoint = the sender
- * reports not-configured and sends nothing.
+ * reports not-configured and sends nothing. IMP-063: the three traces
+ * fields are local drafts sealed only by the explicit Save button below
+ * (the PersonaPage/NetworkProxyPage Save pattern), not on every keystroke.
  */
 @Composable
 fun DeveloperOptionsRoot(onBack: () -> Unit) {
@@ -133,41 +142,27 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             )
         }
 
-        GroupLabel("Device")
-        GroupCard(note = "Preference only — no code reads this today; Android mock-location providers are untouched.") {
-            ListRow(
-                title = "Mock location",
-                subtitle = "Preference only — saved, not read by any code path yet (off by default).",
-                first = true, chevron = false,
-                trailing = {
-                    ShiinaSwitch(
-                        checked = options.mockLocationEnabled,
-                        onCheckedChange = { on -> update(options.copy(mockLocationEnabled = on)) },
-                    )
-                },
-            )
-            ListRow(
-                title = "Capture screenshots for runs",
-                subtitle = "Preference only — saved, not read by any code path yet.",
-                chevron = false,
-                trailing = {
-                    ShiinaSwitch(
-                        checked = options.captureScreenshotsForRuns,
-                        onCheckedChange = { on -> update(options.copy(captureScreenshotsForRuns = on)) },
-                    )
-                },
-            )
-        }
-
         GroupLabel("Traces export (OTLP)")
-        GroupCard(note = "Used by run-record OTLP export (runrecords/OtlpSender): spans only, no prompt/response bodies. Blank endpoint sends nothing.") {
+        // IMP-063: local drafts — editing a field changes only this state;
+        // nothing is sealed (DevOptionsStore.save -> SecretEnvelope) until
+        // Save below, so typing no longer seals the header value and
+        // rewrites dev-options.json on every keystroke.
+        var endpointDraft by remember(context) { mutableStateOf(options.tracesEndpoint) }
+        var headerNameDraft by remember(context) { mutableStateOf(options.tracesHeaderName) }
+        var headerValueDraft by remember(context) { mutableStateOf(options.tracesHeaderValue) }
+        val tracesDirty = endpointDraft != options.tracesEndpoint ||
+            headerNameDraft != options.tracesHeaderName ||
+            headerValueDraft != options.tracesHeaderValue
+        val endpointValid = endpointDraft.isBlank() || OtlpSender.endpoint(endpointDraft) != null
+        val headerValid = OtlpSender.validHeader(headerNameDraft, headerValueDraft)
+        GroupCard(note = "Used by run-record OTLP export (runrecords/OtlpSender): spans only, no prompt/response bodies. Blank endpoint sends nothing. Changes apply only after Save.") {
             DevOptionField(
                 label = "Traces endpoint",
-                value = options.tracesEndpoint,
+                value = endpointDraft,
                 hint = "Example: https://collector.example/v1/traces or http://localhost:4318/v1/traces. Blank = not configured.",
-                onChange = { update(options.copy(tracesEndpoint = it)) },
+                onChange = { endpointDraft = it },
             )
-            if (options.tracesEndpoint.isNotBlank() && OtlpSender.endpoint(options.tracesEndpoint) == null) {
+            if (endpointDraft.isNotBlank() && !endpointValid) {
                 Text(
                     "Invalid endpoint — use https, or http to a localhost/private/.local host, with no credentials or fragment. The sender will reject it and send nothing.",
                     style = ShiinaType.Caption, color = c.bad,
@@ -176,37 +171,54 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             }
             DevOptionField(
                 label = "Custom header name (optional)",
-                value = options.tracesHeaderName,
+                value = headerNameDraft,
                 hint = "Example: Authorization. Sent only when a value is set; reserved names (Host, Content-Type, …) are rejected.",
-                onChange = { update(options.copy(tracesHeaderName = it)) },
+                onChange = { headerNameDraft = it },
             )
             DevOptionField(
                 label = "Custom header value (optional)",
-                value = options.tracesHeaderValue,
-                hint = "Sealed in diag/dev-options.json on this device (P236, DevOptionsStore); sent only on the explicit run-record export.",
+                value = headerValueDraft,
+                hint = "Sealed in diag/dev-options.json on this device (P236, DevOptionsStore) when you tap Save; sent only on the explicit run-record export.",
                 masked = true,
-                onChange = { update(options.copy(tracesHeaderValue = it)) },
+                onChange = { headerValueDraft = it },
             )
-            if (!OtlpSender.validHeader(options.tracesHeaderName, options.tracesHeaderValue)) {
+            if (!headerValid) {
                 Text(
                     "Invalid header — the name must be a valid token and not reserved, and the value must be printable ASCII with no line breaks. The sender will reject it and send nothing.",
                     style = ShiinaType.Caption, color = c.bad,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(
+                text = if (tracesDirty) "Save traces settings" else "Traces settings saved",
+                onClick = {
+                    val next = options.copy(
+                        tracesEndpoint = endpointDraft,
+                        tracesHeaderName = headerNameDraft,
+                        tracesHeaderValue = headerValueDraft,
+                    )
+                    options = next
+                    DevOptionsStore.save(context, next)
+                },
+                enabled = tracesDirty && endpointValid && headerValid,
+                large = false,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(8.dp))
         }
 
         Column(Modifier.padding(horizontal = 4.dp)) {
             Text(
-                "Stored in diag/dev-options.json (filesDir). Defaults: verbose loop log off, run-history recording on, chat debug transcript off, mock location off, screenshots off, traces endpoint/header blank (not configured).",
+                "Stored in diag/dev-options.json (filesDir). Defaults: verbose loop log off, run-history recording on, chat debug transcript off, traces endpoint/header blank (not configured).",
                 style = ShiinaType.Caption, color = c.ink3,
             )
         }
-        FooterNote("Verbose log and record-history take effect on the next run. Mock location and run screenshots have no reader yet, so they change nothing today. Traces endpoint/header are read when you send a run's traces from Run records.")
+        FooterNote("Verbose log and record-history take effect on the next run. Traces endpoint/header apply only after Save and are read when you send a run's traces from Run records.")
     }
 }
 
-/** Labeled text field in the settings-page style (cf. FeaturePages.PrefTextField); persists via the caller's onChange. */
+/** Labeled text field in the settings-page style (cf. FeaturePages.PrefTextField); the caller's onChange updates its draft state (IMP-063: traces fields persist only via Save). */
 @Composable
 private fun DevOptionField(
     label: String,

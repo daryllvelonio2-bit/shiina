@@ -42,8 +42,10 @@ import kotlinx.coroutines.withContext
  * - Log rows are the newest [RECENT_LIMIT] of each ring; counts always use
  *   the full stored sizes ([DiagLog.size], [AgentScreenLog.size]).
  * - Copy uses the real [ClipboardManager] (`setPrimaryClip`) and is always
- *   available (facts + both rings). Clear asks first (AlertDialog) and then
- *   clears both rings.
+ *   enabled (facts — incl. Key injection — + both rings, even when
+ *   DiagLog is empty). Clear asks first (AlertDialog) and then clears
+ *   both rings; its counts are the real stored sizes, refreshed from IO
+ *   at the moment the dialog opens (clearCounts), never a capped list.
  * - OTLP endpoint export: wired (runrecords/OtlpSender); per-run Send
  *   traces is on the Run records detail screen.
  */
@@ -82,6 +84,11 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
     val diagStored = storedCounts.first
     val screenStored = storedCounts.second
     var confirmClear by remember { mutableStateOf(false) }
+    // IMP-063: real stored sizes captured on IO when the Clear dialog
+    // opens (DiagLog.size()/AgentScreenLog.size() via DiagnosticsFacts.counts),
+    // so the dialog text and its enablement never fall back to the capped
+    // RECENT_LIMIT display lists or a stale pre-load count.
+    var clearCounts by remember { mutableStateOf(0 to 0) }
     var copied by remember { mutableStateOf(false) }
     // IMP-195: bundle assembly (self-check run + zip write + FileProvider)
     // does disk/process work, so it runs on IO off the click handler;
@@ -135,6 +142,9 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         ShiinaButton(
             text = if (copied) "Copied diagnostics" else "Copy diagnostics",
+            // IMP-063: always enabled — the payload (device facts incl. Key
+            // injection + DiagLog + AgentScreenLog) builds even when
+            // DiagLog is empty; no enabled= gate on either ring's size.
             // IMP-028: payload build (facts file walk + full log export)
             // runs on IO; only setPrimaryClip returns to Main.
             onClick = {
@@ -172,10 +182,17 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             text = "Clear log",
             enabled = diagStored > 0 || screenStored > 0,
             large = false,
-            onClick = { confirmClear = true },
+            onClick = {
+                // IMP-063: refresh the real stored sizes on IO before the
+                // dialog reads them (mirrors the storedCounts produceState).
+                scope.launch {
+                    clearCounts = withContext(Dispatchers.IO) { DiagnosticsFacts.counts() }
+                    confirmClear = true
+                }
+            },
         )
         Spacer(Modifier.height(4.dp))
-        FooterNote("Copy puts the device facts, the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Export redacted diagnostics .zip shares device facts, self-check, both logs and the last failed run (all secrets redacted). Clear deletes both in-memory rings and their files.")
+        FooterNote("Copy puts the device facts (incl. Key injection), the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Export redacted diagnostics .zip shares device facts, self-check, both logs and the last failed run (all secrets redacted). Clear deletes both in-memory rings and their files.")
     }
 
     if (confirmClear) {
@@ -185,7 +202,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             title = { Text("Clear diagnostics logs?", style = ShiinaType.Title, color = c.ink) },
             text = {
                 Text(
-                    "This deletes $diagStored stored ${if (diagStored == 1) "entry" else "entries"} from diag/diag.log.json and $screenStored stored ${if (screenStored == 1) "line" else "lines"} from diag/agent-screen.log. This cannot be undone.",
+                    "This deletes ${clearCounts.first} stored ${if (clearCounts.first == 1) "entry" else "entries"} from diag/diag.log.json and ${clearCounts.second} stored ${if (clearCounts.second == 1) "line" else "lines"} from diag/agent-screen.log. This cannot be undone.",
                     style = ShiinaType.Body, color = c.ink2,
                 )
             },
