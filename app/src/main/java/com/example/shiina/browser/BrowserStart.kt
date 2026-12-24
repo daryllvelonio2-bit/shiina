@@ -70,6 +70,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.SelectChip
+import com.example.shiina.files.ShareFileExporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -967,7 +968,23 @@ private fun DownloadsContent(store: BrowserStore) {
                                 Icon(ShiinaIcons.Share, contentDescription = "Share download", tint = colors.ink2)
                             }
                             IconButton(onClick = {
-                                DownloadLocations.copyToPublicDownloads(context, file)
+                                // IMP-118: delegate to the MediaStore exporter
+                                // (ShareFileExporter.exportToDownloads) instead
+                                // of the silent raw-file copy, and tell the user
+                                // where the file landed instead of failing quietly.
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    val msg = runCatching {
+                                        val export = ShareFileExporter.exportToDownloads(
+                                            context.applicationContext, file, file.name,
+                                        )
+                                        "Saved to ${export.savedAs}"
+                                    }.getOrElse { e ->
+                                        "Could not save ${file.name} to Downloads: ${e.message ?: "export failed"}"
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
                             }) {
                                 Icon(ShiinaIcons.Copy, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
                             }

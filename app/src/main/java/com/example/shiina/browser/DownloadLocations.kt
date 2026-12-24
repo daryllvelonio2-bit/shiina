@@ -51,7 +51,14 @@ object DownloadLocations {
     /** Copies [src] into `Download/Shiina`. API 29+ goes through MediaStore
      *  (direct File writes to the public dir fail under scoped storage and
      *  the old code swallowed the failure silently); older releases keep
-     *  the direct copy. Returns the public file, or null when refused. */
+     *  the direct copy. Returns the public file, or null when refused.
+     *
+     *  IMP-118: the Downloads sheet no longer calls this directly — it
+     *  delegates to ShareFileExporter.exportToDownloads (the same
+     *  MediaStore path, plus an honest [com.example.shiina.files.SharedExport]
+     *  result) and shows a Toast. This helper stays for callers that only
+     *  need the public [File]; it still returns null on refusal, never
+     *  throws, and never claims success for a file that is not there. */
     fun copyToPublicDownloads(context: Context, src: File): File? {
         if (!src.isFile) return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
