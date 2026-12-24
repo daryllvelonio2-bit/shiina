@@ -222,16 +222,25 @@ class CapsuleService : Service() {
                     // BadTokenException / SecurityException from addView —
                     // stop cleanly instead of leaving a zombie service.
                     DiagLog.error(TAG, "Capsule overlay failed to attach", e)
+                    CapsuleStateHolder.publishServiceRunning(false)
                     CapsuleStateHolder.publishNote("Capsule could not be shown: ${e.message ?: e.javaClass.simpleName}")
                     detachOverlay()
                     stopSelf()
                     return START_NOT_STICKY
                 }
         }
+        // IMP-131: the window is attached (or was already attached by an
+        // earlier start in this process). Only now may the tile claim
+        // the capsule is running — CapsuleStateHolder.serviceRunning is
+        // the flag CapsuleTilePolicy reads for STATE_ACTIVE. A refused
+        // or failed start above returns before this line.
+        CapsuleStateHolder.publishServiceRunning(true)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        // IMP-131: dying service = not running, whatever the wish says.
+        CapsuleStateHolder.publishServiceRunning(false)
         detachOverlay()
         scope.cancel()
         super.onDestroy()
@@ -246,7 +255,7 @@ class CapsuleService : Service() {
         val metrics = resources.displayMetrics
         p.x = p.x.coerceIn(0, (metrics.widthPixels - p.width).coerceAtLeast(0))
         p.y = p.y.coerceIn(0, (metrics.heightPixels - p.height).coerceAtLeast(0))
-        runCatching { wm.updateViewLayout(view, p) }
+        updateViewLayoutOrStop(wm, view, p)
     }
 
     private fun attachOverlay() {
@@ -481,6 +490,10 @@ class CapsuleService : Service() {
         scope.launch {
             CapsuleStateHolder.visualState.collect { visual ->
                 if (visual is CapsuleVisualState.Closed && composeView != null) {
+                    // IMP-131: hiding via Closed ends the run too; the
+                    // tile must drop to INACTIVE (onDestroy also publishes
+                    // this, but stopSelf here can race the QS refresh).
+                    CapsuleStateHolder.publishServiceRunning(false)
                     detachOverlay()
                     stopSelf()
                 }
@@ -669,6 +682,35 @@ class CapsuleService : Service() {
         finish?.invoke(edit)
     }
 
+    /**
+     * IMP-130: revoked overlay permission / dead token surfaces from
+     * updateViewLayout as BadTokenException / SecurityException. That
+     * used to be swallowed by runCatching, leaving a zombie service
+     * whose window was gone but START_STICKY kept it alive. Now: log,
+     * publish an honest note, publish serviceRunning=false, detach and
+     * stopSelf cleanly. Other failures keep the old swallow-and-keep-
+     * running behaviour (transient layout races must not kill the capsule).
+     */
+    private fun updateViewLayoutOrStop(wm: WindowManager, view: android.view.View, p: WindowManager.LayoutParams) {
+        try {
+            wm.updateViewLayout(view, p)
+        } catch (e: android.view.WindowManager.BadTokenException) {
+            onOverlayWindowDead(e)
+        } catch (e: SecurityException) {
+            onOverlayWindowDead(e)
+        } catch (e: RuntimeException) {
+            DiagLog.warn(TAG, "Capsule updateViewLayout failed (keeping service)", e)
+        }
+    }
+
+    private fun onOverlayWindowDead(e: Throwable) {
+        DiagLog.error(TAG, "Capsule overlay window dead (permission revoked?) — stopping cleanly", e)
+        CapsuleStateHolder.publishServiceRunning(false)
+        CapsuleStateHolder.publishNote("Capsule stopped: overlay permission was revoked.")
+        detachOverlay()
+        stopSelf()
+    }
+
     /** Text entry in the region editor needs a focusable window + IME resize. */
     private fun setRegionIme(show: Boolean) {
         val wm = windowManager ?: return
@@ -684,7 +726,7 @@ class CapsuleService : Service() {
         } else {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
-        runCatching { wm.updateViewLayout(view, p) }
+        updateViewLayoutOrStop(wm, view, p)
     }
 
     /** Move the overlay window (dragging); clamped to the screen in [moveWindow]. */
@@ -695,7 +737,7 @@ class CapsuleService : Service() {
         val metrics = resources.displayMetrics
         p.x = newX.coerceIn(0, (metrics.widthPixels - p.width).coerceAtLeast(0))
         p.y = newY.coerceIn(0, (metrics.heightPixels - p.height).coerceAtLeast(0))
-        runCatching { wm.updateViewLayout(view, p) }
+        updateViewLayoutOrStop(wm, view, p)
     }
 
     /**
@@ -776,7 +818,7 @@ class CapsuleService : Service() {
         }
         p.x = p.x.coerceIn(0, (metrics.widthPixels - p.width).coerceAtLeast(0))
         p.y = p.y.coerceIn(0, (metrics.heightPixels - p.height).coerceAtLeast(0))
-        runCatching { wm.updateViewLayout(view, p) }
+        updateViewLayoutOrStop(wm, view, p)
     }
 
     private fun currentWidthPx(): Int = params?.width ?: dpFallback()

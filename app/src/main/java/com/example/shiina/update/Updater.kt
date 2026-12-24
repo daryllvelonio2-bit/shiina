@@ -383,16 +383,26 @@ object Updater {
             trimmed.substring(7).substringBefore('/').lowercase()
         } else ""
         if (isCleartext && cleartextHost != "github.com" && cleartextHost != "api.github.com") return null
-        if (trimmed.startsWith("https://api.github.com/", ignoreCase = true) ||
-            trimmed.startsWith("http://api.github.com/", ignoreCase = true)
-        ) return trimmed.replaceFirst("http://", "https://")
+        if (trimmed.startsWith("https://api.github.com/", ignoreCase = true)) return trimmed
+        if (trimmed.startsWith("http://api.github.com/", ignoreCase = true)) {
+            // Scheme length is fixed, so this upgrades any-case "HTTP://" too
+            // (replaceFirst("http://", ...) would miss an uppercase scheme).
+            return "https://" + trimmed.substring(7)
+        }
         val withoutScheme = trimmed.removePrefix("https://").removePrefix("http://")
             .removePrefix("www.")
         val parts = withoutScheme.substringBefore('?').substringBefore('#').split('/')
         if (parts.firstOrNull() == "github.com" && parts.size >= 3 &&
             parts[1].isNotBlank() && parts[2].isNotBlank()
         ) return "https://api.github.com/repos/${parts[1]}/${parts[2]}/releases/latest"
-        if (trimmed.endsWith("/releases/latest")) return trimmed
+        if (trimmed.endsWith("/releases/latest")) {
+            // IMP-127: only hand out https URLs (fetchText also guards https-only).
+            return when {
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                trimmed.contains("://") -> null
+                else -> "https://$trimmed"
+            }
+        }
         return null
     }
 
@@ -841,6 +851,13 @@ object Updater {
             if (conn.responseCode !in 200..299) {
                 return DownloadResult.Failed(UpdateError.Http(conn.responseCode, asset.browserDownloadUrl))
             }
+            // IMP-127: automatic redirects must not downgrade https -> http
+            // (the APK must never traverse cleartext, even via a redirect).
+            if (!conn.url.protocol.equals("https", ignoreCase = true)) {
+                return DownloadResult.Failed(
+                    UpdateError.Network("Refusing cleartext (http) redirect for APK download: ${conn.url}"),
+                )
+            }
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: asset.sizeBytes
             var downloaded = 0L
             var cancelled = false
@@ -964,6 +981,11 @@ object Updater {
         }
         val installed = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
         val newSigs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
+        // IMP-127: an unsigned download has no signer to compare against the
+        // installed build, so refuse it here instead of falling through.
+        if (newSigs.isEmpty()) {
+            return UpdateError.Io("The download is not signed, so it cannot be verified or installed.")
+        }
         val oldSigs = installed?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
         if (oldSigs.isNotEmpty() && newSigs.isNotEmpty() && newSigs.none { it in oldSigs }) {
             return UpdateError.Io(
@@ -1004,6 +1026,10 @@ object Updater {
         }
         try {
             if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            // IMP-127: automatic redirects must not downgrade https -> http.
+            if (!conn.url.protocol.equals("https", ignoreCase = true)) {
+                throw IOException("Refusing cleartext (http) redirect for release fetch: ${conn.url}")
+            }
             val bytes = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(16 * 1024)
@@ -1060,6 +1086,7 @@ fun UpdateReadyCapsule(modifier: Modifier = Modifier) {
                         is UpdateError.InstallNotAllowed ->
                             "Android has not allowed Shiina to install packages yet. Grant it in system " +
                                 "Settings → Apps → Shiina → Install unknown apps, then tap Install again."
+                        is UpdateError.Io -> "Install blocked: ${r.error.message}"
                         else -> "Install could not be opened."
                     }
                 }
@@ -1516,6 +1543,32 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                     runCatching { context.startActivity(intent) }
                         .onFailure { error = "Could not open that settings page on this phone." }
                 },
+                large = false,
+            )
+        }
+
+        // IMP-127: a failed check is an error state, not "up to date" — show
+        // each mirror's failure reason and offer Retry (the error block above
+        // covers download/install failures; check failures land in `result`).
+        val checkFailed = result as? UpdateCheckResult.Failed
+        if (checkFailed != null && error == null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Update check failed:",
+                style = ShiinaType.Body, color = LocalShiinaColors.current.bad,
+            )
+            checkFailed.failures.forEach { failure ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "- ${failure.mirror}: ${failure.detail}",
+                    style = ShiinaType.Caption, color = LocalShiinaColors.current.bad,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(
+                "Retry check",
+                { check() },
+                enabled = !busy && !checking,
                 large = false,
             )
         }

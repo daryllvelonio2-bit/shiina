@@ -57,6 +57,8 @@ data class ZipImportReport(
     /** D3/M17: sealed entries that this install could not re-seal (dropped, names only). */
     val skippedKeys: List<String> = emptyList(),
     val sourceAppVersion: String? = null,
+    /** IMP-126: non-fatal import warnings (e.g. plaintext media keys refused). */
+    val warnings: List<String> = emptyList(),
 ) {
     val okCount: Int get() = results.count { it.ok }
     val failCount: Int get() = results.count { !it.ok }
@@ -131,6 +133,12 @@ data class ZipImportReport(
  * 4. only then: stage → verify → per-file atomic swap into live paths,
  *    reporting per-file ok/fail. A file that fails its swap is reported,
  *    others still apply (no silent all-or-nothing claim).
+ * IMP-126: a [KIND_MEDIA_KEYS] entry carries plaintext service keys, so —
+ * like [KIND_PORTABLE_SEALED] — it is refused unless [importBackup] was
+ * handed a zip decrypted from `.shiinabak` in the same call, and export
+ * includes it only in that encrypted-envelope form; a bare `.zip` never
+ * gains plaintext media keys either way.
+ *
  * Zip-slip: entry names are validated (no `..`, no absolute, no backslash
  * traversal) and every staged/dest path is canonical-checked under its root.
  * Entry paths outside the allowlist ([ALLOWED_PREFIXES] + exact prefs entry)
@@ -149,6 +157,9 @@ object BackupZipEngine {
     const val MAX_ENTRIES = 512
     const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
     const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
+    /** IMP-126: the manifest is read whole into memory before any cap on
+     *  *listed* entries exists, so its inflated size is capped separately. */
+    const val MAX_MANIFEST_BYTES = 4L * 1024 * 1024
     const val SETTINGS_ENTRY = "shared_prefs/shiina_settings_prefs.xml"
 
     /**
@@ -213,6 +224,8 @@ object BackupZipEngine {
         val sealedIncluded: List<String>,
         /** IMP-175: entries carried as [KIND_PORTABLE_SEALED] plaintext inside an encrypted envelope. */
         val portableSealedIncluded: List<String> = emptyList(),
+        /** IMP-126: non-fatal export warnings (e.g. media keys withheld from a bare `.zip`). */
+        val warnings: List<String> = emptyList(),
         val error: String? = null,
     )
 
@@ -236,6 +249,7 @@ object BackupZipEngine {
         val sealedIncluded = mutableListOf<String>()
         val portableIncluded = mutableListOf<String>()
         val included = mutableListOf<String>()
+        val exportWarnings = mutableListOf<String>()
         var zipFile: File? = null
         val stagedTemps = mutableListOf<File>()
         return try {
@@ -318,11 +332,20 @@ object BackupZipEngine {
             val (mediaKeys, droppedKeys) = com.example.shiina.media.MediaServiceKeys.exportPlain(app)
             droppedKeys.forEach { id -> excluded += "$MEDIA_KEYS_ENTRY#$id" to "sealed entry does not open on this phone — dropped" }
             val mediaTemp = File(destDir, ".media-keys-${UUID.randomUUID().toString().take(8)}.json")
-            if (mediaKeys.isNotEmpty()) {
+            // IMP-126: media keys are plaintext in this entry, so they must
+            // never ride a bare (possibly shared) `.zip` — only the
+            // passphrase-encrypted `.shiinabak` export (portableSealed=true,
+            // whose caller wraps this zip and deletes the plaintext form)
+            // may carry them. On the plain path they are withheld and
+            // warned about, named in `excluded` + `warnings`.
+            if (mediaKeys.isNotEmpty() && portableSealed) {
                 val doc = JSONObject()
                 mediaKeys.forEach { (id, key) -> doc.put(id, key) }
                 mediaTemp.writeText(doc.toString(), Charsets.UTF_8)
                 staged[MEDIA_KEYS_ENTRY] = mediaTemp to KIND_MEDIA_KEYS
+            } else if (mediaKeys.isNotEmpty()) {
+                excluded += MEDIA_KEYS_ENTRY to "media service keys withheld from unencrypted zip — export an encrypted (.shiinabak) backup to carry them (IMP-126)"
+                exportWarnings += "Media service keys were NOT included: a bare .zip must not carry plaintext keys. Export an encrypted (.shiinabak) backup to include them."
             } else {
                 excluded += MEDIA_KEYS_ENTRY to "no media service key stored"
             }
@@ -348,11 +371,11 @@ object BackupZipEngine {
             settingsTemp.delete()
             mediaTemp.delete()
             stagedTemps.forEach { it.delete() }
-            ExportOutcome(zipFile, included, excluded, sealedIncluded, portableIncluded)
+            ExportOutcome(zipFile, included, excluded, sealedIncluded, portableIncluded, warnings = exportWarnings)
         } catch (t: Throwable) {
             zipFile?.delete()
             stagedTemps.forEach { it.delete() }
-            ExportOutcome(null, included, excluded, sealedIncluded, portableIncluded, error = t.message ?: t.javaClass.simpleName)
+            ExportOutcome(null, included, excluded, sealedIncluded, portableIncluded, warnings = exportWarnings, error = t.message ?: t.javaClass.simpleName)
         }
     }
 
@@ -466,13 +489,16 @@ object BackupZipEngine {
             val (manifest, stagedFiles, skippedSealed, stagedKinds) = parsed
 
             // IMP-126: snapshot every live file this import may overwrite
-            // (plus the settings prefs document string) BEFORE the first
-            // swap. A failed swap then rolls back the whole restore instead
-            // of leaving a torn mix of old and new files (partial-restore
-            // corruption). Settings/media-keys have no single file to roll
-            // back to, so their swap failures abort before any file swap:
-            // they run first and a failure stops the import untouched.
+            // BEFORE the first swap — file bytes for `files/` entries and
+            // the raw prefs strings for the settings/media-keys entries.
+            // A failed swap then rolls back the whole restore instead of
+            // leaving a torn mix of old and new files (partial-restore
+            // corruption). Settings/media-keys still run first so their
+            // failure aborts before any file swap, and the prefs snapshot
+            // restores them byte-for-byte if a later file swap fails.
             val rollback = snapshotLiveForRollback(app, stagedFiles.keys)
+            val prefsRollback = snapshotPrefsForRollback(app, stagedFiles.keys)
+            val importWarnings = mutableListOf<String>()
             val results = mutableListOf<ZipRestoreFileResult>()
             val skippedKeys = mutableListOf<String>()
             // Non-file entries first so a settings/media-keys failure aborts
@@ -493,10 +519,14 @@ object BackupZipEngine {
                     if (!r.ok) {
                         aborted = true
                         rollbackLiveFromSnapshot(app, rollback)
+                        rollbackPrefsFromSnapshot(app, prefsRollback)
                     }
                     r
                 }
                 results += result
+            }
+            if (MEDIA_KEYS_ENTRY in stagedFiles && !requiresEncryptedEnvelope) {
+                importWarnings += "Plaintext media keys in '$MEDIA_KEYS_ENTRY' were refused: they only restore from a .shiinabak decrypted in this call (IMP-126)."
             }
             // IMP-126: reload ALL in-memory stores that own restored files,
             // not just conversations, so a later persist from a stale RAM
@@ -509,6 +539,7 @@ object BackupZipEngine {
                 skippedSealed = skippedSealed,
                 skippedKeys = skippedKeys,
                 sourceAppVersion = manifest.optString("appVersion").ifBlank { null },
+                warnings = importWarnings,
             )
             if (!aborted && results.any { it.ok }) RestoreGate.markRestorePending(app, sourceZip = zipFile.name)
             report
@@ -530,6 +561,55 @@ object BackupZipEngine {
             out[entry] = runCatching { if (dest.isFile) dest.readBytes() else null }.getOrNull()
         }
         return out
+    }
+
+    /**
+     * IMP-126 prefs half of the pre-swap snapshot: the raw stored strings
+     * the settings/media-keys swaps overwrite (the sealed settings
+     * document under [SETTINGS_KEY], the sealed media-keys map under
+     * [com.example.shiina.media.MediaServiceKeys.KEYS_KEY]), `null` =
+     * absent. Restoring these strings byte-for-byte is an exact rollback
+     * for the prefs swaps, which write only through those keys.
+     */
+    private fun snapshotPrefsForRollback(app: Context, entries: Set<String>): Map<String, String?> {
+        val out = linkedMapOf<String, String?>()
+        if (SETTINGS_ENTRY in entries) {
+            out[SETTINGS_ENTRY] = runCatching {
+                app.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(SETTINGS_KEY, null)
+            }.getOrNull()
+        }
+        if (MEDIA_KEYS_ENTRY in entries) {
+            out[MEDIA_KEYS_ENTRY] = runCatching {
+                app.getSharedPreferences(MEDIA_KEYS_PREFS, Context.MODE_PRIVATE)
+                    .getString(com.example.shiina.media.MediaServiceKeys.KEYS_KEY, null)
+            }.getOrNull()
+        }
+        return out
+    }
+
+    /** IMP-126: restore every snapshotted prefs string (remove keys that were absent). */
+    private fun rollbackPrefsFromSnapshot(app: Context, snapshot: Map<String, String?>) {
+        for ((entry, value) in snapshot) {
+            val (prefsName, key) = when (entry) {
+                SETTINGS_ENTRY -> SETTINGS_PREFS_NAME to SETTINGS_KEY
+                MEDIA_KEYS_ENTRY -> MEDIA_KEYS_PREFS to
+                    com.example.shiina.media.MediaServiceKeys.KEYS_KEY
+                else -> continue
+            }
+            runCatching {
+                val editor = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit()
+                if (value == null) editor.remove(key) else editor.putString(key, value)
+                editor.commit()
+            }
+        }
+        // IMP-126: drop stale RAM copies so the rolled-back bytes are what
+        // later reads/persists see. SettingsPrefs.save refreshes its cache
+        // on the success path; after a rollback the raw-string restore
+        // leaves the cache holding the (aborted) restored snapshot.
+        if (SETTINGS_ENTRY in snapshot) {
+            runCatching { SettingsPrefs.invalidateCacheForTest() }
+        }
     }
 
     /** IMP-126: restore every snapshotted live file (delete ones that were absent). */
@@ -562,6 +642,15 @@ object BackupZipEngine {
         val fileEntries = entries.filter { it.startsWith("files/") }
         if (fileEntries.any { it.startsWith("files/memory/") || it.startsWith("files/task_memory/") }) {
             runCatching { MemoryRuntime.of(app).reloadStoresForRestore() }
+        }
+        // D3/M17 media keys and the other file-backed stores (PlanStore,
+        // SavedTaskStore, NotificationRulesStore, CatchUpWatermarksStore,
+        // ChannelStore) hold no RAM copy — every read re-reads the file /
+        // prefs — so the swap above is already what later reads see.
+        // SettingsPrefs.save already refreshed its cache in swapOne; force
+        // one drop so any mirror written outside save cannot linger stale.
+        if (SETTINGS_ENTRY in entries) {
+            runCatching { SettingsPrefs.invalidateCacheForTest() }
         }
     }
 
@@ -603,7 +692,16 @@ object BackupZipEngine {
                     if (!entry.isDirectory) {
                         when {
                             name == MANIFEST_ENTRY -> {
-                                manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
+                                // IMP-126: bound the manifest inflation too —
+                                // it is read whole before the listed-entry
+                                // caps apply, so an oversized manifest is a
+                                // zip-bomb vector of its own.
+                                val bytes = readBounded(zip, MAX_MANIFEST_BYTES) ?: run {
+                                    lastRefusal = "manifest.json too large"
+                                    return null
+                                }
+                                totalBytes += bytes.size
+                                manifest = JSONObject(bytes.toString(Charsets.UTF_8))
                             }
                             else -> {
                                 val out = stageTarget(staging, name) ?: run {
@@ -670,6 +768,13 @@ object BackupZipEngine {
                     // IMP-175: portable-sealed plaintext must never restore from
                     // a bare (possibly shared) plain .zip.
                     lastRefusal = "refused $path — portable-sealed entries only restore from a .shiinabak decrypted in this call"
+                    return nullBox()
+                }
+                if ((spec.kind == KIND_MEDIA_KEYS || path == MEDIA_KEYS_ENTRY) && !requiresEncryptedEnvelope) {
+                    // IMP-126: plaintext media service keys must never
+                    // restore from a bare (possibly shared) plain .zip —
+                    // same envelope gate as portable-sealed plaintext.
+                    lastRefusal = "refused $path — plaintext media keys only restore from a .shiinabak decrypted in this call"
                     return nullBox()
                 }
                 if (!isAllowedEntry(path)) {
@@ -739,7 +844,14 @@ object BackupZipEngine {
                 entry == MEDIA_KEYS_ENTRY -> {
                     val doc = runCatching { JSONObject(stagedFile.readText(Charsets.UTF_8)) }.getOrNull()
                         ?: return ZipRestoreFileResult(entry, false, "not a JSON object")
-                    val plain = buildMap { doc.keys().forEach { id -> put(id, doc.optString(id)) } }
+                    val plain = buildMap {
+                        doc.keys().forEach { id ->
+                            // IMP-126: an unlisted/blank envelope entry must
+                            // not seed a blank-or-unsealable media key.
+                            val v = doc.optString(id)
+                            if (id.isNotBlank() && v.isNotBlank()) put(id, v)
+                        }
+                    }
                     val failed = com.example.shiina.media.MediaServiceKeys.importPlain(app, plain)
                     skippedKeys += failed.map { id -> "$entry#$id" }
                     ZipRestoreFileResult(entry, true, if (failed.isEmpty()) "" else "dropped: ${failed.joinToString(", ")}")
@@ -1051,6 +1163,21 @@ object BackupZipEngine {
         scan(doc)
     }.getOrDefault(false)
 
+    /** IMP-126: reads at most [maxBytes] from [input]; null once the cap is exceeded. */
+    private fun readBounded(input: InputStream, maxBytes: Long): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun sha256Of(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -1068,6 +1195,7 @@ object BackupZipEngine {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
     }.getOrDefault("unknown")
 
+    private const val MEDIA_KEYS_PREFS = "shiina_media_keys" // mirrors MediaServiceKeys.PREFS
     private const val SETTINGS_PREFS_NAME = "shiina_settings_prefs" // mirrors SettingsPrefs.PREFS
     private const val SETTINGS_KEY = "settings_json" // mirrors SettingsPrefs.KEY_SETTINGS
 

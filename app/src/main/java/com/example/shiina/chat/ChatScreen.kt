@@ -88,6 +88,7 @@ import com.example.shiina.settings.Feature
 import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsState
+import com.example.shiina.exporting.ExportConversationSheet
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -113,7 +114,7 @@ fun ChatScreen(
     onOpenVoiceHistory: (() -> Unit)? = null,
     /** Agent-1 wiring: open voice chat settings; null falls back via onMenuAction("Voice chat settings"). */
     onOpenVoiceSettings: (() -> Unit)? = null,
-    /** Agent-1 wiring: export this conversation; null does a minimal markdown share intent here. */
+    /** Agent-1 wiring: export this conversation; null opens the in-screen export sheet here (IMP-128, no unredacted fallback). */
     onExportConversation: (() -> Unit)? = null,
     /** Terminal for this conversation (header ⋯ menu); null falls back via onMenuAction("Terminal"). */
     onOpenTerminal: (() -> Unit)? = null,
@@ -125,6 +126,7 @@ fun ChatScreen(
     var showPlus by rememberSaveable { mutableStateOf(false) }
     var showNextTurn by rememberSaveable { mutableStateOf(false) }
     var showUsage by rememberSaveable { mutableStateOf(false) }
+    var showExportSheet by rememberSaveable { mutableStateOf(false) }
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showDeskTasks by rememberSaveable { mutableStateOf(false) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
@@ -813,7 +815,7 @@ fun ChatScreen(
             queuePaused = state.isQueuePaused(),
             onTerminal = { (onOpenTerminal ?: { onMenuAction("Terminal") })() },
             onExport = {
-                (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
+                (onExportConversation ?: { showExportSheet = true })()
             },
             onSearchInChat = { chatSearchOpen = true },
             modifier = Modifier.align(Alignment.TopCenter),
@@ -1175,6 +1177,28 @@ fun ChatScreen(
     }
     if (showUsage) {
         ConversationUsageSheet(state) { showUsage = false }
+    }
+    // IMP-128: Chat overflow "Export conversation" lands here when the host
+    // supplied no callback — the same sheet ShiinaApp hosts, so there is no
+    // second (unredacted) export path. Provider keys load on IO (Keystore
+    // decrypt); until they land, shape-based redaction still applies.
+    if (showExportSheet) {
+        var exportSecrets by remember { mutableStateOf<List<String>>(emptyList()) }
+        LaunchedEffect(context, exportSecrets.isEmpty()) {
+            if (exportSecrets.isNotEmpty()) return@LaunchedEffect
+            exportSecrets = withContext(Dispatchers.IO) {
+                runCatching { ProviderStore.load(context) }
+                    .getOrDefault(emptyList())
+                    .flatMap { listOf(it.apiKey) + it.apiKeys }
+                    .filter { it.isNotBlank() }
+            }
+        }
+        ExportConversationSheet(
+            messages = state.exportMessages(),
+            onDismiss = { showExportSheet = false },
+            secretValues = exportSecrets,
+            baseName = "conversation",
+        )
     }
     if (showDeskTasks) {
         DeskTasksSheet(
@@ -1662,18 +1686,6 @@ private fun QueueIconButton(
     val c = LocalShiinaColors.current
     IconButton(onClick = onClick, enabled = enabled) {
         Icon(icon, contentDescription = label, tint = if (enabled) c.ink2 else c.ink3)
-    }
-}
-
-/** Minimal real export: share the markdown via the system share sheet. */
-fun exportConversationMarkdown(context: android.content.Context, markdown: String) {
-    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(android.content.Intent.EXTRA_SUBJECT, "Shiina conversation")
-        putExtra(android.content.Intent.EXTRA_TEXT, markdown)
-    }
-    runCatching {
-        context.startActivity(android.content.Intent.createChooser(send, "Export conversation"))
     }
 }
 

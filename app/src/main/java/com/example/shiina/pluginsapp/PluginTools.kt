@@ -6,6 +6,7 @@ import com.example.shiina.core.tool.Risk
 import com.example.shiina.core.tool.ScriptResult
 import com.example.shiina.core.tool.ScriptRunner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -233,15 +234,10 @@ class PluginScriptRunner(
 
     /** Kill [process] and its descendants, best-effort: TERM then KILL. */
     private fun killProcessGroup(process: Process) {
-        // Best-effort descendant walk (minSdk 29 => ProcessHandle available):
-        // snapshot descendants before the parent dies, TERM them, then
-        // destroyForcibly the parent and KILL any survivors.
-        val descendants = runCatching {
-            process.toHandle().descendants().iterator().asSequence().toList()
-        }.getOrDefault(emptyList())
-        descendants.forEach { runCatching { it.destroy() } }
+        // Process.toHandle()/ProcessHandle is not in the Android SDK stubs
+        // this compiles against, so descendant reaping relies on the
+        // process-group kill below (children share the shell's pgid).
         runCatching { process.destroy() }
-        descendants.forEach { runCatching { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
         // /system/bin/sh children share the process group on Android; a
         // group kill also reaps grandchildren (sleep, curl, …) the shell

@@ -177,13 +177,13 @@ object PluginStore {
         dest.mkdirs()
         val destCanon = dest.canonicalPath
         val resolver = context.contentResolver
+        var failed = false
         resolver.openInputStream(uri)?.use { input ->
             ZipInputStream(input).use { zip ->
                 // IMP-121 zip-bomb caps: entry count and uncompressed total.
                 // Refuse (whole import fails) rather than write unbounded.
                 var entries = 0
                 var totalBytes = 0L
-                var failed = false
                 var entry: ZipEntry? = zip.nextEntry
                 while (entry != null) {
                     entries++

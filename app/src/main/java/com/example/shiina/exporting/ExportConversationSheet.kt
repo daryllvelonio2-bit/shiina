@@ -36,7 +36,19 @@ import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+// IMP-128: md/json now render through core.export (single pipeline; DOCX/HTML
+// stay on the app builder — core has no DOCX/HTML backend).
+import com.example.shiina.core.export.AnswerOutcome
+import com.example.shiina.core.export.ExportBlock
+import com.example.shiina.core.export.ExportDocument
+import com.example.shiina.core.export.ExportIds
+import com.example.shiina.core.export.ExportMeta
+import com.example.shiina.core.export.ExportSink
+import com.example.shiina.core.export.ExportAssetReader
+import com.example.shiina.core.export.ExportPresentation
+import com.example.shiina.BuildConfig
 
 /**
  * Checklist #12 — one-sheet conversation export (replaces the old
@@ -62,6 +74,13 @@ import java.io.File
  *
  * Share is the sheet's own action (temp file + system chooser); there is no
  * host save hook — the single caller never supplied one.
+ *
+ * IMP-128 unify: Markdown/JSON render via `core.export` (`MarkdownExportBackend`
+ * / `JsonExportBackend` over an [ExportDocument] built from [messages], already
+ * redacted by the app [ExportRedactor] — core redaction is shape-only and has
+ * no host-secret literals, so the app pass stays first). DOCX (no core backend)
+ * and HTML keep the app builder. Preview and share call the same renderer on
+ * the same redacted list, so preview == shared bytes for every format.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,7 +110,7 @@ fun ExportConversationSheet(
     LaunchedEffect(messages, hidePii, secretValues, format) {
         val red = withContext(Dispatchers.IO) { ExportRedactor.redactMessages(messages, options, secretValues) }
         redacted = red
-        preview = withContext(Dispatchers.IO) { ExportDocumentBuilder.previewText(format, red, options) }
+        preview = withContext(Dispatchers.IO) { renderPreview(format, red, options) }
     }
     // IMP-128: prune stale cacheDir/exports temp files whenever the sheet
     // opens (old exports from earlier sheets/sessions otherwise pile up).
@@ -106,9 +125,10 @@ fun ExportConversationSheet(
         scope.launch {
             val file = withContext(Dispatchers.IO) {
                 runCatching {
-                    ExportPackage.writeSingleFile(
-                        File(context.cacheDir, "exports"), baseName, format, red, options,
-                    )
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    File(dir, ExportDocumentBuilder.fileName(baseName, format)).apply {
+                        writeBytes(renderBytes(format, red, options))
+                    }
                 }.getOrNull()
             }
             sharing = false
@@ -228,3 +248,78 @@ fun ExportConversationSheet(
         }
     }
 }
+
+/** IMP-128: builds the single [ExportDocument] the core md/json backends render. [red] is already app-redacted. */
+private fun coreDocument(messages: List<ExportMessage>): ExportDocument {
+    val blocks = messages.mapIndexed { index, msg ->
+        when (msg.role) {
+            "user" -> ExportBlock.UserMessage(
+                id = ExportIds.user(index), text = msg.text, quote = null, page = null,
+                attachments = emptyList(), screens = emptyList(), atMs = msg.epochMs,
+            )
+            "assistant" -> ExportBlock.Answer(
+                id = ExportIds.answer(index), markdown = msg.text, outcome = AnswerOutcome.Succeeded,
+                atMs = msg.epochMs, model = msg.model, toolSteps = emptyList(), files = emptyList(),
+            )
+            else -> ExportBlock.UserMessage(
+                id = ExportIds.user(index), text = msg.text, quote = null, page = null,
+                attachments = emptyList(), screens = emptyList(), atMs = msg.epochMs,
+            )
+        }
+    }
+    return ExportDocument(
+        meta = ExportMeta(
+            conversationId = "conversation",
+            title = "Conversation",
+            exportedAtMs = System.currentTimeMillis(),
+            appVersion = BuildConfig.VERSION_NAME,
+            language = java.util.Locale.getDefault().toLanguageTag(),
+        ),
+        blocks = blocks,
+        assets = emptyList(),
+    )
+}
+
+/** In-memory [ExportSink] capturing the single entry a core backend writes (md/json are single-file). */
+private class MemoryExportSink : ExportSink {
+    var bytes: ByteArray? = null
+    override fun open(path: String): java.io.OutputStream {
+        val out = ByteArrayOutputStream()
+        return object : java.io.OutputStream() {
+            override fun write(b: Int) { out.write(b) }
+            override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len) }
+            override fun flush() { bytes = out.toByteArray() }
+            override fun close() { bytes = out.toByteArray() }
+        }
+    }
+}
+
+/** IMP-128 unified render: md/json via core.export backends; docx/html via app builder. Caller runs on IO. */
+private suspend fun renderBytes(format: ExportFileFormat, red: List<ExportMessage>, options: ExportOptions): ByteArray =
+    when (format) {
+        ExportFileFormat.Markdown, ExportFileFormat.Json -> {
+            val sink = MemoryExportSink()
+            val doc = coreDocument(red)
+            val noAssets = object : ExportAssetReader {
+                override suspend fun open(asset: com.example.shiina.core.export.ExportAsset): java.io.InputStream? = null
+            }
+            if (format == ExportFileFormat.Markdown) {
+                com.example.shiina.core.export.markdown.MarkdownExportBackend().render(
+                    doc, ExportPresentation(), noAssets, sink,
+                ) { }
+            } else {
+                com.example.shiina.core.export.json.JsonExportBackend().render(
+                    doc, ExportPresentation(), noAssets, sink,
+                ) { }
+            }
+            checkNotNull(sink.bytes) { "core export backend wrote no entry for $format" }
+        }
+        else -> ExportDocumentBuilder.bytes(format, red, options)
+    }
+
+/** Preview text from the same bytes as share (docx previews as paragraph lines, app builder). Caller runs on IO. */
+private suspend fun renderPreview(format: ExportFileFormat, red: List<ExportMessage>, options: ExportOptions): String =
+    when (format) {
+        ExportFileFormat.Docx -> ExportDocumentBuilder.previewText(format, red, options)
+        else -> renderBytes(format, red, options).toString(Charsets.UTF_8)
+    }
