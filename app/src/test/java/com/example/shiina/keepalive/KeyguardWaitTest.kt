@@ -63,9 +63,12 @@ class KeyguardWaitTest {
     /** Live lock check: `awaitRunReady` re-reads it after every wake, so a
      *  constant-true lambda would loop forever (the unlock wake resumes the
      *  suspension but readiness never turns true). Mirrors production,
-     *  which passes a live keyguard read. */
-    private fun isLiveLocked(): Boolean =
-        shadowKeyguard().isKeyguardLocked || shadowKeyguard().isDeviceLocked
+     *  which passes a live keyguard read. Read through the real
+     *  [KeyguardManager] (the shadow's own getters are protected). */
+    private fun isLiveLocked(): Boolean {
+        val km = app.getSystemService(KeyguardManager::class.java) as KeyguardManager
+        return km.isKeyguardLocked || km.isDeviceLocked
+    }
 
     /** Delivers a broadcast exactly as the watcher's receiver would. */
     private fun deliver(action: String?) {
