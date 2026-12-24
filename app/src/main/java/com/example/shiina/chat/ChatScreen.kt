@@ -663,13 +663,16 @@ fun ChatScreen(
                             )
                             DeskTaskExtras(item.card, onOpenKeptPage)
                         }
+                        // IMP-011: lambda into the clock Text only; the
+                        // row must not read state.elapsed here or it
+                        // recomposes every second while a task runs.
                         is ChatItem.Work -> Column(
                             Modifier.then(
                                 if ("work:" + item.taskId == chatHighlightedId) {
                                     Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                                 } else Modifier,
                             ),
-                        ) { WorkBlock(item.progress, item.elapsedSeconds) }
+                        ) { WorkBlock(item.progress, elapsedSeconds = { state.elapsed }) }
                         is ChatItem.PendingSave -> Column(
                             Modifier.then(
                                 if ("save:" + item.id == chatHighlightedId) {

@@ -445,16 +445,18 @@ fun CitiesDots() {
  * Live header for a running task before its card exists: status dot, current
  * label and elapsed time only. Once the task card ([DeskTaskCardView]) is in
  * the list it supersedes this row — showing both duplicated the same run.
- */
+ * IMP-011: [elapsedSeconds] is a lambda so the caller reads `state.elapsed`
+ * inside the clock Text only — re-composing this row (or the whole card)
+ * every second just to advance the clock is avoided. */
 @Composable
-fun WorkBlock(progress: String, elapsedSeconds: Int, paused: Boolean = false) {
+fun WorkBlock(progress: String, elapsedSeconds: () -> Int, paused: Boolean = false) {
     val c = LocalShiinaColors.current
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (paused) Box(Modifier.size(9.dp).clip(CircleShape).background(c.warnSolid))
         else PulsingDot(c.accent)
         Spacer(Modifier.size(8.dp))
         Text(if (paused) "Paused" else progress, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
-        Text(ChatLogic.formatClock(elapsedSeconds), style = ShiinaType.Hint, color = c.ink3)
+        Text(ChatLogic.formatClock(elapsedSeconds()), style = ShiinaType.Hint, color = c.ink3)
     }
 }
 
