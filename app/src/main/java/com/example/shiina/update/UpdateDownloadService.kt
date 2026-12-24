@@ -133,9 +133,11 @@ class UpdateDownloadService : Service() {
                 if (r is DownloadResult.Done || cancelled) break
                 val error = (r as DownloadResult.Failed).error
                 // A digest mismatch means this exact file is wrong; fetching it
-                // again cannot help. Everything else (stall, reset, HTTP) gets
-                // a fresh attempt.
-                if (error is UpdateError.ChecksumMismatch) break
+                // again cannot help. IMP-023: insufficient space is likewise
+                // deterministic until the user frees space, so retrying three
+                // times only wastes wake-lock time. Everything else (stall,
+                // reset, HTTP) gets a fresh attempt.
+                if (error is UpdateError.ChecksumMismatch || error is UpdateError.InsufficientSpace) break
                 if (attempt < MAX_ATTEMPTS) delay(RETRY_DELAY_MS)
             }
         } catch (e: CancellationException) {

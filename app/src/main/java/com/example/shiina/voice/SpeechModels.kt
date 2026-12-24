@@ -38,6 +38,18 @@ import java.util.concurrent.TimeUnit
  */
 
 /**
+ * IMP-024: process-wide trim levels that drop the warm sherpa model.
+ * Only genuine pressure counts: UI_HIDDEN is a normal Home press and must
+ * keep the model warm (same lesson as IMP-138/KeepAliveService). Numeric
+ * comparison is unsafe (UI_HIDDEN=20 > RUNNING_CRITICAL=15 > MODERATE=60),
+ * so this matches the exact critical signals plus the running-low point.
+ */
+internal fun shouldReleaseSherpaForTrim(level: Int): Boolean =
+    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+
+/**
  * IMP-024: one warm sherpa recognizer per pack directory, evicted after
  * 5 minutes idle (daemon timer) instead of reloading the native model on
  * every utterance. Callers must not close the returned instance; the cache

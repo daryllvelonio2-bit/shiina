@@ -27,6 +27,8 @@ import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.task.ChatRunSpec
 import com.example.shiina.task.TaskHostPort
 import com.example.shiina.task.TaskService
+import com.example.shiina.voice.SherpaModelCache
+import com.example.shiina.voice.shouldReleaseSherpaForTrim
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +55,19 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
     // host port, TriggerRuntime handlers, NetProxy source) stay synchronous
     // in onCreate() below.
     private val deferredScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // IMP-024: Application.onTrimMemory fires for the whole process; this is
+    // the single owner of the warm-sherpa release hook (activities/services
+    // churn, the Application lives as long as the model cache does). Only
+    // genuine pressure levels drop the 150-230MB warm model (see
+    // shouldReleaseSherpaForTrim); a Home press keeps it warm so the next
+    // utterance does not pay the native reload.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (shouldReleaseSherpaForTrim(level)) {
+            runCatching { SherpaModelCache.release() }
+        }
+    }
 
     /** Whether a phone task is running (restore-wish + proactive triage busy gate).
      *  ShiinaApp flips this from ChatState.working (see ShiinaRoot). */
