@@ -2,6 +2,7 @@ package com.example.shiina.channels
 
 import android.content.Context
 import com.example.shiina.core.secure.SecretEnvelope
+import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.settings.DEFAULT_KEY_ALIAS
 import com.example.shiina.settings.KeyCipher
 import com.example.shiina.settings.KeystoreKeyCipher
@@ -101,6 +102,28 @@ object ChannelStore {
         return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull().orEmpty()
     }
 
+    /** IMP-155 strict open: null on failure (blank input stays ""), so
+     *  [save] can abort instead of re-sealing a secret that [open]
+     *  silently blanked during a transient keystore error. */
+    private fun openOrNull(raw: String): String? {
+        if (raw.isBlank()) return ""
+        return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull()
+    }
+
+    /** IMP-155: true only when every stored sealed token opens cleanly. */
+    private fun canOpenAll(context: Context): Boolean {
+        val f = file(context)
+        if (!f.exists()) return true
+        return runCatching {
+            val arr = JSONObject(f.readText()).optJSONArray("channels") ?: return true
+            (0 until arr.length()).all { i ->
+                val o = arr.optJSONObject(i) ?: return@all false
+                openOrNull(o.optString("tokenSealed")) != null &&
+                    openOrNull(o.optString("appTokenSealed")) != null
+            }
+        }.getOrDefault(false)
+    }
+
     /** Every known channel merged with its stored editor config (defaults when absent). */
     fun loadAll(context: Context): List<ChannelConfig> {
         val stored = loadStored(context)
@@ -129,6 +152,9 @@ object ChannelStore {
             runCatching { ShiinaChannels.wechat(context).runtimeState.account() != null }.getOrDefault(false)
 
     fun save(context: Context, config: ChannelConfig) {
+        // IMP-155: refuse the save when a stored token cannot be opened —
+        // loadStored blanks it and re-sealing "" would wipe it for good.
+        if (!canOpenAll(context)) return
         val stored = loadStored(context).toMutableMap()
         stored[config.id] = config
         writeAll(context, stored.values.toList())
@@ -173,7 +199,10 @@ object ChannelStore {
         runCatching {
             val arr = org.json.JSONArray()
             sealedRows.forEach { arr.put(it) }
-            file(context).writeText(JSONObject().put("channels", arr).toString())
+            // IMP-155: atomic write (tmp + rename) — a crash mid-writeText
+            // would truncate channels.json to unparseable JSON.
+            AtomicFiles.write(file(context), JSONObject().put("channels", arr).toString(), durable = false,
+                move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
         }
     }
 
