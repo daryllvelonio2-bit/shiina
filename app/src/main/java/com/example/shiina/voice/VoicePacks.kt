@@ -457,10 +457,7 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         if (packs.isEmpty()) {
             GroupCard {
                 Text(
-                    // Same empty-state job as the blocked sherpa note below, so it
-                    // only says what that note doesn't: no packs, where they'd land.
-                    "No voice packs on this phone yet. Download one below and it will appear here.\n" +
-                        "Packs live in files/voice-packs.",
+                    "No voice packs on this phone yet.",
                     style = ShiinaType.Caption,
                     color = c.ink3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -517,15 +514,14 @@ fun VoicePacksRoot(onBack: () -> Unit) {
             }
         }
 
-        Text(
-            // The one place that names what offline use needs; the per-pack rows
-            // above already list their own missing pieces (see `availability`).
-            if (sherpaPresent) "Sherpa runtime library found in this build (`com.k2fsa.sherpa.onnx.*` AAR present)."
-            else "Blocked: the sherpa runtime is not fully in this build \u2014 it needs `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.OfflineRecognizer` + its bundled native library. Packs can be stored, downloaded and deleted, but not used offline until that AAR is added. A pack can only be turned on when this build carries the sherpa runtime and the pack folder really contains model files.",
-            style = ShiinaType.Caption,
-            color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        if (!sherpaPresent) {
+            Text(
+                "Offline packs need the sherpa runtime, which this build does not include yet.",
+                style = ShiinaType.Caption,
+                color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         GroupLabel("Download packs")
         GroupCard {
             VoicePackCatalog.ENTRIES.forEachIndexed { index, entry ->
