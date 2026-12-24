@@ -35,6 +35,70 @@ class TerminalInputTest {
     }
 
     @Test
+    fun midLineInsertAtCursorTypesOnlyInsert() {
+        // IMP-087: shell cursor mid-line (after a left-arrow), inserting
+        // there must not re-send/DEL the suffix - readline inserts and
+        // shifts the suffix right on its own.
+        assertArrayEquals(
+            "X".toByteArray(Charsets.UTF_8),
+            inputDiffBytes("echo hello", "echo Xhello", cursorPos = 5),
+        )
+        assertArrayEquals(
+            "X".toByteArray(Charsets.UTF_8),
+            inputDiffBytes("hello", "hellXo", cursorPos = 4),
+        )
+    }
+
+    @Test
+    fun midLineReplaceForwardDeletesSpan() {
+        // Span ahead of the cursor: walk is zero (cursor at span start),
+        // forward-delete the span (ESC[3~), then type the replacement.
+        val fwdDel = byteArrayOf(27, '['.code.toByte(), '3'.code.toByte(), '~'.code.toByte())
+        assertArrayEquals(
+            byteArrayOf(27, '['.code.toByte(), '3'.code.toByte(), '~'.code.toByte()) +
+                "a".toByteArray(Charsets.UTF_8),
+            inputDiffBytes("hello", "hallo", cursorPos = 1),
+        )
+        assertTrue(fwdDel.isNotEmpty())
+    }
+
+    @Test
+    fun midLineDeleteAfterCursorForwardDeletes() {
+        // Deleting text after a mid-line cursor (editor "abcd"->"ab"
+        // with the cursor after "ab") forward-deletes, never DELs
+        // (DEL would eat "ba", leaving "cd").
+        val fwdDel = byteArrayOf(27, '['.code.toByte(), '3'.code.toByte(), '~'.code.toByte())
+        assertArrayEquals(fwdDel + fwdDel, inputDiffBytes("abcd", "ab", cursorPos = 2))
+    }
+
+    @Test
+    fun endOfLineStillUsesDel() {
+        // IMP-087 regression guard: cursor at the span end keeps the
+        // legacy DEL stream the append/backspace cases above pin.
+        assertArrayEquals(
+            byteArrayOf(127),
+            inputDiffBytes("abcd", "acd", cursorPos = 2),
+        )
+    }
+
+    @Test
+    fun fontScaleStepsClampAndScale() {
+        assertEquals(1f, terminalFontScaleForStep(0), 0.0001f)
+        assertEquals(1.125f, terminalFontScaleForStep(1), 0.0001f)
+        assertEquals(1f / 1.125f, terminalFontScaleForStep(-1), 0.0001f)
+        // Clamped at both ends.
+        assertEquals(terminalFontScaleForStep(TERMINAL_FONT_STEP_MAX), terminalFontScaleForStep(99), 0.0001f)
+        assertEquals(terminalFontScaleForStep(TERMINAL_FONT_STEP_MIN), terminalFontScaleForStep(-99), 0.0001f)
+    }
+
+    @Test
+    fun copyTextTrimsTrailingBlankRows() {
+        assertEquals("echo hi\nhello_world", terminalCopyText(listOf("echo hi", "hello_world", "", "  ")))
+        assertEquals("", terminalCopyText(listOf("", "   ")))
+        assertEquals("a\n\nb", terminalCopyText(listOf("a", "", "b")))
+    }
+
+    @Test
     fun unchangedSendsNothing() {
         assertTrue(inputDiffBytes("hi", "hi").isEmpty())
         assertTrue(inputDiffBytes("", "").isEmpty())

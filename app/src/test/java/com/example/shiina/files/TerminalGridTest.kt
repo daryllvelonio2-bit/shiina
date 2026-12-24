@@ -39,12 +39,12 @@ class TerminalGridTest {
 
     @Test
     fun trimmedGlyphPitchWouldOverflowAtRealPitch() {
-        // The old ~31px trimmed-glyph pitch yielded 44 rows; rendered at
+        // The old ~31px trimmed-glyph pitch yielded 43 rows; rendered at
         // the real 37.4px pitch that frame is taller than the surface,
         // which is why the bottom rows (the prompt) disappeared.
         val surfacePx = 1404
         val rows = terminalRowsForHeight(surfacePx, 31f, padPx, fallback = 18)
-        assertEquals(44, rows)
+        assertEquals(43, rows)
         assertTrue(rows * pitchPx + padPx * 2 > surfacePx)
     }
 

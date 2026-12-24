@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -702,6 +703,10 @@ private fun TextViewer(file: File, markdown: Boolean) {
     }
     val matches = remember(text, query) { matchRanges(text, query) }
     LaunchedEffect(query) { current = 0 }
+    // IMP-086: layout of the highlighted Text (null until it reports;
+    // the MarkdownText branch never reports, so the scroll effect below
+    // must key on the layout arriving, not just on current/matches).
+    var textLayout by remember(file.absolutePath) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Column(modifier = Modifier.fillMaxSize()) {
         // IMP-172 edit bar: hidden for truncated reads (see above) and for
         // file types that are not text/code at all.
@@ -778,10 +783,14 @@ private fun TextViewer(file: File, markdown: Boolean) {
         }
         val scroll = rememberScrollState()
         // IMP-086: scroll the active Find match into view. The highlighted
-        // Text reports its layout; approximate the match line from the
-        // captured result and animate the column scroll to it.
-        var textLayout by remember(file.absolutePath) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-        LaunchedEffect(current, matches, textLayout) {
+        // Text reports its layout; resolve the match offset to its line
+        // top and animate the column scroll to it. Keyed on the layout
+        // SIZE, not the layout object: the object is rebuilt on every
+        // re-highlight (each Find keystroke), which would re-scroll and
+        // wipe the user's manual scroll, while size only changes when
+        // the layout itself changes — including null -> first layout,
+        // which is what makes the first match scroll once Text reports.
+        LaunchedEffect(current, matches, textLayout?.size) {
             val layout = textLayout ?: return@LaunchedEffect
             val range = matches.getOrNull(current) ?: return@LaunchedEffect
             val line = layout.getLineForOffset(range.first)
@@ -921,14 +930,25 @@ private fun HtmlViewer(file: File) {
             .getOrNull()
             ?.let { (bytes, _, _) -> bytes.toString(Charsets.UTF_8) }
     }
-    LaunchedEffect(query, file.absolutePath) {
+    // IMP-086: pageLoaded gates find dispatch on the page actually being
+    // loaded. findAllAsync before loadDataWithBaseURL finishes is lost
+    // (0 of 0 forever); the client re-dispatches the pending query on
+    // onPageFinished, and the effect below re-dispatches on query change
+    // once loaded. query/stepped/count are read live (snapshot state), so
+    // the listener registered in the factory never sees a stale query.
+    var pageLoaded by remember(file.absolutePath) { mutableStateOf(false) }
+    LaunchedEffect(query, file.absolutePath, pageLoaded) {
         val wv = webView() ?: return@LaunchedEffect
-        if (query.isEmpty()) {
+        val q = query
+        if (q.isEmpty()) {
             count = 0
             stepped = 0
-            runCatching { wv.findAllAsync("") }
+            if (pageLoaded) runCatching { wv.findAllAsync("") }
+        } else if (pageLoaded) {
+            runCatching { wv.findAllAsync(q) }
         } else {
-            runCatching { wv.findAllAsync(query) }
+            count = 0
+            stepped = 0
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -972,9 +992,20 @@ private fun HtmlViewer(file: File) {
                                 stepped = if (numberOfMatches == 0) 0 else activeMatchOrdinal.coerceIn(1, numberOfMatches)
                             }
                         }
+                        // IMP-086: mark the page ready only when the load
+                        // finishes, then re-dispatch any find typed during
+                        // the async read/load (which the effect above would
+                        // otherwise have sent into an unloaded page).
+                        wv.webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                super.onPageFinished(view, url)
+                                pageLoaded = true
+                                val q = query
+                                if (q.isNotEmpty()) runCatching { view.findAllAsync(q) }
+                            }
+                        }
                         // Base URL is the file itself, so relative resources resolve next to it.
                         wv.loadDataWithBaseURL(file.toURI().toString(), content, "text/html", "UTF-8", null)
-                        if (query.isNotBlank()) runCatching { wv.findAllAsync(query) }
                     }
                 },
                 onRelease = { wv ->

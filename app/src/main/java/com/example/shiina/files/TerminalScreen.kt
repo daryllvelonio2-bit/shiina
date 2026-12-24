@@ -1,5 +1,8 @@
 package com.example.shiina.files
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -351,12 +354,18 @@ private fun TerminalTabSession(
     // Size the shell to the visible surface: Body is 15.5sp monospace
     // (~0.62em advance), so a fixed 80-col shell soft-wrapped on a narrow
     // phone and broke every full-screen CLI's borders.
+    // IMP-087: per-tab font step for A-/A+ (0 = ShiinaType.Body default;
+    // clamped -3..+4 by terminalFontScaleForStep). Drives termTextStyle
+    // below, hence cellWidthPx/cellHeightPx, measuredCols/Rows, the
+    // emulator resize and the PTY winsize (tput cols tracks it).
+    var fontScaleStep by remember(workspace) { mutableIntStateOf(0) }
     val config = LocalConfiguration.current
-    val shellCols = (((config.screenWidthDp - 24) / (15.5f * config.fontScale * 0.65f)).toInt()).coerceIn(32, 120)
+    val fontScale = terminalFontScaleForStep(fontScaleStep)
+    val shellCols = (((config.screenWidthDp - 24) / (15.5f * config.fontScale * fontScale * 0.65f)).toInt()).coerceIn(32, 120)
     // Fallback only (replaced by the measured surface on first layout):
     // full height minus the extra-keys bar (80dp) and surface padding
     // (24dp), at Body's 22sp rendered line pitch.
-    val shellRows = (((config.screenHeightDp - 104f) / (22f * config.fontScale)).toInt()).coerceIn(12, 60)
+    val shellRows = (((config.screenHeightDp - 104f) / (22f * config.fontScale * fontScale)).toInt()).coerceIn(12, 60)
     // IMP-173: the port is the root's shared instance (passed in); this tab
     // never creates a second one.
     // Poll while the first-run rootfs install is still in flight (started in
@@ -464,6 +473,8 @@ private fun TerminalTabSession(
     // rows taller than their measured pitch, pushing the frame's
     // bottom rows off the surface and wrapping right-aligned content.
     val termTextStyle = ShiinaType.Body.copy(
+        fontSize = ShiinaType.Body.fontSize * fontScale,
+        lineHeight = ShiinaType.Body.lineHeight * fontScale,
         fontFamily = TerminalMono,
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
@@ -726,6 +737,40 @@ private fun TerminalTabSession(
         }
     }
 
+    // IMP-087: Copy puts the visible grid text on the system clipboard
+    // (snapshot().lines already trimmed per row; blank interior rows kept,
+    // trailing blank rows dropped). Paste reads the clipboard text and
+    // streams it to the shell at the current cursor: bracketed-paste wrap
+    // when the app asked for it, else verbatim with CR per newline (same
+    // normalisation submit/multiline IME uses). The invisible editor is
+    // NOT fed, so a later cursor move cannot resurrect pasted text as a
+    // stale diff; ctrl/alt latches are consumed by the paste.
+    fun copyTerminalText() {
+        val text = terminalCopyText(termSnapshot.lines)
+        if (text.isEmpty()) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("Shiina terminal", text))
+    }
+
+    fun pasteTerminalText() {
+        if (liveShell == null) return
+        val text = terminalClipboardText(context) ?: return
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        if (normalized.isEmpty()) return
+        if (termSnapshot.bracketedPaste) {
+            sendInput(terminalPasteSequence(normalized.removeSuffix("\n"), enabled = true))
+            if (normalized.endsWith("\n")) sendInput(byteArrayOf(13))
+        } else {
+            val parts = normalized.removeSuffix("\n").split('\n')
+            parts.forEachIndexed { idx, part ->
+                if (part.isNotEmpty()) sendInput(part.toByteArray(Charsets.UTF_8))
+                if (idx < parts.lastIndex || normalized.endsWith("\n")) sendInput(byteArrayOf(13))
+            }
+        }
+        ctrlArmed = false
+        altArmed = false
+    }
+
     fun submitLine() {
         if (liveShell == null) return
         // CR (13), not LF (10): a raw-mode TUI (opencode) reads LF as
@@ -831,7 +876,13 @@ private fun TerminalTabSession(
         }
         // One combined write: separate DEL/insert writes could interleave
         // with an extra-key tap between them and scramble the prompt text.
-        val bytes = inputDiffBytes(oldText, new.text)
+        // IMP-087: cursor-aware diff - after a left-arrow/HOME the shell
+        // cursor sits mid-line, so a plain prefix/suffix diff (DELs from
+        // the end + text at the end) corrupts the line. inputDiffBytes
+        // anchors at the old editor cursor instead (see its doc).
+        // inputLine below still mirrors the editor verbatim, so the next
+        // edit anchors at the new cursor.
+        val bytes = inputDiffBytes(oldText, new.text, inputLine.selection.min)
         if (bytes.isNotEmpty()) sendInput(bytes)
         inputLine = new
     }
@@ -877,6 +928,62 @@ private fun TerminalTabSession(
             }
         }
         if (liveShell != null) {
+            // IMP-087 compact bar: A-/A+ rescale termTextStyle (hence
+            // measuredCols/Rows + PTY winsize), Copy/Paste use the system
+            // clipboard, Exit detaches this tab's shell (the "Open shell"
+            // row below is the re-open path). Workspace switching already
+            // lives in TerminalTabBar above; the back arrow there is the
+            // screen exit, this Exit only ends the shell.
+            Row(
+                modifier = Modifier.fillMaxWidth().background(c.surface)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "A-",
+                    style = ShiinaType.Label.copy(color = if (fontScaleStep > TERMINAL_FONT_STEP_MIN) c.accent else c.ink3),
+                    modifier = Modifier.clickable(enabled = fontScaleStep > TERMINAL_FONT_STEP_MIN) {
+                        fontScaleStep = (fontScaleStep - 1).coerceIn(TERMINAL_FONT_STEP_MIN, TERMINAL_FONT_STEP_MAX)
+                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    maxLines = 1,
+                )
+                Text(
+                    "A+",
+                    style = ShiinaType.Label.copy(color = if (fontScaleStep < TERMINAL_FONT_STEP_MAX) c.accent else c.ink3),
+                    modifier = Modifier.clickable(enabled = fontScaleStep < TERMINAL_FONT_STEP_MAX) {
+                        fontScaleStep = (fontScaleStep + 1).coerceIn(TERMINAL_FONT_STEP_MIN, TERMINAL_FONT_STEP_MAX)
+                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Copy",
+                    style = ShiinaType.Label.copy(color = c.accent),
+                    modifier = Modifier.clickable { copyTerminalText() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    maxLines = 1,
+                )
+                Text(
+                    "Paste",
+                    style = ShiinaType.Label.copy(color = c.accent),
+                    modifier = Modifier.clickable { pasteTerminalText() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    maxLines = 1,
+                )
+                Text(
+                    "Exit",
+                    style = ShiinaType.Label.copy(color = c.accent),
+                    modifier = Modifier.clickable {
+                        runCatching { liveShell?.close() }
+                        liveShell = null
+                        inputLine = TextFieldValue("")
+                        ctrlArmed = false
+                        altArmed = false
+                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    maxLines = 1,
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
             // Termux-style surface: tap anywhere here to focus the input
             // editor and type straight into the shell (the shell echoes).
             Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1078,6 +1185,7 @@ private fun TerminalTabSession(
                     keyboardActions = KeyboardActions(onSend = { submitLine() }),
                 )
             }
+            // IMP-087: balanced 2x8 (was 7 vs 8; \|/~/Ctrl+C added, / and - dropped - both on the IME keyboard).
             // Termux extra-keys bar: two rows of equal-width rectangular
             // keys. CTRL/ALT are latches (inverted while armed); every
             // other key sends its terminal sequence immediately. The fixed
@@ -1088,8 +1196,8 @@ private fun TerminalTabSession(
             Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     ExtraKey("ESC", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(27)) }
-                    ExtraKey("/", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('/'.code.toByte())) }
-                    ExtraKey("-", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('-'.code.toByte())) }
+                    ExtraKey("|", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('|'.code.toByte())) }
+                    ExtraKey("~", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('~'.code.toByte())) }
                     ExtraKey("HOME", Modifier.weight(1f)) { sendCursorKey('H') }
                     ExtraKey("↑", Modifier.weight(1f)) { sendCursorKey('A') }
                     ExtraKey("END", Modifier.weight(1f)) { sendCursorKey('F') }
@@ -1097,12 +1205,18 @@ private fun TerminalTabSession(
                         sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte()))
                         moveEditorCursorTo(inputLine.text.length)
                     }
+                    ExtraKey("TAB", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(9)) }
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    ExtraKey("TAB", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(9)) }
                     ExtraKey("CTRL", Modifier.weight(1f), armed = ctrlArmed) { ctrlArmed = !ctrlArmed }
                     ExtraKey("ALT", Modifier.weight(1f), armed = altArmed) { altArmed = !altArmed }
                     ExtraKey("ENTER", Modifier.weight(1f)) { submitLine() }
+                    ExtraKey("Ctrl+C", Modifier.weight(1f)) {
+                        sendInput(byteArrayOf(3))
+                        inputLine = TextFieldValue("")
+                        ctrlArmed = false
+                        altArmed = false
+                    }
                     ExtraKey("←", Modifier.weight(1f)) { sendCursorKey('D') }
                     ExtraKey("↓", Modifier.weight(1f)) { sendCursorKey('B') }
                     ExtraKey("→", Modifier.weight(1f)) { sendCursorKey('C') }
@@ -2462,13 +2576,68 @@ internal fun terminalRowsForHeight(surfaceHeightPx: Int, cellHeightPx: Float, pa
         fallback
     }
 
+// IMP-087 font steps: 0 is ShiinaType.Body; each step multiplies the
+// font size (and line height) by 1.125 (~12.5%), clamped to -3..+4 so
+// cells stay measurable and cols/rows stay sane on narrow phones.
+internal const val TERMINAL_FONT_STEP_MIN = -3
+internal const val TERMINAL_FONT_STEP_MAX = 4
+
+/** Font multiplier for a clamped [step] (see [TERMINAL_FONT_STEP_MIN]). */
+internal fun terminalFontScaleForStep(step: Int): Float {
+    var scale = 1f
+    val n = step.coerceIn(TERMINAL_FONT_STEP_MIN, TERMINAL_FONT_STEP_MAX)
+    if (n > 0) repeat(n) { scale *= 1.125f } else repeat(-n) { scale /= 1.125f }
+    return scale
+}
+
 /**
- * Bytes to stream for an editor change [oldText] -> [newText]: one DEL (127)
- * per deleted char, then the inserted text as UTF-8. Pure prefix/suffix diff;
- * the shell-side cursor is at the end of its line, matching the editor's.
+ * Clipboard text for Copy: the snapshot's trimmed lines joined with
+ * newlines (trailing blank rows dropped, interior blanks kept). Empty
+ * when the grid is blank - the caller writes nothing then.
  */
-internal fun inputDiffBytes(oldText: String, newText: String): ByteArray {
+internal fun terminalCopyText(lines: List<String>): String {
+    var end = lines.size
+    while (end > 0 && lines[end - 1].isBlank()) end--
+    if (end == 0) return ""
+    return lines.subList(0, end).joinToString("\n")
+}
+
+/** Live clipboard text for Paste, or null when empty/unreadable (no paste then). */
+internal fun terminalClipboardText(context: Context): String? {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val clip = cm.primaryClip ?: return null
+    if (clip.itemCount == 0) return null
+    val item = clip.getItemAt(0) ?: return null
+    val text = runCatching { item.coerceToText(context)?.toString() }.getOrNull()
+    return text?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Bytes to stream for an editor change [oldText] -> [newText], where the
+ * shell cursor sits at [cursorPos] in [oldText] (the editor selection
+ * before the change, mirrored by sendCursorKey): the changed span is
+ * deleted and the inserted text typed at the edit position.
+ *
+ * IMP-087 mid-line fix: a pure prefix/suffix diff assumes the shell
+ * cursor at the end of its line (DELs from the end + append). After a
+ * left-arrow/HOME the cursor sits mid-line, so that assumption
+ * scrambles the prompt. Two cases, by where the span sits vs cursor:
+ *  - span ends at/before the cursor (append, backspace-at-end, replace
+ *    ending at the cursor): walk left to the span end if needed, DEL
+ *    (127) the span, type the insert - the legacy stream, byte-identical
+ *    for the end-of-line cases the unit tests pin.
+ *  - span starts after the cursor or straddles it (insert/delete/
+ *    replace ahead of a mid-line cursor): walk to the span start
+ *    (ESC[D / ESC[C), forward-delete the span (ESC[3~, the Delete-key
+ *    sequence this file already sends), type the insert. The suffix
+ *    after the span shifts under the insert untouched - no re-type,
+ *    and the shell cursor lands right after the insert, matching the
+ *    editor cursor. (DEL+retype-suffix cannot work here: DEL deletes
+ *    before the cursor, so the stale suffix copy is unreachable.)
+ */
+internal fun inputDiffBytes(oldText: String, newText: String, cursorPos: Int = oldText.length): ByteArray {
     if (oldText == newText) return ByteArray(0)
+    val cursor = cursorPos.coerceIn(0, oldText.length)
     var prefix = 0
     while (prefix < minOf(oldText.length, newText.length) && oldText[prefix] == newText[prefix]) prefix++
     var suffix = 0
@@ -2478,11 +2647,26 @@ internal fun inputDiffBytes(oldText: String, newText: String): ByteArray {
     val deleted = oldText.length - prefix - suffix
     val inserted = newText.substring(prefix, newText.length - suffix)
     val insertedBytes = inserted.toByteArray(Charsets.UTF_8)
-    if (deleted == 0) return insertedBytes
-    val out = ByteArray(deleted + insertedBytes.size)
-    for (i in 0 until deleted) out[i] = 127
-    insertedBytes.copyInto(out, deleted)
-    return out
+    val spanEnd = prefix + deleted
+    if (cursor >= spanEnd) {
+        if (deleted == 0 && cursor == spanEnd) return insertedBytes
+        val out = mutableListOf<Byte>()
+        repeat(cursor - spanEnd) { out.add(27); out.add('['.code.toByte()); out.add('D'.code.toByte()) }
+        repeat(deleted) { out.add(127) }
+        out.addAll(insertedBytes.toList())
+        return out.toByteArray()
+    }
+    val out = mutableListOf<Byte>()
+    if (cursor > prefix) {
+        repeat(cursor - prefix) { out.add(27); out.add('['.code.toByte()); out.add('D'.code.toByte()) }
+    } else if (cursor < prefix) {
+        repeat(prefix - cursor) { out.add(27); out.add('['.code.toByte()); out.add('C'.code.toByte()) }
+    }
+    repeat(deleted) {
+        out.add(27); out.add('['.code.toByte()); out.add('3'.code.toByte()); out.add('~'.code.toByte())
+    }
+    out.addAll(insertedBytes.toList())
+    return out.toByteArray()
 }
 
 /** Ctrl+letter -> control byte (Ctrl+C = 0x03, Ctrl+[ = Esc, Ctrl+? = DEL). */
