@@ -9,13 +9,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
@@ -110,35 +113,33 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                     val kind = artifactKind(block.lang, block.text)
                     Surface(color = c.fill, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Column {
-                            if (kind != null || block.lang.isNotBlank()) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (kind != null) {
-                                        Text(
-                                            kind.uppercase(), style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.accent,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                    Text(
-                                        block.lang.ifBlank { if (kind != null) "code" else "" },
-                                        style = ShiinaType.Caption, color = c.ink3,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                                    )
-                                }
+                            // IMP-046: header bar on every fenced block —
+                            // language tag (left) + Copy (right). Copy reuses
+                            // chat/MessageActions.kt copyToClipboard (same
+                            // package, ClipboardManager.setPrimaryClip).
+                            // IMP-166 Preview keeps its bottom-row slot below
+                            // for artifact kinds; this header does not replace it.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    block.lang.ifBlank { kind ?: "code" },
+                                    style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.ink3,
+                                    modifier = Modifier.weight(1f).padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                                )
+                                Text(
+                                    if (copied) "Copied" else "Copy", style = ShiinaType.Caption, color = c.accent,
+                                    modifier = Modifier.clickable { copyToClipboard(context, block.text); copied = true }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp).testTag("chat/code-copy"),
+                                )
                             }
                             Text(
                                 block.text, style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
                                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
                                 maxLines = if (kind != null) 6 else Int.MAX_VALUE,
                             )
-                            // IMP-166: every code block gets Copy; HTML/SVG/
-                            // Mermaid/CSV artifacts also get Preview.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    if (copied) "Copied" else "Copy", style = ShiinaType.Caption, color = c.accent,
-                                    modifier = Modifier.clickable { copyToClipboard(context, block.text); copied = true }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                                if (kind != null) {
+                            // IMP-166: artifacts also get Preview (Copy now
+                            // lives in the header bar above).
+                            if (kind != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         "Preview", style = ShiinaType.Caption, color = c.accent,
                                         modifier = Modifier.clickable { previewOpen = true }
@@ -156,8 +157,8 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                         )
                     }
                 }
-                is MdBlock.Quote -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Box(Modifier.width(3.dp).height(18.dp).background(c.accent, RoundedCornerShape(2.dp)))
+                is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 4.dp)) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(c.accent, RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(8.dp))
                     Text(inlineAnnotated(block.text, base, c.accent), style = ShiinaType.Caption.copy(color = c.ink2, fontStyle = FontStyle.Italic))
                 }
@@ -175,9 +176,12 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                 }
                 is MdBlock.Table -> Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).horizontalScroll(rememberScrollState())) {
                     block.rows.forEachIndexed { r, row ->
-                        Row(Modifier.fillMaxWidth().background(if (r == 0) c.fill else Color.Transparent).padding(vertical = 4.dp)) {
+                        Row(Modifier.background(if (r == 0) c.fill else Color.Transparent).padding(vertical = 4.dp)) {
                             row.forEach { cell ->
-                                Text(cell, style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
+                                // IMP-046: no weight() inside horizontalScroll
+                                // (it collapsed columns); bounded cell width +
+                                // inline formatting, like other blocks.
+                                Text(inlineAnnotated(cell, base, c.accent), style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.widthIn(88.dp, 220.dp).padding(horizontal = 4.dp))
                             }
                         }
                     }
@@ -278,10 +282,12 @@ private fun openLink(context: Context, url: String) {
 private fun inlineAnnotated(text: String, base: Color, linkColor: Color): AnnotatedString {
     // IMP-010: memoize per (text, colors) so a streaming recomposition that
     // re-runs this composable doesn't rebuild spans for unchanged text.
-    return remember(text, base, linkColor) { buildAnnotated(text, base, linkColor) }
+    // IMP-046: code fill rides along so inline code stays themed in dark mode.
+    val codeFill = LocalShiinaColors.current.fill
+    return remember(text, base, linkColor, codeFill) { buildAnnotated(text, base, linkColor, codeFill) }
 }
 
-private fun buildAnnotated(text: String, base: Color, linkColor: Color): AnnotatedString {
+private fun buildAnnotated(text: String, base: Color, linkColor: Color, codeFill: Color): AnnotatedString {
     // Build spans for **bold**, *italic*, `code`, [label](url) and bare URLs.
     return buildAnnotatedString {
         var rest = text
@@ -306,7 +312,7 @@ private fun buildAnnotated(text: String, base: Color, linkColor: Color): Annotat
             when (kind) {
                 "bold" -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
                 "italic" -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(match.groupValues[1]) }
-                "code" -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x1A000000))) { append(match.groupValues[1]) }
+                "code" -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeFill)) { append(match.groupValues[1]) }
                 "link" -> withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) {
                     val s = pushStringAnnotation("URL", match.groupValues[2])
                     append(match.groupValues[1]); pop(s)

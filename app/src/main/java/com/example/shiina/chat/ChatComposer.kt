@@ -1708,7 +1708,7 @@ fun PlusSheet(
                     PlusRowImage(ShiinaIcons.Cube, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
-                    PlusRowImage(ShiinaIcons.Star, "Prompt templates", templatesLabel167) { showTemplates167 = true }
+                    PlusRowImage(ShiinaIcons.Doc, "Prompt templates", templatesLabel167) { showTemplates167 = true }
                     PlusRowImage(
                         ShiinaIcons.Waveform,
                         "Hands-free dictation",
