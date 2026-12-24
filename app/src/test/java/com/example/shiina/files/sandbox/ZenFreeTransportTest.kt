@@ -34,7 +34,8 @@ class ZenFreeTransportTest {
         val s = ZenFreeTransport.newSecret()
         assertTrue(s.length == 64)
         assertTrue(ZenFreeTransport.secretMatches(s, s))
-        assertFalse(ZenFreeTransport.secretMatches(s.dropLast(1) + "0", s))
+        val other = if (s.last() == '0') '1' else '0'
+        assertFalse(ZenFreeTransport.secretMatches(s.dropLast(1) + other, s))
         assertFalse(ZenFreeTransport.secretMatches(s, s + "x"))
         assertFalse(ZenFreeTransport.secretMatches(null, s))
         assertFalse(ZenFreeTransport.secretMatches(s, null))
