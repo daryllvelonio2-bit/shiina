@@ -714,11 +714,7 @@ fun PlansRoot(
                         )
                         if (entry.overdueSlots > 0 || missedState.overdue) {
                             Text(
-                                if (entry.overdueSlots > 0) {
-                                    missedState.label + " · ${entry.overdueSlots} missed slot(s)"
-                                } else {
-                                    missedState.label
-                                },
+                                missedState.label,
                                 style = ShiinaType.Caption, color = c.warn,
                             )
                         } else if (!def.enabled) {
@@ -739,13 +735,6 @@ fun PlansRoot(
                     }
                     if (index < timeline.lastIndex) PlanDivider()
                 }
-            }
-            if (overdueCount > 0) {
-                Text(
-                    "$overdueCount plan(s) have missed runs. Their catch-up policy above decides what happens on wake.",
-                    style = ShiinaType.Caption, color = c.warn,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
             }
             Spacer(Modifier.height(8.dp))
         }

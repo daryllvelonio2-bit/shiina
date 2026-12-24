@@ -473,8 +473,7 @@ fun SavedTasksRoot(
                 Column(Modifier.padding(16.dp)) {
                     Text("No saved tasks yet.", style = ShiinaType.Body, color = c.ink2)
                     Spacer(Modifier.height(6.dp))
-                    Text("Save a message as a task, or create one above. Use {{name}} for parts you fill in each time.",
-                        style = ShiinaType.Caption, color = c.ink3)
+                    Text("Save a message as a task, or create one above.", style = ShiinaType.Caption, color = c.ink3)
                 }
             }
         } else {
@@ -596,7 +595,6 @@ fun SavedTasksRoot(
                 }
             }
         }
-        FooterNoteTasks()
     }
 
     if (creating) {
@@ -662,14 +660,5 @@ private fun BoxDivider() {
     val c = LocalShiinaColors.current
     androidx.compose.foundation.layout.Box(
         Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair),
-    )
-}
-
-@Composable
-private fun FooterNoteTasks() {
-    Text(
-        "Tap a task to start a new chat with it in the input; you send it when ready. To change, delete or reorder, tap Edit.",
-        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
