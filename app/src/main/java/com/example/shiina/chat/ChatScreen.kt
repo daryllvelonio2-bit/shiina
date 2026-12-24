@@ -1047,6 +1047,14 @@ fun ChatScreen(
     }
 
     if (showPlus) {
+        // IMP-008: the clipboard-history store read runs on Dispatchers.IO
+        // via produceState, keyed on the version bump every mutation makes
+        // (and on the sheet opening), instead of synchronously in remember
+        // on the main thread. null = still loading; the sheet renders an
+        // empty history (an honest empty state, never invented entries).
+        val clipboardHistory by produceState<List<String>?>(initialValue = null, clipboardHistoryVersion, showPlus) {
+            value = withContext(Dispatchers.IO) { ClipboardHistory.items(context.applicationContext) }
+        }
         PlusSheet(
             state = state,
             onDismiss = { showPlus = false },
@@ -1058,7 +1066,7 @@ fun ChatScreen(
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
             // IMP-192: clipboard history + quick-ask chips in the + sheet.
-            clipboardHistory = remember(clipboardHistoryVersion, showPlus) { ClipboardHistory.items(context) },
+            clipboardHistory = clipboardHistory.orEmpty(),
             onQuickAsk = { instruction, text -> quickAskSend(instruction, text) },
             onPasteHistory = { pasteHistory(it) },
             onClearHistory = { clearClipboardHistory() },
@@ -1074,20 +1082,39 @@ fun ChatScreen(
         // protocols, none for Anthropic/Gemini without a declaration); the
         // options are the models the saved providers really hold. Picks apply
         // in place through the same writes the three old dialogs made.
-        val (levels, fromProvider) = remember(showNextTurn, state.chatModel) {
-            thinkingLevelsFor(context, state.chatModel)
+        // IMP-008: every store read behind this sheet (thinking levels,
+        // providers, main model, global effort, declared window) runs on
+        // Dispatchers.IO via produceState — none of it resolves in remember
+        // on the main thread. ProviderStore.load decrypts the sealed keys,
+        // so it was the blocking part; null = still loading, and the sheet
+        // shows its honest empty states (no models / no levels) until the
+        // reads land, exactly as it already did for a genuinely empty store.
+        val levelsState by produceState(initialValue = Pair<List<String>, Boolean>(emptyList(), false), showNextTurn, state.chatModel) {
+            value = withContext(Dispatchers.IO) { thinkingLevelsFor(context.applicationContext, state.chatModel) }
         }
-        val providers = remember { ProviderStore.load(context) }
+        val providers by produceState<List<com.example.shiina.settings.StoredProvider>?>(initialValue = null, showNextTurn) {
+            value = withContext(Dispatchers.IO) { ProviderStore.load(context.applicationContext) }
+        }
+        val mainModel by produceState<String?>(initialValue = null, showNextTurn) {
+            value = withContext(Dispatchers.IO) { ProviderStore.loadMainModel(context.applicationContext) }
+        }
+        val globalEffortState by produceState<String?>(initialValue = null, showNextTurn) {
+            value = withContext(Dispatchers.IO) { ThinkingChoice.globalEffort(context.applicationContext) }
+        }
+        val modelTokensState by produceState(initialValue = 0, showNextTurn, state.chatModel) {
+            value = withContext(Dispatchers.IO) { state.contextWindowTokens() }
+        }
+        val (levels, fromProvider) = levelsState
         NextTurnSheet(
             state = state,
-            defaultModel = ProviderStore.loadMainModel(context),
-            options = providers.flatMap { p ->
+            defaultModel = mainModel,
+            options = providers.orEmpty().flatMap { p ->
                 p.models.map { ModelOption(model = it, provider = com.example.shiina.settings.FreeProvider.tag(p)) }
             },
             thinkingLevels = levels,
             thinkingFromProvider = fromProvider,
-            globalEffort = ThinkingChoice.globalEffort(context),
-            modelTokens = state.contextWindowTokens(),
+            globalEffort = globalEffortState,
+            modelTokens = modelTokensState,
             onPickModel = { model ->
                 state.chatModel = model
                 ChatModelChoice.save(context, conversationId, model)

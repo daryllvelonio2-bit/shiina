@@ -1617,7 +1617,15 @@ fun PlusSheet(
             // IMP-192: smart quick-ask chips + clipboard history, above the rows.
             // Source priority: the live clipboard (just copied) beats the newest
             // history entry, so chips always act on what the user just copied.
-            val liveClip = remember { runCatching { ClipboardReader.text(context) }.getOrNull() }
+            // IMP-008: the live clip is read in a Main-bound LaunchedEffect,
+            // not inline in composition — the system clipboard can only be
+            // read while the app has focus on its own thread, so it stays on
+            // Main, but it no longer blocks the sheet's first composition;
+            // until it lands the quick-ask source is just the newest history
+            // entry (never an invented clip). The history list itself is
+            // loaded on Dispatchers.IO by ChatScreen.
+            var liveClip by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) { liveClip = runCatching { ClipboardReader.text(context) }.getOrNull() }
             val quickAskSource = liveClip ?: clipboardHistory.firstOrNull()
             if (!quickAskSource.isNullOrBlank()) {
                 Text("Quick ask:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
@@ -2153,17 +2161,26 @@ fun NextTurnSheet(
             Spacer(Modifier.height(12.dp))
             // IMP-162: 1-tap model presets (Main+Light+Vision+Decision+effort+persona).
             // Applying writes the whole preset atomically before this returns.
+            // IMP-008: the profile list and the per-profile "Active" checks
+            // (SettingsPrefs + ProviderStore reads on every frame of the old
+            // remember) load on Dispatchers.IO via produceState; an apply
+            // bumps presetTick so both reload off Main after the atomic
+            // write. null = still loading; nothing is invented meanwhile.
             val presetContext = LocalContext.current
             var presetTick by remember { mutableStateOf(0) }
+            val presetsState by produceState<List<com.example.shiina.settings.ModelProfile>?>(initialValue = null, presetTick) {
+                value = withContext(Dispatchers.IO) { ModelProfiles.load(presetContext.applicationContext) }
+            }
             Text("PRESETS", style = ShiinaType.Label, color = c.ink3)
             Spacer(Modifier.height(6.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
-                    val profiles = remember(presetTick) { ModelProfiles.load(presetContext) }
+                    val profiles = presetsState.orEmpty()
                     profiles.forEachIndexed { idx, profile ->
-                        val isPresetActive = remember(presetTick, profile.name) {
-                            ModelProfiles.isActive(presetContext, profile)
+                        val activeState by produceState<Boolean?>(initialValue = null, presetTick, profile.name) {
+                            value = withContext(Dispatchers.IO) { ModelProfiles.isActive(presetContext.applicationContext, profile) }
                         }
+                        val isPresetActive = activeState == true
                         val subtitle = listOfNotNull(
                             profile.description,
                             profile.mainModel,
