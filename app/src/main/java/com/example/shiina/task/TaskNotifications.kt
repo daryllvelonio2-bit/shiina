@@ -158,6 +158,11 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(contentIntent())
             .build()
+    }
+
+    /** Back-compat: a bare running count (tests/callers without a snapshot). */
+    fun summaryNotification(activeCount: Int): Notification =
+        summaryNotification(mapOf(CATEGORY_RUNNING to activeCount))
 
     fun summaryId(): Int = ID_SUMMARY
     fun categorySummaryId(category: String): Int = ID_CATEGORY_SUMMARY_BASE + (category.hashCode() and 0x3FF)
@@ -460,7 +465,10 @@ class TaskNotifications(private val context: Context) {
                 is RunProgress.WaitingForApp -> "Waiting for ${p.app}"
                 null -> null
             }
-            progressText ?: state.narration?.takeIf { it.isNotBlank() }
+            // IMP-105: sub-status (batch drain / retry / switch) outranks the
+            // outer label; the live preview stream still wins in the chat card.
+            val subText = state.subStatus?.text?.takeIf { it.isNotBlank() }
+            subText ?: progressText ?: state.narration?.takeIf { it.isNotBlank() }
             ?: state.reason?.takeIf { it.isNotBlank() }
             ?: state.note
         }
