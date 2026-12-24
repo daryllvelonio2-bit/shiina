@@ -258,14 +258,21 @@ object ShareFileExporter {
 // P141 — incoming shares (WIRED: manifest SEND/SEND_MULTIPLE filters on
 // MainActivity + ShiinaApp consumes PendingIntents via ShareInHandler).
 //
-// Caps: at most 9 files and 200 MiB total per share batch, enforced while
-// copying; anything beyond is refused honestly (the partial copy is
+// Caps: at most 9 files kept (the rest are reported as skipped, IMP-085)
+// and 200 MiB total for the kept subset, enforced while copying; an
+// oversize kept subset is refused honestly (the partial copy is
 // deleted). Files land in filesDir/shared/<timestamp>/ with their real
 // display names, ready to be attached to a draft by the host.
 // ---------------------------------------------------------------------------
 
 sealed interface ShareInResult {
-    data class Ok(val files: List<File>, val totalBytes: Long) : ShareInResult
+    /**
+     * Copied share. [skipped] is how many files past [ShareInHandler.MAX_FILES]
+     * were left behind (IMP-085); the caller must tell the user, never drop
+     * them silently. [totalBytes] is the kept subset's total, capped at
+     * [ShareInHandler.MAX_TOTAL_BYTES] while copying.
+     */
+    data class Ok(val files: List<File>, val totalBytes: Long, val skipped: Int = 0) : ShareInResult
     data class Refused(val reason: String) : ShareInResult
     data object NotAShare : ShareInResult
 }
@@ -308,12 +315,14 @@ object ShareInHandler {
      */
     suspend fun copyShared(context: Context, intent: Intent?, nowMs: Long = System.currentTimeMillis()): ShareInResult =
         withContext(Dispatchers.IO) {
-            val uris = urisOf(intent)
-            if (uris.isEmpty()) return@withContext ShareInResult.NotAShare
-            if (uris.size > MAX_FILES) {
-                return@withContext ShareInResult.Refused(
-                    "That share has ${uris.size} files; at most $MAX_FILES can be added at once.")
-            }
+            val allUris = urisOf(intent)
+            if (allUris.isEmpty()) return@withContext ShareInResult.NotAShare
+            // IMP-085: keep the first MAX_FILES and report the rest as skipped
+            // instead of refusing the whole share (or, as before, dropping
+            // them silently downstream). The byte cap below then applies to
+            // this kept subset only.
+            val skipped = (allUris.size - MAX_FILES).coerceAtLeast(0)
+            val uris = allUris.take(MAX_FILES)
             val app = context.applicationContext
             val dir = File(SandboxWorkspaceDirs.sharedDir(app), nowMs.toString()).apply { mkdirs() }
             val copied = mutableListOf<File>()
@@ -363,7 +372,7 @@ object ShareInHandler {
                 dir.deleteRecursively()
                 return@withContext ShareInResult.Refused("A shared file could not be read (${e::class.simpleName ?: "error"}); nothing was added.")
             }
-            ShareInResult.Ok(copied, total)
+            ShareInResult.Ok(copied, total, skipped)
         }
 
     private fun displayNameOf(resolver: android.content.ContentResolver, uri: Uri): String? {

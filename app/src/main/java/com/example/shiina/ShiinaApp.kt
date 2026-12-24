@@ -835,6 +835,15 @@ fun ShiinaRoot() {
                 ?.takeIf { it.isNotBlank() }?.let { conversationId ->
                     chat.openConversation(conversationId)
                     popToChat()
+                    // IMP-084 deep link: highlight the tapped run's card in
+                    // the chat (ChatScreen emphasis-scroll), or arm the
+                    // takeover shell when the run waits on the user.
+                    val runId = intent.getStringExtra(com.example.shiina.task.TaskService.EXTRA_RUN_ID)
+                        ?.takeIf { it.isNotBlank() }
+                    if (runId != null) chat.taskIdForRunId(runId)?.let { chat.chatHighlightedTaskId = it }
+                    if (intent.getBooleanExtra(com.example.shiina.task.TaskService.EXTRA_OPEN_TAKEOVER, false)) {
+                        chat.takeoverRequested = true
+                    }
                     true
                 } ?: false
             if (deepLinked) continue
@@ -902,6 +911,12 @@ fun ShiinaRoot() {
                 continue
             }
             if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+                // IMP-085: copyShared already runs on IO (its own withContext).
+                // Everything below that touches Compose snapshot state
+                // (chat.attachments, the composer note) must run on Main:
+                // LaunchedEffect here is Main-confined, so only the
+                // resolver/file reads hop to IO and the validated picks are
+                // attached back on Main.
                 val result = ShareInHandler.copyShared(context, intent)
                 if (result is ShareInResult.Ok) {
                     // P150: a single shared skill file opens the Skills import preview instead of a chat draft.
@@ -918,21 +933,52 @@ fun ShiinaRoot() {
                         push(Route.Feature, Feature.SKILLS)
                         continue
                     }
-                    withContext(Dispatchers.IO) {
-                        var room = AttachmentPicker.MAX_ATTACHMENTS - chat.attachments.size
+                    // Validate + read on IO (200 MiB per file, like the
+                    // picker path in ChatScreen.attachPicked); attach on Main.
+                    val roomAtStart = com.example.shiina.core.chat.AttachmentNames.remaining(chat.attachments.size)
+                    val validated = withContext(Dispatchers.IO) {
+                        val out = mutableListOf<Picked.Ok>()
+                        var failure: String? = null
+                        var room = roomAtStart
                         for (file in result.files) {
                             if (room <= 0) break
                             val uri = runCatching {
                                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                             }.getOrNull() ?: continue
-                            val picked = AttachmentPicker.read(context, uri)
-                            if (picked is Picked.Ok) {
-                                AttachmentPicker.attach(chat, picked.picked)
-                                room--
+                            when (val read = AttachmentPicker.read(context, uri)) {
+                                is Picked.Ok -> {
+                                    val size = read.picked.sizeBytes ?: file.length()
+                                    if (size > 200L * 1024 * 1024) {
+                                        failure = "${read.picked.name} is ${size shr 20} MiB; at most 200 MiB can be attached."
+                                    } else {
+                                        out += read; room--
+                                    }
+                                }
+                                is Picked.Failed -> failure = read.message
                             }
                         }
+                        out to failure
                     }
+                    // Main: snapshot-state mutation + overflow note (never silent).
+                    var added = 0
+                    validated.first.forEach { ok ->
+                        AttachmentPicker.attach(chat, ok.picked); added++
+                    }
+                    val roomSkipped = result.files.size - validated.first.size
+                    val notes = listOfNotNull(
+                        validated.second,
+                        com.example.shiina.core.chat.AttachmentNames.overflowNote(
+                            added = added,
+                            skipped = result.skipped + roomSkipped.coerceAtLeast(0),
+                        ),
+                    )
+                    if (notes.isNotEmpty()) chat.requestComposerNote(notes.joinToString(" "))
                     ShareInHandler.sharedText(intent)?.let { chat.requestFillDraft(it) }
+                    popToChat()
+                } else if (result is ShareInResult.Refused) {
+                    // IMP-085: an oversize/unreadable share used to vanish
+                    // silently; park the reason as a composer note instead.
+                    chat.requestComposerNote(result.reason)
                     popToChat()
                 } else if (result is ShareInResult.NotAShare) {
                     // Text-only share (no stream): fill the draft instead of dropping it.

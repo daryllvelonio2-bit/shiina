@@ -40,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +52,7 @@ import com.example.shiina.core.ChatLogic
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.runrecords.RunEventsStore
 
 /** Steps shown expanded on the card; older steps collapse into one "N earlier steps" line (Shiina CARD_STEPS_SHOWN). */
 private const val DeskCardStepsShown = 6
@@ -197,10 +200,21 @@ fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedS
 private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowItWent: () -> Unit = {}, onRetry: (() -> Unit)? = null) {
     val c = LocalShiinaColors.current
     val ok = card.phase == TaskPhase.Done
+    // IMP-084: restored cards show "See process" only when the run's
+    // persisted events.jsonl exists (checked off-Main); live cards always.
+    val deskContext = LocalContext.current
+    val persistedProcess by produceState(initialValue = card.liveRun, card.id, card.runId, card.liveRun) {
+        value = if (card.liveRun) true else {
+            val rid = card.runId
+            if (rid.isNullOrBlank()) false else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                RunEventsStore.eventsFile(deskContext.applicationContext, rid)?.isFile == true
+            }
+        }
+    }
     Row(
         Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)
             .clip(DeskChipShape)
-            .then(if (card.liveRun) Modifier.clickable(role = Role.Button, onClick = onSeeProcess) else Modifier)
+            .then(if (persistedProcess) Modifier.clickable(role = Role.Button, onClick = onSeeProcess) else Modifier)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,11 +233,8 @@ private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowIt
                 " · ${deskOutcomeLabel(card.phase)}", style = DeskTrayText, color = c.ink2, maxLines = 1,
             )
         }
-        // IMP-084: "See process" stays available after a restart: the run
-        // record persists on disk, so restored cards open RunDetail too
-        // (RunDetailPage replays the stored events; live-only actions
-        // inside it stay live-gated).
-        if (true) {
+        // IMP-084: see persistedProcess above (events.jsonl gate).
+        if (persistedProcess) {
             if (!ok && onRetry != null) {
                 Text("Retry", style = DeskTrayText, color = c.accent, maxLines = 1,
                     modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onRetry() }.padding(vertical = 4.dp))
@@ -517,12 +528,13 @@ fun FollowUpBar(state: ChatState) {
  * trace of it here.
  */
 @Composable
-fun DeskTaskExtras(card: TaskCard, onOpenKeptPage: () -> Unit = {}) {
+fun DeskTaskExtras(card: TaskCard, onOpenKeptPage: () -> Unit = {}, workspaceId: String? = null) {
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 8.dp)) {
         KeptPageRow(card, onOpenKeptPage)
         // Generated media on restored cards (P69) via the same cards as bubbles.
         if (card.audios.isNotEmpty() || card.videos.isNotEmpty()) {
-            GeneratedMediaCards(ChatMsg(role = com.example.shiina.chat.Role.Assistant, text = "", audios = card.audios, videos = card.videos))
+            // IMP-085: media lives in the owning conversation's workspace.
+            GeneratedMediaCards(ChatMsg(role = com.example.shiina.chat.Role.Assistant, text = "", audios = card.audios, videos = card.videos), workspaceId = workspaceId)
         }
     }
 }

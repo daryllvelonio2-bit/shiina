@@ -376,7 +376,9 @@ private fun WorkerTurnRows(turn: Turn, onSeeProcess: () -> Unit) {
                 audios = turn.audios,
                 videos = turn.videos,
                 screenshotIds = turn.photos.map { it.path.hashCode() },
-                runId = turn.runId,
+                // IMP-084: Turn.runId here is the desk: turn id, not the
+                // runner id, so no persisted-process link is claimed.
+                runId = null,
                 liveRun = false,
             ),
             onStop = {},

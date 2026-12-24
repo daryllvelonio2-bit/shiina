@@ -128,8 +128,22 @@ fun RunDetailPage(
 ) {
     val events by state.runEventsFlow(taskId).collectAsState()
     val taskState by state.runStateFlow(taskId).collectAsState()
+    // IMP-084: after a restart there is no live session for a restored card,
+    // so replay its persisted events.jsonl (when one exists) instead of
+    // opening an empty timeline. Live runs (eventsFlow non-empty) are
+    // untouched; the disk read runs off-Main exactly once per task id.
+    val detailContext = LocalContext.current
+    val persistedEvents by produceState<List<RunEvent>>(initialValue = emptyList(), taskId) {
+        value = if (events.isNotEmpty()) emptyList() else withContext(Dispatchers.IO) {
+            val rid = state.runnerRunIdForTask(taskId)
+            if (rid != null) RunEventsStore.loadEvents(detailContext.applicationContext, rid) else emptyList()
+        }
+    }
+
     val tools = remember { ToolLabels() }
-    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
+    val (header, steps) = remember(events, taskState, persistedEvents) {
+        buildTimeline(if (events.isNotEmpty()) events else persistedEvents, taskState, toolLabel = tools::label)
+    }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
     // IMP-012 zoom targets a (runId, mediaId) for recorded frames so the
     // full-res decode reuses SourceThumbCache; live header frames keep the
@@ -147,7 +161,8 @@ fun RunDetailPage(
     // P29/P61: this page's takeover caller (below), mounting the same
     // InteractiveOperationScreen ChatScreen mounts from DeskPill.
     var takeOverVisible by remember { mutableStateOf(false) }
-    val mediaCount = events.count { it is RunEvent.Media }
+    val effectiveEvents = if (events.isNotEmpty()) events else persistedEvents
+    val mediaCount = effectiveEvents.count { it is RunEvent.Media }
     val screenshot by produceState<ByteArray?>(initialValue = null, taskId, mediaCount) {
         value = if (mediaCount > 0) state.liveScreenshotPng() else null
     }
@@ -208,12 +223,12 @@ fun RunDetailPage(
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         }
-        val sources = events.filterIsInstance<RunEvent.Sources>().lastOrNull()?.items.orEmpty()
+        val sources = effectiveEvents.filterIsInstance<RunEvent.Sources>().lastOrNull()?.items.orEmpty()
         // P62: SourceScreen resolves screenshots by mediaId from
         // SourcePixelStore (pixels arrive via RunSink.media); the live
         // capture above stays only as its fallback zoom when no stored
         // frame matches a source. Excerpts key by observation id.
-        val excerpts = events.filterIsInstance<RunEvent.Observed>()
+        val excerpts = effectiveEvents.filterIsInstance<RunEvent.Observed>()
             .filter { it.id != 0 }
             .associateBy({ it.id }, { it.text })
         // P62: persisted frames back the in-memory pixel store, so frames

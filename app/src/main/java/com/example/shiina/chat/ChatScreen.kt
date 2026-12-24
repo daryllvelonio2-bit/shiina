@@ -130,6 +130,11 @@ fun ChatScreen(
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
+    // IMP-085: an off-page host note (incoming-share overflow/refusal) parked
+    // on chat state; consume it here so the composer shows it once.
+    LaunchedEffect(state.pendingComposerNote) {
+        state.consumeComposerNote()?.let { composerNote = it }
+    }
     // IMP-192: bumped whenever clipboard history changes so the + sheet,
     // already composed with a stale remember{} snapshot, re-reads the store.
     var clipboardHistoryVersion by rememberSaveable { mutableStateOf(0) }
@@ -504,6 +509,22 @@ fun ChatScreen(
         val prev = ChatPins.prevMatch(searchMatches, chatSearchIndex)
         if (prev >= 0) jumpToMatch(prev)
     }
+    // IMP-084: a task-notification deep link highlights its card here once
+    // the conversation's items have rendered (the tapped run may belong to
+    // a task still streaming steps, so resolve against both key spaces).
+    LaunchedEffect(state.chatHighlightedTaskId, visibleItems) {
+        val target = state.chatHighlightedTaskId ?: return@LaunchedEffect
+        val idx = visibleItems.indexOfFirst { item ->
+            (item is ChatItem.Task && item.card.id == target) ||
+                (item is ChatItem.Task && item.card.runId == target) ||
+                (item is ChatItem.Work && item.taskId == target)
+        }
+        if (idx >= 0) {
+            chatHighlightedId = target
+            listState.animateScrollToItem(idx)
+            state.chatHighlightedTaskId = null
+        }
+    }
     fun jumpToPinned() {
         val pinnedIndex = visibleItems.indexOfFirst {
             it is ChatItem.Msg && it.msg.id in pinnedIds
@@ -693,7 +714,7 @@ fun ChatScreen(
                                     { state.fillDraft(item.card.title) }
                                 } else null,
                             )
-                            DeskTaskExtras(item.card, onOpenKeptPage)
+                            DeskTaskExtras(item.card, onOpenKeptPage, workspaceId = conversationId)
                         }
                         // IMP-011: lambda into the clock Text only; the
                         // row must not read state.elapsed here or it

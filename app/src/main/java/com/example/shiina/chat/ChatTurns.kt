@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.chat.AttachmentNames
@@ -143,22 +144,37 @@ private fun UserBubbleText(words: String, source: String) {
     val c = LocalShiinaColors.current
     val style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp))
     val padding = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-    val lastLine = remember { IntArray(1) }
+    // IMP-085: measure both texts up front with a TextMeasurer. The old
+    // version wrote the last line's right edge into a remembered IntArray(1)
+    // from onTextLayout — after that pass had already laid out — so the
+    // first frame placed the tag from a stale zero and then jumped.
+    val measurer = rememberTextMeasurer()
+    val tagLayout = remember(measurer, source) { measurer.measure(source, style = ShiinaType.Micro) }
     androidx.compose.ui.layout.Layout(
         content = {
-            Text(words, style = style, color = c.ink, onTextLayout = { r ->
-                lastLine[0] = if (r.lineCount == 0) 0 else kotlin.math.ceil(r.getLineRight(r.lineCount - 1)).toInt()
-            })
+            Text(words, style = style, color = c.ink)
             Text(source, style = ShiinaType.Micro, color = c.ink3, maxLines = 1)
         },
         modifier = padding,
     ) { measurables, constraints ->
-        val text = measurables[0].measure(constraints.copy(minWidth = 0))
+        val closed = constraints.copy(minWidth = 0, minHeight = 0)
+        val text = measurables[0].measure(closed)
         val tag = measurables[1].measure(androidx.compose.ui.unit.Constraints())
         val gap = 8.dp.roundToPx()
-        val tail = lastLine[0] + gap + tag.width
+        // Re-measure the words at the width this pass actually offers (the
+        // Layout pass above gets the full bubble width): last-line right
+        // edge comes from this same-frame result, never a stale callback.
+        val offerWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else text.width
+        val wordsLayout = measurer.measure(
+            words, style = style,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = offerWidth.coerceAtLeast(0)),
+        )
+        val lastRight = if (wordsLayout.lineCount == 0) 0 else
+            kotlin.math.ceil(wordsLayout.getLineRight(wordsLayout.lineCount - 1)).toInt()
+        val tagWidth = maxOf(tag.width, tagLayout.size.width)
+        val tail = lastRight + gap + tagWidth
         val inline = !constraints.hasBoundedWidth || tail <= constraints.maxWidth
-        val width = maxOf(text.width, if (inline) tail else tag.width)
+        val width = maxOf(text.width, if (inline) tail else tagWidth)
             .coerceAtMost(if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE)
         val textBase = text[androidx.compose.ui.layout.LastBaseline]
         val tagBase = tag[androidx.compose.ui.layout.FirstBaseline]
@@ -316,7 +332,8 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
             // P70 ChatEvidence capsule: sources of this turn, when known.
             ChatEvidence(msg.evidence, onClick = { msg.evidenceTaskId?.let(onOpenRunDetail) })
             // P69 generated media cards only when the turn carries them.
-            GeneratedMediaCards(msg)
+            // IMP-085: the open conversation's workspace owns the media.
+            GeneratedMediaCards(msg, workspaceId = state?.conversationId)
             if (msg.noteLines.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Column {
@@ -377,7 +394,7 @@ fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
 
 /** P69: GeneratedAudio/Video cards from real turn fields; omitted when empty. Tap opens the file. */
 @Composable
-fun GeneratedMediaCards(msg: ChatMsg) {
+fun GeneratedMediaCards(msg: ChatMsg, workspaceId: String? = null) {
     val c = LocalShiinaColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
     if (msg.audios.isEmpty() && msg.videos.isEmpty()) return
@@ -385,7 +402,7 @@ fun GeneratedMediaCards(msg: ChatMsg) {
         msg.audios.forEach { audio ->
             Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, audio.path, "audio/*") }
+                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, audio.path, "audio/*", workspaceId) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -401,7 +418,7 @@ fun GeneratedMediaCards(msg: ChatMsg) {
         msg.videos.forEach { video ->
             Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, video.path, "video/*") }
+                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, video.path, "video/*", workspaceId) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -418,17 +435,18 @@ fun GeneratedMediaCards(msg: ChatMsg) {
 }
 
 /** Opens a workspace media file with the system player (P69); missing files just don't open. */
-private fun openMediaFile(context: android.content.Context, workspacePath: String, mime: String) {
+private fun openMediaFile(context: android.content.Context, workspacePath: String, mime: String, conversationId: String? = null) {
     val rel = workspacePath.removePrefix("/workspace/").trimStart('/')
     if (rel.startsWith("/") || rel.contains("..")) return
-    // IMP-085: resolve against the workspace root (workspacesRoot), not a
-    // per-conversation subdir — media written to the workspace root must open.
-    val file = com.example.shiina.files.SandboxWorkspaceDirs.dirIn(
-        com.example.shiina.files.SandboxWorkspaceDirs.workspacesRoot(context.applicationContext),
-        "shiina-chat",
-    ).let { dir -> java.io.File(dir, rel) }
-        .takeIf { it.exists() && it.isFile }
-        ?: return
+    // IMP-085: generated media lives in the owning conversation's workspace
+    // (filesDir/workspaces/c-<id>/...), so resolve against that conversation
+    // — falling back to the default "shiina-chat" workspace only when the
+    // caller has no conversation (e.g. a restored task card). The earlier
+    // workspacesRoot + "shiina-chat" form pointed at c-shiina-chat for every
+    // chat, so media generated in a 2nd conversation never opened.
+    val workspace = conversationId?.takeIf { it.isNotBlank() } ?: "shiina-chat"
+    val dir = com.example.shiina.files.SandboxWorkspaceDirs.dirFor(context.applicationContext, workspace)
+    val file = java.io.File(dir, rel).takeIf { it.exists() && it.isFile } ?: return
     val uri = runCatching {
         androidx.core.content.FileProvider.getUriForFile(
             context.applicationContext, "${context.packageName}.fileprovider", file,

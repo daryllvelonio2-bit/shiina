@@ -835,6 +835,9 @@ class TaskService : Service() {
         const val EXTRA_GOAL = "goal"
         const val EXTRA_CONVERSATION = "conversation"
         const val EXTRA_RUN = "run"
+        /** IMP-084: notification deep-link extras (activity intents only; [EXTRA_RUN] stays the service-registry key). */
+        const val EXTRA_RUN_ID = "run_id"
+        const val EXTRA_OPEN_TAKEOVER = "open_takeover"
         const val EXTRA_ANSWER = "answer"
         const val EXTRA_CONFIRM_CHOICE = "confirm_choice"
         const val EXTRA_STEER_TEXT = "steer_text"

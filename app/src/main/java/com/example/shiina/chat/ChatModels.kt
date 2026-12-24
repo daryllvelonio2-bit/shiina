@@ -250,6 +250,8 @@ class ChatState(
     var editingMsgId by mutableStateOf<String?>(null)
     /** P61: DeskPill "Take over" sets this; ChatScreen shows the takeover shell. */
     var takeoverRequested by mutableStateOf(false)
+    /** IMP-084: notification deep-link target card id; ChatScreen emphasis-scrolls to it. */
+    var chatHighlightedTaskId by mutableStateOf<String?>(null)
     /** P60 PiP gate (Mika screenSeen): latches true once the tracked task's screen has actually opened. */
     var pipScreenSeen by mutableStateOf(false)
         private set
@@ -699,6 +701,20 @@ class ChatState(
      */
     var pendingReplaceDraft by mutableStateOf<String?>(null)
         private set
+
+    /**
+     * IMP-085: a composer note raised off the chat page (an incoming share's
+     * overflow/size refusal). ChatScreen owns the visible [composerNote]
+     * locally, so the host parks the line here on Main and ChatScreen
+     * consumes it once — same pattern as [pendingReplaceDraft].
+     */
+    var pendingComposerNote by mutableStateOf<String?>(null)
+        private set
+
+    fun requestComposerNote(text: String) { pendingComposerNote = text }
+
+    fun consumeComposerNote(): String? =
+        pendingComposerNote.also { pendingComposerNote = null }
 
     fun requestFillDraft(text: String) {
         if (draft.isEmpty()) fillDraft(text) else pendingReplaceDraft = text
@@ -2282,6 +2298,31 @@ class ChatState(
     /** P203: persisted run id for [taskId] (ChatRunExportSource seam), or null before the runner mints one. */
     fun runIdForTask(taskId: String): String? = tasksById[taskId]?.runId
 
+    /**
+     * IMP-084: runner id for a (possibly restored) card id: live session
+     * first, else the restored card's stamped [TaskCard.runId], else the
+     * newest persisted record for this conversation whose events exist.
+     */
+    fun runnerRunIdForTask(taskId: String): String? {
+        tasksById[taskId]?.runId?.let { return it }
+        val card = items.filterIsInstance<ChatItem.Task>().firstOrNull { it.card.id == taskId }?.card
+        card?.runId?.takeIf { it.isNotBlank() }?.let { return it }
+        // Read-only: never activeConversationId() (it creates a conversation).
+        val convId = activeId ?: conversationId ?: return null
+        return runCatching {
+            com.example.shiina.runrecords.RunRecordStore.load(appContext)
+                .filter { it.conversationId == convId }
+                .sortedByDescending { it.startedAtMs }
+                .firstOrNull {
+                    com.example.shiina.runrecords.RunEventsStore.eventsFile(appContext, it.id)?.isFile == true
+                }?.id
+        }.getOrNull()
+    }
+
+    /** IMP-084: session task id behind a persisted runner [runId] (notification deep link), or null. */
+    fun taskIdForRunId(runId: String): String? =
+        tasksById.values.firstOrNull { it.runId == runId }?.taskId
+
     /** Tasks of this conversation (this process's live sessions), for DeskTasksSheet. */
     fun tasksInChat(): List<TaskCard> =
         items.filterIsInstance<ChatItem.Task>().map { item ->
@@ -3017,6 +3058,9 @@ class ChatState(
         // Legacy report turns (stored before outcomeSystemType existed) get
         // their phase from the run record that ended at the same moment.
         val recordPhaseByEnd = mutableMapOf<Long, TaskPhase>()
+        // IMP-084: persisted runner ids by end time, so a restored card names
+        // its runs/<runId>/events.jsonl (DeskCards gates "See process" on it).
+        val recordRunIdByEnd = mutableMapOf<Long, String>()
         if (conversationId != null) {
             runCatching { com.example.shiina.runrecords.RunRecordStore.load(appContext) }
                 .getOrDefault(emptyList())
@@ -3027,6 +3071,7 @@ class ChatState(
                         r.status.contains("fail") -> TaskPhase.Failed
                         else -> TaskPhase.Done
                     }
+                    recordRunIdByEnd[r.endedAtMs] = r.id
                 }
         }
         val reportedTaskIds = prior.filter { it.status == DeskTurn.REPORT_STATUS }
@@ -3133,6 +3178,17 @@ class ChatState(
                             audios = t.audios,
                             videos = t.videos,
                             screenshotIds = t.photos.map { it.path.hashCode() },
+                            // IMP-084: the persisted runner id behind this
+                            // restored card (nearest record end, same 15s
+                            // tolerance as phase above); null when unknown.
+                            runId = run {
+                                val at = t.atMs
+                                if (at != null) {
+                                    recordRunIdByEnd.entries
+                                        .minByOrNull { kotlin.math.abs(it.key - at) }
+                                        ?.takeIf { kotlin.math.abs(it.key - at) <= 15_000L }?.value
+                                } else null
+                            },
                             liveRun = false,
                         ),
                     )
@@ -3154,6 +3210,14 @@ class ChatState(
                                 phase = TaskPhase.Failed,
                                 expanded = false,
                                 timeMs = t.atMs,
+                                runId = run {
+                                    val at = t.atMs
+                                    if (at != null) {
+                                        recordRunIdByEnd.entries
+                                            .minByOrNull { kotlin.math.abs(it.key - at) }
+                                            ?.takeIf { kotlin.math.abs(it.key - at) <= 15_000L }?.value
+                                    } else null
+                                },
                                 liveRun = false,
                             ),
                         )
@@ -4828,7 +4892,7 @@ class ChatState(
         val created = store.create()
         setActive(created.id)
         store.rememberOpened(created.id)
-        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
+        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null; pendingComposerNote = null
         thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
         contextWindowOverride = null
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
@@ -4855,7 +4919,7 @@ class ChatState(
         detachConversationWork()
         setActive(id)
         store.rememberOpened(id)
-        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
+        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null; pendingComposerNote = null
         thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
         contextWindowOverride = null
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null

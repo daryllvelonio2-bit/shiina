@@ -121,7 +121,7 @@ class TaskNotifications(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
-            .setContentIntent(contentIntent(run.conversationId))
+            .setContentIntent(contentIntent(run, runId = run.runnerRunId, openTakeover = state is TaskState.WaitingTakeover))
         if (activeCount >= 2) builder.setSubText("$activeCount tasks running")
         if (state is TaskState.WaitingInput) {
             builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
@@ -195,7 +195,7 @@ class TaskNotifications(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
             .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
-            .setContentIntent(contentIntent(run.conversationId))
+            .setContentIntent(contentIntent(run, runId = run.runnerRunId, openTakeover = state is TaskState.WaitingTakeover))
         when (state) {
             is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
             is TaskState.WaitingConfirmation -> {
@@ -235,7 +235,7 @@ class TaskNotifications(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
-            .setContentIntent(contentIntent(run.conversationId))
+            .setContentIntent(contentIntent(run, runId = run.runnerRunId))
             .build()
         manager.notify(resultId(run), notification)
         return true
@@ -349,13 +349,19 @@ class TaskNotifications(private val context: Context) {
         return NotificationCompat.Action.Builder(0, "Reply", pending).addRemoteInput(input).build()
     }
 
-    private fun contentIntent(conversationId: String? = null): PendingIntent? {
+    private fun contentIntent(run: TaskRun? = null, runId: String? = null, openTakeover: Boolean = false): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        val conversationId = run?.conversationId
         val intent = Intent(launch).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             // IMP-191: deep-link the tapping user into the run's conversation
             // (and IMP-188: a checkpoint resume is offered there).
+            // IMP-084: also carry the run and, for a takeover wait, the
+            // open-takeover flag so the tap lands on the live task itself;
+            // summary rows (run == null) keep the plain conversation link.
             if (!conversationId.isNullOrBlank()) putExtra(TaskService.EXTRA_CONVERSATION, conversationId)
+            if (!runId.isNullOrBlank()) putExtra(TaskService.EXTRA_RUN_ID, runId)
+            if (openTakeover) putExtra(TaskService.EXTRA_OPEN_TAKEOVER, true)
         }
         return PendingIntent.getActivity(
             context, conversationId?.hashCode() ?: 0, intent,
