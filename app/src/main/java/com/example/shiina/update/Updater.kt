@@ -45,7 +45,6 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -468,7 +467,13 @@ object Updater {
         val acceptable = releases.filter { channelAccepts(channel, it) }
         val tagged = acceptable.filter { compareVersionNames(it.tagName, current) != null }
         return tagged.maxWithOrNull { a, b ->
-            (compareVersionNames(a.tagName, b.tagName) ?: 0).let { c -> if (c != 0) c else a.tagName.compareTo(b.tagName) }
+            val c = compareVersionNames(a.tagName, b.tagName) ?: 0
+            if (c != 0) c
+            // Equal numeric versions (v1.3.0 vs v1.3.0-beta): the stable release
+            // wins over the pre-release so the Pre-release channel never offers
+            // a beta when the same version has shipped stable.
+            else if (a.prerelease != b.prerelease) if (a.prerelease) -1 else 1
+            else a.tagName.compareTo(b.tagName)
         }
     }
 
@@ -1270,11 +1275,16 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     var notesExpanded by remember { mutableStateOf(false) }
 
     fun refreshCachedApks() {
-        cachedApks = runCatching {
-            val dir = Updater.updatesDir(context)
-            val keep = UpdateReadyStore.ready(context)?.filePath
-            Updater.cachedApkList(dir.listFiles()?.toList().orEmpty(), keep)
-        }.getOrDefault(emptyList())
+        // IMP-176: directory IO off the main thread; the list is swapped in
+        // once the scan returns so the page never blocks on listFiles().
+        scope.launch(Dispatchers.IO) {
+            val scanned = runCatching {
+                val dir = Updater.updatesDir(context)
+                val keep = UpdateReadyStore.ready(context)?.filePath
+                Updater.cachedApkList(dir.listFiles()?.toList().orEmpty(), keep)
+            }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) { cachedApks = scanned }
+        }
     }
 
     LaunchedEffect(context) { refreshCachedApks() }
@@ -1355,6 +1365,9 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     // update is available or the build is already current so the viewer is
     // reachable on every check, not only when there is something to install.
     val notesRelease: ReleaseInfo? = available?.release ?: upToDate?.release
+    // Start collapsed: expansion follows the release tag, so a re-check or
+    // channel switch shows the new release's notes collapsed.
+    LaunchedEffect(notesRelease?.tagName) { notesExpanded = false }
     val notes = notesRelease?.let { Updater.displayNotes(it.body) }
     val totalCachedBytes = cachedApks.filter { !it.isPartial }.sumOf { it.sizeBytes }
     val clearableBytes = Updater.clearableApkBytes(cachedApks)
@@ -1403,6 +1416,9 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                     )
                 }
+                // One control, not two: this switch is the toggle. The two
+                // chips would read as a second, competing control, so they
+                // are not offered alongside it.
                 ShiinaSwitch(
                     checked = channel == UpdateChannel.PRERELEASE,
                     onCheckedChange = { on ->
@@ -1412,25 +1428,6 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                         check()
                     },
                 )
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                SelectChip("Stable", channel == UpdateChannel.STABLE) {
-                    if (channel != UpdateChannel.STABLE) {
-                        channel = UpdateChannel.STABLE
-                        UpdateChannelStore.save(context, channel)
-                        checked = false
-                        check()
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                SelectChip("Pre-release", channel == UpdateChannel.PRERELEASE) {
-                    if (channel != UpdateChannel.PRERELEASE) {
-                        channel = UpdateChannel.PRERELEASE
-                        UpdateChannelStore.save(context, channel)
-                        checked = false
-                        check()
-                    }
-                }
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -1736,6 +1733,13 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Keeping ${sizeLabel(keptCached.sizeBytes)} (ready to install).",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                }
+                if (busy) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Unavailable while a download runs.",
                         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                     )
                 }

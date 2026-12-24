@@ -173,7 +173,10 @@ fun MiniAppsRoot(
         if (!filtered.isEmpty()) {
             GroupLabel("Your apps")
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 110.dp),
+                // IMP-174: fixed 2-column visual card grid (spec), not
+                // Adaptive: Adaptive can collapse to 1 or grow past 2
+                // columns by width, which is not the approved layout.
+                columns = GridCells.Fixed(2),
                 // Bounded height so the lazy grid sits inside PlainPage's
                 // scroll column without a nested-scroll fight.
                 modifier = Modifier.fillMaxWidth().height(300.dp),
@@ -181,20 +184,29 @@ fun MiniAppsRoot(
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
             ) {
                 items(filtered, key = { "grid-" + it.id }) { entry ->
+                    // IMP-174: icon.png is a version-dir sibling of app.json
+                    // (the store keeps it there; uiDir is that same version
+                    // dir). The store lookup + file stat + bitmap decode all
+                    // run off the main thread via produceState (IO), never
+                    // inside remember() on the composition thread (uiDir
+                    // reads the index). Null (missing/unreadable) falls back
+                    // to the Grid glyph — never a fake initial.
+                    val iconBitmap by produceState<android.graphics.Bitmap?>(
+                        null, entry.id, entry.version, changes, resumes,
+                    ) {
+                        value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val f = MiniAppsRuntime.get(context).store.uiDir(entry.id).resolve("icon.png")
+                                if (f.isFile) {
+                                    android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+                                } else null
+                            }.getOrNull()
+                        }
+                    }
                     MiniAppGridCard(
                         name = entry.name,
                         version = entry.version,
-                        // IMP-174: icon.png is a version-dir sibling of
-                        // app.json (the store keeps it there; uiDir is that
-                        // same version dir), so resolve it directly. Null
-                        // (missing/unreadable) falls back to the Grid icon
-                        // in the card — never a fake initial.
-                        icon = remember(entry.id, entry.version, changes, resumes) {
-                            runCatching {
-                                val f = MiniAppsRuntime.get(context).store.uiDir(entry.id).resolve("icon.png")
-                                if (f.isFile) f else null
-                            }.getOrNull()
-                        },
+                        iconBitmap = iconBitmap,
                         onClick = {
                             if (onOpenRun != null) onOpenRun(entry.id)
                             else message = "Run screen is not wired by the host yet (MiniAppsRoot(onOpenRun = null))."
@@ -374,23 +386,23 @@ private fun originLabel(origin: AppOrigin): String = when (origin) {
     AppOrigin.Directory -> "From directory"
 }
 
-/** IMP-174 grid card: icon.png when present, else the shared Grid icon. */
+/** IMP-174 grid card: decoded icon.png when present, else the shared Grid icon. */
 @Composable
-private fun MiniAppGridCard(name: String, version: Int, icon: java.io.File?, onClick: () -> Unit) {
+private fun MiniAppGridCard(
+    name: String,
+    version: Int,
+    iconBitmap: android.graphics.Bitmap?,
+    onClick: () -> Unit,
+) {
     val c = LocalShiinaColors.current
-    val bitmap = remember(icon?.absolutePath, icon?.length()) {
-        if (icon != null && icon.isFile && icon.length() > 0) {
-            runCatching { android.graphics.BitmapFactory.decodeFile(icon.absolutePath) }.getOrNull()
-        } else null
-    }
     Column(
         modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(c.fill)
             .clickable(onClick = onClick).padding(12.dp),
         horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
     ) {
-        if (bitmap != null) {
+        if (iconBitmap != null) {
             androidx.compose.foundation.Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = iconBitmap.asImageBitmap(),
                 contentDescription = "$name icon",
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
@@ -463,8 +475,16 @@ private fun MiniAppTemplatesSection(onMessage: (String) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // IMP-174: load once off the main thread; the cached map then serves
+    // every read (this sheet, the bridge, WebChromeClient prompts) from
+    // memory. Defaults (network on, senses off) until the load lands.
     var perms by remember(appId) { mutableStateOf(MiniAppPermissionStore.permissionsFor(context, appId)) }
+    androidx.compose.runtime.LaunchedEffect(appId) {
+        withContext(kotlinx.coroutines.Dispatchers.IO) { MiniAppPermissionStore.ensureLoaded(context) }
+        perms = MiniAppPermissionStore.permissionsFor(context, appId)
+    }
     // OS state read once per open (the sheet is modal): a sense whose OS
     // permission is missing stays toggleable here, but the run screen
     // denies it until the OS grants it — stated plainly below.
@@ -534,8 +554,15 @@ fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Uni
                     ShiinaSwitch(
                         checked = granted,
                         onCheckedChange = { checked ->
+                            // IMP-174: publish optimistically, persist off
+                            // the main thread (runs load+write under the
+                            // store lock; ensureLoaded makes the first
+                            // read below a memory hit, not file IO).
                             perms = perms.with(permission, checked)
-                            MiniAppPermissionStore.setPermission(context, appId, permission, checked)
+                            scope.launch(Dispatchers.IO) {
+                                MiniAppPermissionStore.ensureLoaded(context)
+                                MiniAppPermissionStore.setPermission(context, appId, permission, checked)
+                            }
                         },
                     )
                 }

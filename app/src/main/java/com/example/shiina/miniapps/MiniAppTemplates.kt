@@ -638,17 +638,48 @@ fun grantsForResources(perms: MiniAppPermissions, resources: Array<out String>?)
 
 /**
  * Per-app permission store at filesDir/miniapps/permissions.json, keyed by
- * app id. Synchronous file IO: callers invoke it off the main thread or on
- * composition only when the sheet opens (the sheet loads once per open).
- * Saves go through core [AtomicFiles] (temp file, then atomic move) so a
- * crash mid-write cannot leave a half-written grant file.
+ * app id.
+ *
+ * IMP-174: the parsed map is cached in memory after the first load
+ * ([ensureLoaded], called off the main thread by the screens) so every
+ * later read is a memory lookup — sheet toggles, bridge network checks and
+ * WebChromeClient prompts never do file IO on the main thread. Writes
+ * publish the new map first, then persist through core [AtomicFiles]
+ * (temp file, then atomic move) so a crash mid-write cannot leave a
+ * half-written grant file. Concurrent writes are serialized on [lock] so
+ * two toggles cannot lose each other's update.
  */
 object MiniAppPermissionStore {
+
+    @Volatile
+    private var cached: Map<String, MiniAppPermissions> = emptyMap()
+
+    @Volatile
+    private var loaded = false
+    private val lock = Any()
 
     private fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, MiniAppsRuntime.ROOT), "permissions.json")
 
-    fun load(context: Context): Map<String, MiniAppPermissions> = runCatching {
+    /** Parses permissions.json once; call off the main thread. Safe to call repeatedly. */
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        synchronized(lock) {
+            loadLocked(context)
+        }
+    }
+
+    /** Caller holds [lock]. Merge-on-disk: never clobber unpublished writes. */
+    private fun loadLocked(context: Context) {
+        if (loaded) return
+        val disk = loadFromDisk(context)
+        // Writes published before the first load live only in `cached`;
+        // keep them on top of the freshly read disk map.
+        cached = disk + cached
+        loaded = true
+    }
+
+    private fun loadFromDisk(context: Context): Map<String, MiniAppPermissions> = runCatching {
         val f = file(context)
         if (!f.isFile) return emptyMap()
         val root = JSONObject(f.readText(Charsets.UTF_8))
@@ -668,23 +699,44 @@ object MiniAppPermissionStore {
         }
     }.getOrDefault(emptyMap())
 
+    /** Full map as last loaded/published (memory only; never touches disk). */
+    fun load(context: Context): Map<String, MiniAppPermissions> = cached
+
     fun permissionsFor(context: Context, appId: String): MiniAppPermissions =
-        load(context)[appId] ?: MiniAppPermissions()
+        cached[appId] ?: MiniAppPermissions()
 
     fun setPermission(context: Context, appId: String, permission: MiniAppPermission, granted: Boolean) {
-        val current = load(context).toMutableMap()
-        val next = (current[appId] ?: MiniAppPermissions()).with(permission, granted)
-        current[appId] = next
-        save(context, current)
+        synchronized(lock) {
+            loadLocked(context)
+            val next = cached.toMutableMap().apply {
+                val cur = this[appId] ?: MiniAppPermissions()
+                this[appId] = cur.with(permission, granted)
+            }
+            cached = next
+            saveLocked(context, next)
+        }
     }
 
     /** Removes one app's stored grants (called when the app is deleted). */
     fun forget(context: Context, appId: String) {
-        val current = load(context).toMutableMap()
-        if (current.remove(appId) != null) save(context, current)
+        synchronized(lock) {
+            loadLocked(context)
+            val next = cached.toMutableMap()
+            if (next.remove(appId) != null) {
+                cached = next
+                saveLocked(context, next)
+            }
+        }
     }
 
     fun save(context: Context, all: Map<String, MiniAppPermissions>) {
+        synchronized(lock) {
+            cached = all
+            saveLocked(context, all)
+        }
+    }
+
+    private fun saveLocked(context: Context, all: Map<String, MiniAppPermissions>) {
         val root = JSONObject()
         all.forEach { (id, perms) ->
             root.put(

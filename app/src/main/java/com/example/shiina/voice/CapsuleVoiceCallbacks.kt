@@ -4,6 +4,17 @@ import android.content.Context
 import com.example.shiina.setup.VoiceInputController
 import com.example.shiina.setup.VoiceUiState
 import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * IMP-177: pure barge-in gate shared by the capsule (and the pattern in
+ * Chat/Voice Call) — speech starting while a reply is playing interrupts
+ * it only when barge-in is on. Pure (no Android, no prefs): hosts pass the
+ * persisted flags and the live playback state in, so the decision is
+ * JVM-testable without a Context fake.
+ */
+fun shouldBargeIn(handsFree: Boolean, bargeInEnabled: Boolean, speaking: Boolean, streaming: Boolean): Boolean =
+    handsFree && bargeInEnabled && (speaking || streaming)
 
 /**
  * Callback contract for the floating capsule hold-to-talk (P155).
@@ -30,6 +41,23 @@ data class CapsuleVoiceCallbacks(
     val cancelListening: () -> Unit = {},
     /** IMP-090: true when Speech input is Off — hosts show the mic disabled and must not start. */
     val isDisabled: () -> Boolean = { false },
+    // ---------------------------------------------------- hands-free (IMP-177)
+    /**
+     * Start hands-free dictation: a routed session stays live across
+     * turns (System finals arrive on [state]; pack/vendor finals call
+     * [onSend] via the routed session), and with an offline pack the
+     * [handsFreeCapture] VAD endpoints utterances instead of the
+     * session. Idempotent; no-op when Speech input is Off.
+     */
+    val startHandsFree: () -> Unit = {},
+    /** Stop hands-free dictation and any routed session. Never starts playback. */
+    val stopHandsFree: () -> Unit = {},
+    /** The VAD capture behind hands-free (pack path); null-safe no-ops when unused. */
+    val handsFreeCapture: StreamingVadCapture? = null,
+    /** Silero model file for the capture, or null (honest energy fallback). */
+    val handsFreeSileroModel: java.io.File? = null,
+    /** IMP-177: transcribe one endpointed utterance (pack path only). */
+    val transcribeUtterance: suspend (ShortArray) -> String? = { null },
 )
 
 /**
@@ -74,6 +102,55 @@ fun capsuleVoiceCallbacks(
         routed?.cancel()
         routed = null
     }
+    // IMP-177 hands-free: mirrors Chat's composer (a routed session for
+    // System/vendor, the VAD capture for an offline pack) behind the
+    // capsule contract, so the card never owns a second mic path.
+    // Settled text goes to onSend (the card mirrors it into its draft);
+    // barge-in needs the shared playback controller, which the host owns
+    // — see CapsuleChatCard's shouldBargeIn gate + ReadAloudHolder.stop().
+    val capture = StreamingVadCapture()
+    val sileroModel = (SileroVadLocator.availability(context) as? VadAvailability.Silero)?.modelFile
+    // IMP-177 verify: vendor finals do not move controller state, so the
+    // card's relaunch effect never re-fires for that backend. Track that
+    // hands-free is still wanted and rebuild a fresh routed session per
+    // settled final (VendorAsrSession is one-shot; VoiceCall pattern).
+    val handsFreeActive = AtomicBoolean(false)
+    fun startHandsFreeRouted() {
+        if (VoiceSource.isMicDisabled(context)) return
+        handsFreeActive.set(true)
+        cancelRouted()
+        routed = VoiceSource.session(
+            context, controller,
+            onFinal = { text ->
+                if (text.isNotBlank()) {
+                    onSend(text.trim())
+                    if (handsFreeActive.get()) startHandsFreeRouted()
+                }
+            },
+            onError = { error ->
+                controller.publishRouterError(error.message ?: "Listening failed.")
+            },
+        )
+        routed?.start()
+    }
+    fun startHandsFree() {
+        if (VoiceSource.isMicDisabled(context)) return
+        handsFreeActive.set(true)
+        val pack = VoicePrefs.speechInputPack(context) != null ||
+            runCatching { VoicePacksStore.enabledPackName(context) }.getOrNull() != null
+        if (pack) {
+            cancelRouted()
+            capture.start(context, sileroModel = sileroModel)
+        } else {
+            capture.stop()
+            startHandsFreeRouted()
+        }
+    }
+    fun stopHandsFree() {
+        handsFreeActive.set(false)
+        capture.stop()
+        cancelRouted()
+    }
     return CapsuleVoiceCallbacks(
         controller = controller,
         state = controller.state,
@@ -83,5 +160,12 @@ fun capsuleVoiceCallbacks(
         onEdit = onEdit,
         cancelListening = { cancelRouted() },
         isDisabled = { VoiceSource.isMicDisabled(context) },
+        startHandsFree = { startHandsFree() },
+        stopHandsFree = { stopHandsFree() },
+        handsFreeCapture = capture,
+        handsFreeSileroModel = sileroModel,
+        transcribeUtterance = { pcm ->
+            runCatching { transcribePack(context, pcm, VoicePrefs.speechInputPack(context)) }.getOrNull()
+        },
     )
 }

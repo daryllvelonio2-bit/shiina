@@ -259,10 +259,20 @@ fun DockedComposer(
     }
     DisposableEffect(voice, handsFreePack) {
         voice.onSpeechStart = {
-            if (state.handsFree && handsFreePack == null &&
-                com.example.shiina.voice.VoicePrefs.getBargeIn(context)
+            // IMP-177: one `shouldBargeIn` gate for Chat/Capsule/Voice
+            // Call (pure, JVM-tested). `state.bargeIn()` still decides
+            // whether anything was actually playing before claiming the
+            // interrupt in the status line.
+            if (handsFreePack == null &&
+                com.example.shiina.voice.shouldBargeIn(
+                    state.handsFree,
+                    com.example.shiina.voice.VoicePrefs.getBargeIn(context),
+                    state.readAloud.speaking.value,
+                    state.readAloud.isStreaming(),
+                ) &&
+                state.bargeIn()
             ) {
-                if (state.bargeIn()) handsFreeStatus = "Interrupted — listening to you."
+                handsFreeStatus = "Interrupted — listening to you."
             }
         }
         onDispose { voice.onSpeechStart = null }
@@ -270,6 +280,10 @@ fun DockedComposer(
     LaunchedEffect(state.handsFree, handsFreePack, handsFreePermissionTick) {
         if (!state.handsFree) {
             handsFreeCapture.stop()
+            // IMP-177 verify: cancel the routed vendor/pack session too —
+            // toggle-off previously left its mic recording.
+            runCatching { handsFreeSession?.cancel() }
+            handsFreeSession = null
             if (handsFreeOwnsRecognizer) {
                 voice.cancel()
                 handsFreeOwnsRecognizer = false
@@ -312,28 +326,13 @@ fun DockedComposer(
             handsFreeOwnsRecognizer = true
         }
     }
-    LaunchedEffect(
-        state.handsFree, handsFreePack, handsFreePermissionTick,
-        voiceState.listening, voiceState.finalText,
-    ) {
-        if (!state.handsFree || handsFreePack != null) return@LaunchedEffect
-        if (voiceState.listening) return@LaunchedEffect
-        if (voice.needsPermission()) return@LaunchedEffect
-        // IMP-090: start through the unified router, not the raw
-        // controller, so System/Vendor/Off choices are honoured here too.
-        // System keeps the live-final loop below; vendor finals append via
-        // onFinal; Off resolves to a no-op session (nothing starts).
-        if (com.example.shiina.voice.VoiceSource.isMicDisabled(context)) return@LaunchedEffect
-        val text = voiceState.finalText.trim()
-        if (text.isNotBlank()) {
-            state.appendDictation(text)
-            handsFreeStatus = "Heard: $text"
-        }
-        handsFreeOwnsRecognizer = true
-        // IMP-090: vendor finals do not move voiceState, so this effect
-        // would never re-fire for that backend. Keep a handle so a settled
-        // vendor final can relaunch listening once (System finals already
-        // restart via the voiceState keys above).
+    // IMP-177 verify: fresh routed session per turn. VendorAsrSession is
+    // one-shot (start() again is a no-op), so a settled vendor final must
+    // rebuild the session — same pattern as VoiceCall.startRoutedHandsFree —
+    // instead of re-starting the finished one. Cancelling first keeps one
+    // mic owner when the effect below re-fires.
+    fun startHandsFreeRouted() {
+        runCatching { handsFreeSession?.cancel() }
         val session = com.example.shiina.voice.VoiceSource.session(
             context, voice,
             onFinal = { heard ->
@@ -356,12 +355,44 @@ fun DockedComposer(
         handsFreeSession = session
         runCatching { session.start() }
     }
+    LaunchedEffect(
+        state.handsFree, handsFreePack, handsFreePermissionTick,
+        voiceState.listening, voiceState.finalText,
+    ) {
+        if (!state.handsFree || handsFreePack != null) return@LaunchedEffect
+        if (voiceState.listening) return@LaunchedEffect
+        if (voice.needsPermission()) return@LaunchedEffect
+        // IMP-090: start through the unified router, not the raw
+        // controller, so System/Vendor/Off choices are honoured here too.
+        // System keeps the live-final loop below; vendor finals append via
+        // onFinal; Off resolves to a no-op session (nothing starts).
+        if (com.example.shiina.voice.VoiceSource.isMicDisabled(context)) return@LaunchedEffect
+        val text = voiceState.finalText.trim()
+        if (text.isNotBlank()) {
+            state.appendDictation(text)
+            handsFreeStatus = "Heard: $text"
+        }
+        handsFreeOwnsRecognizer = true
+        // IMP-177 verify: routed start lives in startHandsFreeRouted()
+        // above (fresh session per turn; vendor finals relaunch there,
+        // System finals restart via the voiceState keys above).
+        startHandsFreeRouted()
+    }
     LaunchedEffect(state.handsFree, handsFreePack, handsFreeState.inSpeech, handsFreeState.level) {
         if (!state.handsFree || handsFreePack == null) return@LaunchedEffect
-        if (handsFreeState.inSpeech && state.readAloud.speaking.value &&
-            com.example.shiina.voice.VoicePrefs.getBargeIn(context)
+        // IMP-177: same shared `shouldBargeIn` gate as the system path
+        // above (and Capsule/Voice Call) — `speaking` alone missed the
+        // gap between streaming segments, so `isStreaming()` counts too.
+        if (handsFreeState.inSpeech &&
+            com.example.shiina.voice.shouldBargeIn(
+                true,
+                com.example.shiina.voice.VoicePrefs.getBargeIn(context),
+                state.readAloud.speaking.value,
+                state.readAloud.isStreaming(),
+            ) &&
+            state.bargeIn()
         ) {
-            if (state.bargeIn()) handsFreeStatus = "Interrupted — listening to you."
+            handsFreeStatus = "Interrupted — listening to you."
         }
     }
     LaunchedEffect(state.handsFree, handsFreePack, handsFreeState.utteranceSeq) {
@@ -1912,6 +1943,19 @@ fun PlusSheet(
                             else -> "On (energy detection)"
                         },
                     ) { state.updateHandsFree(!state.handsFree) }
+                    // IMP-177: barge-in toggle — talking over a reply stops
+                    // it when hands-free is on. Read fresh from prefs on
+                    // every sheet open (the persisted switch is the single
+                    // source shared with Capsule/Voice Call).
+                    val bargeInOn = remember { com.example.shiina.voice.VoicePrefs.getBargeIn(context) }
+                    PlusRowImage(
+                        ShiinaIcons.Waveform,
+                        "Barge-in",
+                        if (bargeInOn) "On" else "Off",
+                    ) {
+                        com.example.shiina.voice.VoicePrefs.setBargeIn(context, !bargeInOn)
+                        onDismiss()
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))

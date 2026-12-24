@@ -307,6 +307,20 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     // speaking instead of resuming with the next delta.
     var turnEpoch by remember { mutableStateOf(0) }
 
+    // IMP-177 barge-in (Voice Call): speech started while the reply was
+    // being read aloud stops TTS (and any queued streaming sentences)
+    // at once. Returns true when something was actually speaking or
+    // streaming, so the status line never claims an interrupt over
+    // silence. Same shape as ChatState.bargeIn, local to this screen.
+    fun bargeIn(): Boolean {
+        val wasSpeaking = readAloud.speaking.value || readAloud.isStreaming()
+        if (wasSpeaking) {
+            turnEpoch++
+            readAloud.stop()
+        }
+        return wasSpeaking
+    }
+
     // IMP-090: one routed session start for non-pack hands-free listening.
     // System settles via the voiceState effect below; vendor finals arrive
     // on onFinal and errors publish into the controller error state.
@@ -458,29 +472,41 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
         }
     }
 
-    // System-recognizer hands-free path (no offline pack): barge-in fires on
-    // the recognizer's own speech-start event (VoiceInputController hook).
+    // System-recognizer hands-free barge-in (no offline pack): the
+    // recognizer's own speech-start event interrupts TTS at once and
+    // bumps the turn epoch so an in-flight streaming reply stays
+    // silent. IMP-177: one `shouldBargeIn` gate for all three surfaces
+    // (Chat/Capsule/Voice Call) — pure and JVM-tested. The vendor path
+    // has no speech-start hook of its own; its hands-free turns run
+    // through [HandsFreeVendorSession]/[HandsFreeGateway], whose
+    // SpeechStart barges in the same way, so this hook stays
+    // system-only by design (it never double-fires over a vendor turn).
     DisposableEffect(controller, handsFree, packEnabled) {
         controller.onSpeechStart = {
-            if (handsFree && !packEnabled && VoicePrefs.getBargeIn(appContext) &&
-                (readAloud.speaking.value || readAloud.isStreaming())
+            // Live playback read (not the `speaking` snapshot this effect
+            // was keyed with): a reply starting after composition must
+            // still barge in (same fix as CapsuleChatCard).
+            if (!packEnabled &&
+                shouldBargeIn(handsFree, VoicePrefs.getBargeIn(appContext), readAloud.speaking.value, readAloud.isStreaming()) &&
+                bargeIn()
             ) {
-                turnEpoch++
-                readAloud.stop()
                 statusLine = "Interrupted — listening to you."
             }
         }
         onDispose { controller.onSpeechStart = null }
     }
 
-    // VAD barge-in: speech start while TTS plays stops playback at once and
-    // bumps the epoch so an in-flight streaming reply stays silent.
+    // VAD barge-in (pack path): speech start while TTS plays stops
+    // playback at once and bumps the epoch so an in-flight streaming
+    // reply stays silent. `speaking` alone misses the gap between
+    // streaming segments, so the gate also counts `isStreaming()`.
     val handsFreeActive = handsFree
     LaunchedEffect(handsFreeActive, packEnabled, vadState.inSpeech, speaking) {
         if (!handsFreeActive || !packEnabled) return@LaunchedEffect
-        if (vadState.inSpeech && speaking && VoicePrefs.getBargeIn(appContext)) {
-            turnEpoch++
-            readAloud.stop()
+        if (vadState.inSpeech &&
+            shouldBargeIn(true, VoicePrefs.getBargeIn(appContext), speaking, readAloud.isStreaming()) &&
+            bargeIn()
+        ) {
             statusLine = "Interrupted — listening to you."
         }
     }

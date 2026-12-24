@@ -609,6 +609,12 @@ object MiniAppWebSetup {
         bridge: MiniAppBridge?,
         probeMode: Boolean,
         onRenderGone: () -> Unit = {},
+        // IMP-174: per-app Network gate for external subresources
+        // (shouldInterceptRequest http/https/ws); null (probe/tests and any
+        // caller that does not wire grants) keeps the permissive default so
+        // own-origin + lib serving is never affected. The run screen
+        // supplies the stored grant, read fresh on every request.
+        externalNetworkAllowed: (() -> Boolean)? = null,
     ) {
         web.settings.apply {
             javaScriptEnabled = true
@@ -621,7 +627,14 @@ object MiniAppWebSetup {
             allowUniversalAccessFromFileURLs = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
-            setGeolocationEnabled(false)
+            // IMP-174: geolocation must be ENABLED at the WebSettings level
+            // or onGeolocationPermissionsShowPrompt never fires and
+            // navigator.geolocation is always blocked — an allowed Location
+            // grant could never take effect. The WebChromeClient prompt
+            // (run screen) is the actual gate: it only allows the own
+            // origin with a stored Location grant + OS permission held,
+            // retain=false so revocation is re-checked every prompt.
+            setGeolocationEnabled(true)
             // IMP-123: never allow mixed content on a mini-app page.
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
@@ -642,6 +655,14 @@ object MiniAppWebSetup {
                         // through to the WebView. http/https/data/blob/ws/wss
                         // pass unchanged (no CORS/CSP gate), except SSRF guard below.
                         url.scheme !in SUBRESOURCE_SCHEMES -> forbidden()
+                        // IMP-174: a denied Network grant blocks external
+                        // subresources (CDN scripts/styles/fonts/images/
+                        // fetch/XHR/WebSocket) at the WebView layer, not
+                        // only bridge http/download. Own-origin + lib +
+                        // data/blob/about never reach this branch, so
+                        // offline app pages keep working with Network off.
+                        url.scheme in EXTERNAL_NETWORK_SCHEMES &&
+                            externalNetworkAllowed != null && !externalNetworkAllowed.invoke() -> forbidden()
                         // IMP-123 (this pass): refuse loopback/LAN/private-host
                         // subresource literals (127.0.0.1, 192.168.x, *.local...)
                         // in-page; hostname-resolution SSRF is covered at the
@@ -660,6 +681,9 @@ object MiniAppWebSetup {
                 // user-tapped external link opens in the system browser
                 // instead (still never inside this WebView).
                 if (navigationAllowed(request.url)) return false
+                // IMP-174: a denied Network grant also blocks the external
+                // handoff; a user-tapped link must not bypass the gate.
+                if (externalNetworkAllowed != null && !externalNetworkAllowed.invoke()) return true
                 if (!probeMode && request.hasGesture()) handOffExternal(view, request.url)
                 return true
             }
@@ -837,6 +861,8 @@ object MiniAppWebSetup {
     private const val TAG = "MiniAppWeb"
     /** IMP-123 (this pass): schemes a mini-app subresource may use. */
     private val SUBRESOURCE_SCHEMES = setOf("http", "https", "data", "blob", "ws", "wss", "about")
+    /** IMP-174: schemes that reach the network; gated by the per-app Network grant. */
+    private val EXTERNAL_NETWORK_SCHEMES = setOf("http", "https", "ws", "wss")
     private const val LIB_ASSETS = "miniapp-lib"
     private const val CSP_HEADER = "Content-Security-Policy"
     private const val DNS_PREFETCH_HEADER = "X-DNS-Prefetch-Control"

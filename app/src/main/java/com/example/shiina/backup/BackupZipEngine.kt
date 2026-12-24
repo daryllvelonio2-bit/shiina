@@ -215,6 +215,7 @@ object BackupZipEngine {
 
     private val SEALED_FILES = PlainData.FILES.keys.toList() // memory/*, task_memory/*
     private const val CHANNELS_FILE = "channels/channels.json"
+    private const val PORTABLE_SEALED_CHANNELS_ENTRY = "files/channels/channels.json"
     private const val PROJECTS_FILE = "projects/shiina-projects.json"
 
     data class ExportOutcome(
@@ -801,6 +802,12 @@ object BackupZipEngine {
                     // Bytes already sealed (tampered/foreign payload): never
                     // re-seal ciphertext as if it were plaintext — skip named.
                     skippedSealed += path
+                } else if (spec.kind == KIND_PORTABLE_SEALED && !isPortableSealedPath(path)) {
+                    // IMP-175 verify fix: a portable-sealed kind on a path this
+                    // engine never emits as portable-sealed (plain callers,
+                    // arbitrary allowed prefixes) must never re-seal blindly
+                    // and swap a foreign plaintext payload into that file.
+                    skippedSealed += path
                 } else {
                     staged[path] = f
                     kinds[path] = spec.kind
@@ -1132,6 +1139,15 @@ object BackupZipEngine {
 
     private fun isAllowedEntry(path: String): Boolean =
         path == SETTINGS_ENTRY || path == MEDIA_KEYS_ENTRY || ALLOWED_PREFIXES.any { path.startsWith(it) }
+
+    /**
+     * IMP-175 verify fix: the only paths exportBackup ever emits with
+     * [KIND_PORTABLE_SEALED] — the sealed-file registry (memory/*,
+     * task_memory/*) and the channels file. Any other path claiming that
+     * kind at import is skipped, never re-sealed-and-swapped.
+     */
+    private fun isPortableSealedPath(path: String): Boolean =
+        path == PORTABLE_SEALED_CHANNELS_ENTRY || path in SEALED_FILES.map { "files/$it" }
 
     /** Zip-slip guard: entry must stay under [staging root]. */
     private fun stageTarget(staging: File, entry: String): File? {

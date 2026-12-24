@@ -1,5 +1,6 @@
 package com.example.shiina.miniapps
 
+import com.example.shiina.core.miniapp.ManifestCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,5 +73,58 @@ class MiniAppTemplatesTest {
         assertFalse(tracker.page("T").contains("entries_insert"))
         assertFalse(check.page("C").contains("rowid"))
         assertFalse(check.page("C").contains("items_insert"))
+    }
+
+    @Test
+    fun everyTemplateManifestPassesManifestCheck() {
+        // IMP-174: a template that fails ManifestCheck can never install
+        // (installFromTemplate goes through MiniAppSaver). Validate every
+        // template with the exact file set install ships (ui + icon).
+        for (t in MiniAppTemplates.templates) {
+            val issues = ManifestCheck.issues(
+                t.manifest("Test app"),
+                setOf("ui/index.html", "icon.png"),
+            )
+            assertEquals("template ${t.id} must be installable: $issues", emptyList<String>(), issues)
+        }
+    }
+
+    @Test
+    fun everyTemplatePageCallsOnlyDeclaredActions() {
+        // IMP-174: page JS must run only actions the manifest declares,
+        // and data templates must actually read their data (not just write).
+        val callRe = Regex("""shiina\.(?:run|query)\(\s*['"]([a-zA-Z0-9_]+)['"]""")
+        val queryRe = Regex("""SELECT[^'"]*FROM\s+([a-z][a-z0-9_]*)""", RegexOption.IGNORE_CASE)
+        for (t in MiniAppTemplates.templates) {
+            val m = t.manifest("Test app")
+            val page = t.page("Test app")
+            val called = callRe.findAll(page).map { it.groupValues[1] }.toSet()
+            val undeclared = called - m.actions.keys
+            assertTrue("template ${t.id} page calls undeclared actions $undeclared", undeclared.isEmpty())
+            if (t.id != "blank") {
+                assertTrue("template ${t.id} page must call at least one declared action", called.isNotEmpty())
+            }
+            // Every SELECT targets a declared table.
+            queryRe.findAll(page).forEach { match ->
+                assertTrue(
+                    "template ${t.id} queries undeclared table ${match.groupValues[1]}",
+                    match.groupValues[1] in m.tables.keys,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun everyDataTemplateUsesRetainedIdParams() {
+        // IMP-174 runtime correctness: checklist set_done/delete_item must
+        // accept _id (ManifestCheck requires it; ActionEngine also allows
+        // _id only on update/delete), and pages must pass id (not rowid).
+        val check = MiniAppTemplates.templates.first { it.id == "checklist" }
+        val m = check.manifest("C")
+        assertEquals("update", m.actions.getValue("set_done").kind.name.lowercase())
+        assertEquals("delete", m.actions.getValue("delete_item").kind.name.lowercase())
+        val page = check.page("C")
+        assertTrue(page.contains("\"id\"") || page.contains("'id'"))
+        assertFalse(page.contains("rowid"))
     }
 }

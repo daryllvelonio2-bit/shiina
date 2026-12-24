@@ -190,6 +190,14 @@ fun MiniAppRunRoot(
 @Composable
 private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniAppsRuntime) {
     val context = LocalContext.current
+    // IMP-174: warm the in-memory permission cache off the main thread so
+    // the bridge network gate and WebChromeClient prompts below are
+    // memory reads, never file IO on the main thread.
+    LaunchedEffect(appId) {
+        withContext(Dispatchers.IO) {
+            MiniAppPermissionStore.ensureLoaded(context.applicationContext)
+        }
+    }
     val touch = remember(appId) { PageTouch() }
     // IMP-124: scope keyed on (appId, version) so a rollback cancels the old
     // scope AND the bridge below is remembered fresh for the new version.
@@ -422,6 +430,13 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                             bridge = bridge,
                             probeMode = false,
                             onRenderGone = { /* WebView is recreated on next composition/version change. */ },
+                            // IMP-174: external subresources (CDN/fetch/ws)
+                            // follow the same stored Network grant as
+                            // bridge http/download; read fresh (memory
+                            // cache) on every request.
+                            externalNetworkAllowed = {
+                                MiniAppPermissionStore.permissionsFor(context, appId).network
+                            },
                         )
                         loadUrl(MiniAppWebSetup.entryUrl(manifest))
                     }

@@ -260,6 +260,10 @@ class UpdaterTest {
         val all = listOf(stable, pre)
         assertEquals("v1.2.0", Updater.newestForChannel(all, UpdateChannel.STABLE, "v1.0.0")?.tagName)
         assertEquals("v1.3.0-beta", Updater.newestForChannel(all, UpdateChannel.PRERELEASE, "v1.0.0")?.tagName)
+        // Equal numeric versions: stable beats its own beta, in either list order.
+        val sameVersion = listOf(ReleaseInfo("v1.3.0-beta", prerelease = true), ReleaseInfo("v1.3.0"))
+        assertEquals("v1.3.0", Updater.newestForChannel(sameVersion, UpdateChannel.PRERELEASE, "v1.0.0")?.tagName)
+        assertEquals("v1.3.0", Updater.newestForChannel(sameVersion.reversed(), UpdateChannel.PRERELEASE, "v1.0.0")?.tagName)
         // Nothing acceptable / nothing comparable → null.
         assertNull(Updater.newestForChannel(listOf(pre), UpdateChannel.STABLE, "v1.0.0"))
         assertNull(Updater.newestForChannel(listOf(ReleaseInfo("garbage")), UpdateChannel.PRERELEASE, "v1.0.0"))
