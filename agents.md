@@ -162,5 +162,12 @@ and are superseded where they conflict with those sources.
   Local Gradle runs are forbidden (user rule + Kotlin daemon
   stack-overflow on the large ChatLoopRunner.start): push, then read
   failures from `gh run view <id> --log-failed`.
+- **Run CI in the background; never block implementation on it.** After every
+  push, start the run watcher with `background: true` (for example
+  `gh run watch <id> --exit-status --interval 30`) and keep implementing the
+  next approved task immediately. Do not end the turn or sit idle waiting for
+  CI unless there is no independent work left. Poll or read the job result
+  later; if CI fails, fix and push again in the background. Install the APK on
+  the device when the run succeeds and a device is connected.
 - APK: `app/build/outputs/apk/debug/app-debug.apk` locally;
   `shiina-debug-apk` artifact in CI.
