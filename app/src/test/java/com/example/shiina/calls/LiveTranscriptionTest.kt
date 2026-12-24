@@ -160,7 +160,7 @@ class LiveTranscriptionTest {
             },
         ) { chunk -> com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk) }
         assertEquals(2, segments.size)
-        assertEquals(listOf(30000.toShort(), 30000.toShort()), segments[0].distinct().take(2))
+        assertEquals(listOf(30000.toShort(), 30000.toShort()), segments[0].toList().take(2))
         assertEquals(512, segments[1].size)
     }
 }
