@@ -181,7 +181,7 @@ fun RunMetricsSection() {
     GroupLabel("(metrics)")
     GroupCard {
         RUN_METRICS_RANGES.forEachIndexed { index, (label, _) ->
-            RadioRow(label, null, selected = rangeIndex == index, plain = index == 0) { rangeIndex = index }
+            RadioRow(label, null, selected = rangeIndex == index, plain = true, first = index == 0) { rangeIndex = index }
         }
     }
     val loaded = all

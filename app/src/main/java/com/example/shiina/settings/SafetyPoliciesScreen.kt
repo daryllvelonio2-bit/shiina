@@ -262,24 +262,29 @@ fun SafetyPoliciesScreen(onBack: () -> Unit) {
                         "Always ask",
                         "Pause for confirmation even in Auto mode.",
                         selected = selectedMode == SafetyRuleAction.ALWAYS_ASK,
+                        plain = true,
+                        first = true,
                     ) { selectedMode = SafetyRuleAction.ALWAYS_ASK }
-                    ModeDivider()
                     RadioRow(
                         "Auto-allow",
                         "Skip asking. Never applies to payments or irreversible steps.",
                         selected = selectedMode == SafetyRuleAction.AUTO_ALLOW,
+                        plain = true,
+                        first = false,
                     ) { selectedMode = SafetyRuleAction.AUTO_ALLOW }
-                    ModeDivider()
                     RadioRow(
                         "Deny",
                         "Refuse the step outright, in every mode.",
                         selected = selectedMode == SafetyRuleAction.DENY,
+                        plain = true,
+                        first = false,
                     ) { selectedMode = SafetyRuleAction.DENY }
-                    ModeDivider()
                     RadioRow(
                         "Use global mode",
                         "Fall back to Ask/Auto for this app.",
                         selected = selectedMode == SafetyRuleAction.DEFAULT,
+                        plain = true,
+                        first = false,
                     ) { selectedMode = SafetyRuleAction.DEFAULT }
                 }
             }
@@ -408,12 +413,6 @@ private fun ActionDivider() {
     Box(
         Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair),
     )
-}
-
-@Composable
-private fun ModeDivider() {
-    val c = LocalShiinaColors.current
-    Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.hair))
 }
 
 @Composable

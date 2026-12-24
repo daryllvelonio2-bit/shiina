@@ -535,6 +535,7 @@ fun ModelsParityRoot(
                 subtitle = "No dedicated speech pick; the settings TTS port stays unset.",
                 selected = ttsPick == null,
                 plain = true,
+                first = false,
             ) {
                 ttsPick = null
                 SettingsPrefs.setTtsModel(context, null)
@@ -547,6 +548,7 @@ fun ModelsParityRoot(
                     subtitle = owner,
                     selected = ttsPick == model,
                     plain = true,
+                    first = false,
                 ) {
                     ttsPick = model
                     SettingsPrefs.setTtsModel(context, model)
@@ -672,6 +674,7 @@ fun ModelsParityRoot(
                     },
                     selected = decisionProtocol == entry,
                     plain = true,
+                    first = false,
                 ) {
                     if (decisionProtocol != entry) {
                         decisionProtocol = entry
@@ -787,6 +790,7 @@ fun ModelsParityRoot(
                                     subtitle = account.provider,
                                     selected = pick == model,
                                     plain = true,
+                                    first = false,
                                 ) {
                                     AccountModelPick.save(context, account.provider, model)
                                     accountPicksVersion++
@@ -1018,14 +1022,9 @@ private fun ChainBuilderSection(
                 },
                 selected = chainMode == mode,
                 plain = true,
+                first = idx == 0,
             ) {
                 onModeChange(mode)
-            }
-            if (idx < FallbackChainBuilder.ChainMode.entries.lastIndex) {
-                Box(
-                    Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp)
-                        .background(c.hair),
-                )
             }
         }
     }

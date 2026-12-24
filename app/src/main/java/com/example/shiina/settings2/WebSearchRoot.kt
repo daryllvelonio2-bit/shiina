@@ -303,6 +303,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                     title = option,
                     selected = provider == option,
                     plain = true,
+                    first = idx == 0,
                 ) {
                     provider = option
                     SettingsPrefs.setWebSearch(context, option)
@@ -352,6 +353,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                         },
                         selected = searchProvider == entry.wire,
                         plain = true,
+                        first = idx == 0,
                     ) {
                         searchProvider = entry.wire
                         savedNote = null

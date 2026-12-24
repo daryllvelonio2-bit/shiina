@@ -99,6 +99,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                 title = AppLanguage.SYSTEM.label,
                 subtitle = "Currently: ${Locale.getDefault().toLanguageTag()}",
                 selected = selected == AppLanguage.SYSTEM,
+                plain = true,
+                first = true,
             ) {
                 selected = AppLanguage.SYSTEM
                 SettingsPrefs.setLanguageTag(context, "")
@@ -110,6 +112,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                     title = language.label,
                     subtitle = language.tag,
                     selected = selected == language,
+                    plain = true,
+                    first = false,
                 ) {
                     selected = language
                     SettingsPrefs.setLanguageTag(context, language.tag)
@@ -128,6 +132,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                         subtitle = "${language.tag}$rtlSuffix",
                         selected = selected == language,
                         enabled = true,
+                        plain = true,
+                        first = false,
                     ) {
                         selected = language
                         SettingsPrefs.setLanguageTag(context, language.tag)
@@ -144,6 +150,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                     title = format.label,
                     subtitle = sampleByFormat[format].orEmpty(),
                     selected = clockFormat == format,
+                    plain = true,
+                    first = false,
                 ) {
                     clockFormat = format
                     val saved = I18nPrefs.save(context.filesDir, selected.tag.takeIf { it.isNotBlank() }, format)

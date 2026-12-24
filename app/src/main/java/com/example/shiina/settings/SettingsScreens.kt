@@ -745,11 +745,11 @@ fun RolePickerPage(
         val currentEffort = com.example.shiina.chat.ThinkingChoice.effortFor(context, effortRole)
         GroupLabel("Reasoning effort")
         GroupCard {
-            RadioRow("Auto", "Use the model's default thinking", selected = currentEffort == null) {
+            RadioRow("Auto", "Use the model's default thinking", selected = currentEffort == null, plain = true, first = true) {
                 com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, null); effortTick++
             }
             for (level in listOf("minimal", "low", "medium", "high", "xhigh", "max")) {
-                RadioRow(level, null, selected = currentEffort == level) {
+                RadioRow(level, null, selected = currentEffort == level, plain = true, first = false) {
                     com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, level); effortTick++
                 }
             }
@@ -763,13 +763,13 @@ fun RolePickerPage(
             // Mode radios stay on this page so a model can be picked next;
             // Off clears the provider pick and returns to Ask.
             GroupCard {
-                RadioRow("Ask", "Shiina asks you before gated actions", selected = state.approvalMode == "Ask") {
+                RadioRow("Ask", "Shiina asks you before gated actions", selected = state.approvalMode == "Ask", plain = true, first = true) {
                     state.approvalMode = "Ask"
                 }
-                RadioRow("Auto", "Decision model decides; unsure asks you", selected = state.approvalMode == "Auto") {
+                RadioRow("Auto", "Decision model decides; unsure asks you", selected = state.approvalMode == "Auto", plain = true, first = false) {
                     state.approvalMode = "Auto"
                 }
-                RadioRow("Off", "No decision pick here; the specialized setting below still applies", selected = current == "Off") {
+                RadioRow("Off", "No decision pick here; the specialized setting below still applies", selected = current == "Off", plain = true, first = false) {
                     state.decisionModel = null
                     state.approvalMode = "Ask"
                     onBack()
@@ -791,13 +791,13 @@ fun RolePickerPage(
         }
         if (isVision || isLight) {
             GroupCard {
-                RadioRow("Use main model", if (isVision) "Choose this if the main model can see images" else null, selected = current == "Use main model") {
+                RadioRow("Use main model", if (isVision) "Choose this if the main model can see images" else null, selected = current == "Use main model", plain = true, first = true) {
                     if (isVision) state.visionChoice = "Use main model"
                     else SettingsPrefs.setLightModel(context, null)
                     onBack()
                 }
                 if (isVision) {
-                    RadioRow("None", "Reads the screen as text only", selected = current == "None") { state.visionChoice = "None"; onBack() }
+                    RadioRow("None", "Reads the screen as text only", selected = current == "None", plain = true, first = false) { state.visionChoice = "None"; onBack() }
                 }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
@@ -816,11 +816,13 @@ fun RolePickerPage(
             if (usableGroups.isNotEmpty()) {
                 GroupLabel("Model groups")
                 GroupCard {
-                    usableGroups.forEach { group ->
+                    usableGroups.forEachIndexed { idx, group ->
                         RadioRow(
                             group.name,
                             "Group pool for ${role.lowercase()}",
                             selected = SettingsPrefs.getRoleGroup(context, pickerRole) == group.id,
+                            plain = true,
+                            first = idx == 0,
                         ) {
                             if (RoleChoice.choose(context, pickerRole, RoleChoice.Group(group.id))) onBack()
                         }
@@ -857,10 +859,7 @@ fun RolePickerPage(
         GroupLabel("Choose from connected providers")
         GroupCard(note = "Tags come from the provider and are for reference only; the choice is yours.") {
             filtered.forEachIndexed { idx, m ->
-                Column {
-                    if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
-                    RadioRow(m.id, m.tags, selected = current == m.id) { pick(m.id) }
-                }
+                RadioRow(m.id, m.tags, selected = current == m.id, plain = true, first = idx == 0) { pick(m.id) }
             }
         }
         GroupCard {
@@ -1502,10 +1501,7 @@ fun AppearancePage(
             modifier = Modifier.settingsFocus(SettingsFocusKey.APPEARANCE, focusKey) { focusY = it },
         ) {
             ThemeMode.entries.forEachIndexed { idx, m ->
-                Column {
-                    if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
-                    RadioRow(m.label, null, selected = mode == m) { onMode(m) }
-                }
+                RadioRow(m.label, null, selected = mode == m, plain = true, first = idx == 0) { onMode(m) }
             }
         }
         // A29: this group used to pop in with no transition; it now fades/expands, and with

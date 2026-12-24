@@ -189,6 +189,8 @@ fun SpeechInputRoot(onBack: () -> Unit) {
                 title = "Off",
                 subtitle = "Voice input is not used; the microphone button stays inactive.",
                 selected = choice == VoicePrefs.SPEECH_INPUT_OFF,
+                plain = true,
+                first = true,
                 onClick = {
                     vendorSession?.cancel(); vendorSession = null; listeningId = null
                     VoicePrefs.setSpeechInputChoice(context, VoicePrefs.SPEECH_INPUT_OFF)
@@ -212,6 +214,8 @@ fun SpeechInputRoot(onBack: () -> Unit) {
                 subtitle = systemNote,
                 selected = choice == VoicePrefs.SPEECH_INPUT_SYSTEM,
                 enabled = available,
+                plain = true,
+                first = true,
                 onClick = {
                     vendorSession?.cancel(); vendorSession = null; listeningId = null
                     VoicePrefs.setSpeechInputChoice(context, VoicePrefs.SPEECH_INPUT_SYSTEM)
@@ -244,6 +248,8 @@ fun SpeechInputRoot(onBack: () -> Unit) {
                     ).joinToString(" \u00b7 "),
                     selected = selected,
                     enabled = availability.available,
+                    plain = true,
+                    first = false,
                     onClick = {
                         vendorSession?.cancel(); vendorSession = null; listeningId = null
                         VoicePrefs.setSpeechInputChoice(context, VoicePrefs.speechInputPackTarget(pack.name))

@@ -41,6 +41,8 @@ fun SystemTtsRows(
             title = "System default",
             subtitle = "Let Android choose the speech engine",
             selected = chosen == null,
+            plain = true,
+            first = true,
             onClick = { onPick(null) },
         )
         engines.forEachIndexed { index, engine ->
@@ -48,6 +50,8 @@ fun SystemTtsRows(
                 title = engine,
                 subtitle = if (index == 0) "Installed on this phone" else null,
                 selected = chosen == engine,
+                plain = true,
+                first = false,
                 onClick = { onPick(engine) },
             )
         }

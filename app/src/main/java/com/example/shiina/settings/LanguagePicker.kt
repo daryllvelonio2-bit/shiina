@@ -149,6 +149,7 @@ fun LanguageSection(
                 choice.label, choice.tag,
                 selected = selected.equals(choice.tag, ignoreCase = true),
                 plain = true,
+                first = idx == 0,
             ) { onPick(choice.tag) }
         }
     }

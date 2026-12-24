@@ -284,7 +284,7 @@ fun RowValue(text: String, tone: ValueTone = ValueTone.Plain) {
     val color = when (tone) {
         ValueTone.Warn -> c.warn
         ValueTone.Bad -> c.bad
-        // IMP-043: Ok must render green; the old fallthrough painted it ink3 grey.
+        // IMP-042: Ok must render green; the old fallthrough painted it ink3 grey.
         ValueTone.Ok -> c.ok
         else -> c.ink3
     }
@@ -509,33 +509,38 @@ private fun RadioDot(selected: Boolean, plain: Boolean = true) {
 }
 
 @Composable
-fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled: Boolean = true, plain: Boolean = true, onClick: () -> Unit) {
+fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled: Boolean = true, plain: Boolean = true, first: Boolean = true, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .testTag("settings/radio/${testTagSlug(title)}")
-            // IMP-071: selectable(Role.RadioButton) carries checked state for
-            // TalkBack; non-merged keeps title/subtitle searchable.
-            .then(
-                if (enabled) Modifier.selectable(
-                    selected = selected,
-                    role = Role.RadioButton,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { onClick() } else Modifier,
-            )
-            .semantics {
-                this.selected = selected
-                stateDescription = if (selected) "Selected" else "Not selected"
+    Column {
+        if (!first) {
+            Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .testTag("settings/radio/${testTagSlug(title)}")
+                // IMP-071: selectable(Role.RadioButton) carries checked state for
+                // TalkBack; non-merged keeps title/subtitle searchable.
+                .then(
+                    if (enabled) Modifier.selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onClick() } else Modifier,
+                )
+                .semantics {
+                    this.selected = selected
+                    stateDescription = if (selected) "Selected" else "Not selected"
+                }
+                .padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioDot(selected, plain)
+            Spacer(Modifier.width(ShiinaSpacing.lg))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = ShiinaType.Body, color = if (enabled) c.ink else c.ink3)
+                if (subtitle != null) Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = ShiinaSpacing.xxs))
             }
-            .padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioDot(selected, plain)
-        Spacer(Modifier.width(ShiinaSpacing.lg))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = ShiinaType.Body, color = if (enabled) c.ink else c.ink3)
-            if (subtitle != null) Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = ShiinaSpacing.xxs))
         }
     }
 }

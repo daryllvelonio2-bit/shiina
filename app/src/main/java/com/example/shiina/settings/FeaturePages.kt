@@ -759,7 +759,7 @@ private fun AdvancedModelPage(
         GroupLabel("Operating pace")
         GroupCard {
             listOf("Standard", "Careful", "Slow").forEachIndexed { idx, p ->
-                RadioRow(p, null, selected = pace == p, plain = true) { pace = p; SettingsPrefs.setOperatingPace(context, p); state.operatingPace = p }
+                RadioRow(p, null, selected = pace == p, plain = true, first = idx == 0) { pace = p; SettingsPrefs.setOperatingPace(context, p); state.operatingPace = p }
             }
         }
         FooterNote("Saved on this device. ChatLoopRunner does not read pace yet, so it does not change run speed today.")
@@ -779,6 +779,7 @@ private fun AdvancedModelPage(
                     null,
                     selected = effort == level,
                     plain = true,
+                    first = idx == 0,
                 ) {
                     effort = level
                     com.example.shiina.chat.ThinkingChoice.setGlobalEffort(context, level)
@@ -915,12 +916,13 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
                         subtitle = if (chosen == engine) "Default engine" else "Text-to-speech engine",
                         selected = chosen == engine,
                         plain = true,
+                        first = false,
                     ) {
                         chosen = engine
                         SettingsPrefs.setTtsEngine(context, engine)
                     }
                 }
-                RadioRow("System default", "Let Android choose the engine", selected = chosen == null) {
+                RadioRow("System default", "Let Android choose the engine", selected = chosen == null, plain = true, first = false) {
                     chosen = null
                     SettingsPrefs.setTtsEngine(context, null)
                 }

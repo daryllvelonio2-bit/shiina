@@ -124,7 +124,7 @@ fun PhoneOpsRoot(
         item(key = "pace-card", contentType = { "pace-card" }) {
             GroupCard {
                 PhoneOpsPrefs.PACE_LABELS.forEachIndexed { idx, label ->
-                    RadioRow(label, null, selected = pace == label, plain = true) {
+                    RadioRow(label, null, selected = pace == label, plain = true, first = idx == 0) {
                         pace = label
                         SettingsPrefs.setOperatingPace(context, label)
                         state.operatingPace = label
@@ -232,16 +232,16 @@ fun PhoneRecoverySection(
         modifier = Modifier.settingsFocus(SettingsFocusKey.LOCK_SCREEN_TASKS, focusKey, onFocusPosition),
     ) {
         recoveryRowLabel(RecoveryMode.PAUSE_ASK).let { label ->
-            RadioRow(label, "Pause the task and ask you when the screen cannot be handled.", selected = recovery == RecoveryMode.PAUSE_ASK, plain = true) {
+            RadioRow(label, "Pause the task and ask you when the screen cannot be handled.", selected = recovery == RecoveryMode.PAUSE_ASK, plain = true, first = true) {
                 recovery = RecoveryMode.PAUSE_ASK
                 PhoneOpsPrefs.setRecoveryMode(context, recovery)
             }
         }
-        RadioRow(recoveryRowLabel(RecoveryMode.SKIP_BLOCKED), "Skip the blocked step and continue.", selected = recovery == RecoveryMode.SKIP_BLOCKED) {
+        RadioRow(recoveryRowLabel(RecoveryMode.SKIP_BLOCKED), "Skip the blocked step and continue.", selected = recovery == RecoveryMode.SKIP_BLOCKED, plain = true, first = false) {
             recovery = RecoveryMode.SKIP_BLOCKED
             PhoneOpsPrefs.setRecoveryMode(context, recovery)
         }
-        RadioRow(recoveryRowLabel(RecoveryMode.ABORT_RUN), "Stop the run when the screen cannot be handled.", selected = recovery == RecoveryMode.ABORT_RUN) {
+        RadioRow(recoveryRowLabel(RecoveryMode.ABORT_RUN), "Stop the run when the screen cannot be handled.", selected = recovery == RecoveryMode.ABORT_RUN, plain = true, first = false) {
             recovery = RecoveryMode.ABORT_RUN
             PhoneOpsPrefs.setRecoveryMode(context, recovery)
         }

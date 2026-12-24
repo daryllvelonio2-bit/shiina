@@ -126,6 +126,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                 title = "Off",
                 subtitle = "Replies are not read out, and the reader below stays inactive.",
                 selected = off,
+                plain = true,
+                first = true,
                 onClick = {
                     controller.stop()
                     VoicePrefs.setReadAloud(appContext, false)
@@ -143,6 +145,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     ?: "Offline \u00b7 Free \u00b7 ${chosenEngine ?: "system default engine"}",
                 selected = !off && target == VoicePrefs.READ_ALOUD_SYSTEM,
                 enabled = engines.isNotEmpty(),
+                plain = true,
+                first = true,
                 onClick = { controller.stop(); selectSystem() },
             )
             if (!off && target == VoicePrefs.READ_ALOUD_SYSTEM) {
@@ -361,6 +365,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     title = "Engine default voice",
                     subtitle = "Let the engine pick",
                     selected = voice == null,
+                    plain = true,
+                    first = true,
                     onClick = {
                         VoicePrefs.setVoiceName(appContext, null)
                         engine.setVoiceParams(null, rate, VoicePrefs.getPitch(appContext))
@@ -372,6 +378,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     RadioRow(
                         title = name,
                         selected = voice == name,
+                        plain = true,
+                        first = false,
                         onClick = {
                             VoicePrefs.setVoiceName(appContext, name)
                             engine.setVoiceParams(name, rate, VoicePrefs.getPitch(appContext))

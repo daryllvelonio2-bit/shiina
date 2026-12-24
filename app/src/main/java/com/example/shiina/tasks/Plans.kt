@@ -328,11 +328,15 @@ fun PlanEditorDialog(
                                 RadioRow(
                                     title = "Run only the first time the condition becomes true",
                                     selected = notifyWhen == ConditionNotify.BecomesMet,
+                                    plain = true,
+                                    first = true,
                                     onClick = { notifyWhen = ConditionNotify.BecomesMet },
                                 )
                                 RadioRow(
                                     title = "Run every time the condition is true",
                                     selected = notifyWhen == ConditionNotify.EachTimeMet,
+                                    plain = true,
+                                    first = false,
                                     onClick = { notifyWhen = ConditionNotify.EachTimeMet },
                                 )
                                 Spacer(Modifier.height(6.dp))

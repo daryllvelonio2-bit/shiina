@@ -200,7 +200,7 @@ private fun MediaModelPage(
             RadioRow(
                 title = "None",
                 subtitle = "Nothing is picked; the tools say so instead of guessing.",
-                selected = picked == null, plain = true,
+                selected = picked == null, plain = true, first = true,
             ) { onClear(); test = TryState.Idle }
         }
         val all = groups + services
@@ -218,7 +218,7 @@ private fun MediaModelPage(
                     RadioRow(
                         title = model,
                         subtitle = if (group.serviceId != null) "Media service" else group.provider?.name,
-                        selected = on, plain = true,
+                        selected = on, plain = true, first = idx == 0,
                     ) {
                         onPick(group, model)
                         test = TryState.Idle

@@ -166,8 +166,8 @@ internal fun VoiceServiceEditorForm(
                 style = ShiinaType.Caption, color = c.ink3,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            vendorLanguageOptions().forEach { (label, tag) ->
-                RadioRow(title = label, subtitle = tag.ifBlank { null }, selected = language == tag, onClick = { language = tag })
+            vendorLanguageOptions().forEachIndexed { idx, (label, tag) ->
+                RadioRow(title = label, subtitle = tag.ifBlank { null }, selected = language == tag, plain = true, first = idx == 0, onClick = { language = tag })
             }
             Text(
                 "Vendor kind is detected from the endpoint, model and name: a DashScope endpoint or Bailian model is Bailian; a ByteDance endpoint, a Doubao resource id, or a name containing Doubao/volc is Doubao (binary v3); anything else is self-hosted Fun-ASR. Behind a custom Doubao endpoint, include Doubao in the name.",
@@ -264,6 +264,8 @@ internal fun VoiceServicePickerGroup(
                 subtitle = radioSubtitle,
                 selected = selected,
                 enabled = selectable,
+                plain = true,
+                first = true,
                 onClick = radioOnClick,
             )
         } else {

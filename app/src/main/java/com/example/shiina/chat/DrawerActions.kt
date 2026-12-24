@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.shiina.core.chat.ProjectRecord
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaTheme
 import com.example.shiina.ui.theme.ShiinaType
 
 // ------------------------------------------------------------------ prefs
@@ -317,65 +319,72 @@ fun ProjectNameDialog(
     val nameFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { nameFocus.requestFocus() }
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(28.dp), color = c.surface) {
-            Column(Modifier.padding(24.dp)) {
-                Text(
-                    title,
-                    style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                    color = c.ink,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    if (creating) {
-                        "Chats in a project share one set of files: what one chat downloads or creates, " +
-                            "the next can pick up right away. Good for things you finish over several sittings."
-                    } else {
-                        "Give this project a name. Chats can be grouped under it."
-                    },
-                    style = ShiinaType.Body, color = c.ink2,
-                )
-                Spacer(Modifier.height(16.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp)).background(c.fill)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    BasicTextField(
-                        value = name, onValueChange = { name = it }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
-                        textStyle = ShiinaType.Body.copy(color = c.ink),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
-                        decorationBox = { inner ->
-                            if (name.isEmpty()) {
+        // IMP-042: Dialog runs in a new window, so the caller's ShiinaTheme
+        // (LocalShiinaColors/MaterialTheme) does not reach this content;
+        // re-provide the live colors and Material scheme inside the window.
+        CompositionLocalProvider(LocalShiinaColors provides c) {
+            ShiinaTheme(darkTheme = c.darkEffective) {
+                Surface(shape = RoundedCornerShape(28.dp), color = c.surface) {
+                    Column(Modifier.padding(24.dp)) {
+                        Text(
+                            title,
+                            style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                            color = c.ink,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            if (creating) {
+                                "Chats in a project share one set of files: what one chat downloads or creates, " +
+                                    "the next can pick up right away. Good for things you finish over several sittings."
+                            } else {
+                                "Give this project a name. Chats can be grouped under it."
+                            },
+                            style = ShiinaType.Body, color = c.ink2,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp)).background(c.fill)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            BasicTextField(
+                                value = name, onValueChange = { name = it }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
+                                textStyle = ShiinaType.Body.copy(color = c.ink),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                                decorationBox = { inner ->
+                                    if (name.isEmpty()) {
+                                        Text(
+                                            if (creating) "Project name, e.g. \"Home budget\"" else "Project name",
+                                            color = c.ink3, style = ShiinaType.Body,
+                                        )
+                                    }
+                                    inner()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier.weight(1f).height(52.dp)
+                                    .clip(RoundedCornerShape(26.dp)).background(c.fill)
+                                    .clickable { onDismiss() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Cancel", style = ShiinaType.BodyStrong, color = c.ink)
+                            }
+                            Box(
+                                modifier = Modifier.weight(1f).height(52.dp)
+                                    .clip(RoundedCornerShape(26.dp)).background(c.fill)
+                                    .clickable(enabled = name.isNotBlank()) { onSave(name) },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Text(
-                                    if (creating) "Project name, e.g. \"Home budget\"" else "Project name",
-                                    color = c.ink3, style = ShiinaType.Body,
+                                    confirmLabel, style = ShiinaType.BodyStrong,
+                                    color = if (name.isNotBlank()) c.ink else c.ink3,
                                 )
                             }
-                            inner()
-                        },
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        modifier = Modifier.weight(1f).height(52.dp)
-                            .clip(RoundedCornerShape(26.dp)).background(c.fill)
-                            .clickable { onDismiss() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Cancel", style = ShiinaType.BodyStrong, color = c.ink)
-                    }
-                    Box(
-                        modifier = Modifier.weight(1f).height(52.dp)
-                            .clip(RoundedCornerShape(26.dp)).background(c.fill)
-                            .clickable(enabled = name.isNotBlank()) { onSave(name) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            confirmLabel, style = ShiinaType.BodyStrong,
-                            color = if (name.isNotBlank()) c.ink else c.ink3,
-                        )
+                        }
                     }
                 }
             }
