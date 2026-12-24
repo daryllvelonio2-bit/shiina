@@ -159,20 +159,23 @@ class StandardAudioPipeline(context: Context) {
                 runCatching { patchWavLengths(target, sampleRate) }
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
+                if (audioRecord === recorder) audioRecord = null
             }
         }
         return true
     }
 
-    /** Stop capturing; the WAV at [State.lastCapturedFile] is complete afterwards. */
+    /**
+     * Stop capturing; the WAV at [State.lastCapturedFile] is complete afterwards.
+     * IMP-147: only [AudioRecord.stop] here (it unblocks the blocked `read`),
+     * then cancel the job — the record loop's `finally` is the sole
+     * stop/release owner, so this never releases under an in-flight read
+     * (native AudioHAL use-after-release) and never double-releases.
+     */
     fun stopCapture() {
+        audioRecord?.let { runCatching { it.stop() } }
         recordJob?.cancel()
         recordJob = null
-        if (audioRecord != null) {
-            runCatching { audioRecord?.stop() }
-            runCatching { audioRecord?.release() }
-            audioRecord = null
-        }
         _state.update { it.copy(recording = false, rms = 0f) }
     }
 

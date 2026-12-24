@@ -137,59 +137,70 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
     }
 
     private fun readLoop(rec: AudioRecord, scope: CoroutineScope) {
-        val buf = ShortArray(CHUNK_SAMPLES)
-        while (scope.isActive) {
-            val n = try { rec.read(buf, 0, buf.size) } catch (_: RuntimeException) { -1 }
-            if (n <= 0) break
-            // Pcm16.level is RMS/32768; Shiina normalises by 8000, i.e. about x4.
-            val lvl = (Pcm16.level(buf, n) * 4f).coerceIn(0f, 1f)
-            val full = synchronized(lock) {
-                if (record !== rec) return
-                _level.value = lvl
-                if (audio.trySend(buf.copyOf(n)).isFailure) {
-                    audio.close(IOException("Audio stream buffer exceeded"))
-                    true
-                } else false
+        // IMP-147: sole release owner. `stop()`/`cancel()` only detach +
+        // `AudioRecord.stop()` to unblock the read below; the release +
+        // channel close happen solely here in `finally`, never under an
+        // in-flight native read. (The detached check used to `return`
+        // from inside `synchronized`, skipping both — now it breaks.)
+        try {
+            val buf = ShortArray(CHUNK_SAMPLES)
+            while (scope.isActive) {
+                val n = try { rec.read(buf, 0, buf.size) } catch (_: RuntimeException) { -1 }
+                if (n <= 0) break
+                // Pcm16.level is RMS/32768; Shiina normalises by 8000, i.e. about x4.
+                val lvl = (Pcm16.level(buf, n) * 4f).coerceIn(0f, 1f)
+                val full = synchronized(lock) {
+                    if (record !== rec) true // detached by stop()/cancel(): exit, finally releases
+                    else {
+                        _level.value = lvl
+                        if (audio.trySend(buf.copyOf(n)).isFailure) {
+                            audio.close(IOException("Audio stream buffer exceeded"))
+                            true
+                        } else false
+                    }
+                }
+                if (full) break
             }
-            if (full) break
-        }
-        synchronized(lock) {
-            if (record === rec) {
-                release(rec)
-                record = null
+        } finally {
+            synchronized(lock) {
+                if (record === rec) record = null
                 _level.value = 0f
             }
+            release(rec)
+            audio.close()
         }
-        audio.close()
     }
 
-    /** Stop capturing; buffered chunks remain receivable until [chunks] drains. Idempotent. */
+    /**
+     * Stop capturing; buffered chunks remain receivable until [chunks]
+     * drains. Idempotent. IMP-147: only [AudioRecord.stop] here — it
+     * unblocks the blocked `read`, the loop then exits and its epilogue
+     * is the sole `release`/close owner. Releasing (or cancelling the
+     * scope) from this thread raced the in-flight native read (AudioHAL
+     * use-after-release) and could strand buffered chunks.
+     */
     override fun stop() {
+        val rec = synchronized(lock) { record.also { record = null } }
+        rec?.let { runCatching { it.stop() } }
+    }
+
+    /**
+     * Discard this recording session. Idempotent. IMP-147: same single
+     * owner as [stop] — detach under the lock, cancel the channel so the
+     * consumer drains nothing, then [AudioRecord.stop] to unblock the
+     * read; the loop's epilogue releases and the scope is cancelled
+     * after. Never release under an in-flight read.
+     */
+    override fun cancel() {
         val (rec, j, s) = synchronized(lock) {
             val r = record
             record = null
-            Triple(r, job.also { job = null }, scope.also { scope = null })
-        }
-        // IMP-147: cancel the read loop first, then release — releasing
-        // while readLoop is mid-read races AudioRecord internals.
-        j?.cancel()
-        s?.cancel()
-        if (rec != null) release(rec)
-        synchronized(lock) { _level.value = 0f }
-        audio.close()
-    }
-
-    /** Discard this recording session. Idempotent. */
-    override fun cancel() {
-        val s = synchronized(lock) {
-            record?.let { release(it) }
-            record = null
-            job?.cancel()
-            job = null
             _level.value = 0f
             audio.cancel()
-            scope.also { scope = null }
+            Triple(r, job.also { job = null }, scope.also { scope = null })
         }
+        rec?.let { runCatching { it.stop() } }
+        j?.cancel()
         s?.cancel()
     }
 

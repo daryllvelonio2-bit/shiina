@@ -9,6 +9,7 @@ import com.example.shiina.cap.phone.setup.PhoneSetupPrompt
 import com.example.shiina.cap.phone.shell.BuiltinShellConnection
 import com.example.shiina.cap.phone.shell.HelperHub
 import com.example.shiina.cap.phone.shell.SharedShell
+import com.example.shiina.chat.GrantedFolderFiles
 import com.example.shiina.core.device.shell.BuiltinShellControl
 import com.example.shiina.settings.RecoverySettings
 
@@ -22,7 +23,17 @@ import com.example.shiina.settings.RecoverySettings
 class PhoneServices(context: Context) {
     private val app = context.applicationContext
 
-    val hub = HelperHub(app)
+    // IMP-146: push the live SAF grants' display locations (canonical
+    // shared-storage paths) as the helper's device-file policy roots, so
+    // list/search/open through the helper only reach folders the user
+    // actually granted. read on the sync thread (syncDeviceFiles reads
+    // off-lock); grants() is internally synchronized in GrantedFolderFiles.
+    private val grantedFolders = GrantedFolderFiles(app)
+    val hub = HelperHub(app, grantedDeviceRoots = {
+        runCatching { grantedFolders.grants() }.getOrDefault(emptyList())
+            .filter { it.available }
+            .mapNotNull { it.displayLocation }
+    })
 
     val shellManager = BuiltinShellManager(app, hub) { recoverySettings.consent.value }
 

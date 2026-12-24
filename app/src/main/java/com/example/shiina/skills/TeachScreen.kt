@@ -35,6 +35,7 @@ import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.PersonalSkills
 import com.example.shiina.core.learn.skills.SkillStatus
 import com.example.shiina.core.learn.skills.SkillYaml
+import com.example.shiina.core.learn.memory.SensitiveFilter
 import com.example.shiina.core.learn.teach.TeachEdit
 import com.example.shiina.core.learn.teach.TeachDraft
 import com.example.shiina.core.learn.teach.TeachKind
@@ -472,8 +473,13 @@ fun TeachCaptureSection(
     // IMP-147: the observe collector — cancelled on finish/dispose so it
     // never leaks past the review screen.
     var captureJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    androidx.compose.runtime.DisposableEffect(captureJob) {
-        onDispose { captureJob?.cancel() }
+    // Keyed on Unit + rememberUpdatedState (like the pill below): keying
+    // the effect on the job itself ran onDispose on every relaunch and
+    // could cancel the just-started collector; this cancels only on
+    // real disposal, reading the latest job.
+    val latestCaptureJob = androidx.compose.runtime.rememberUpdatedState(captureJob)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { latestCaptureJob.value?.cancel() }
     }
     // IMP-061: floating recording pill state. The accessibility service
     // that OverlayHost draws through is the same one TeachCapture
@@ -496,10 +502,14 @@ fun TeachCaptureSection(
     var draft by remember { mutableStateOf<com.example.shiina.core.learn.skills.PersonalSkill?>(null) }
     var draftId by remember { mutableStateOf<String?>(null) }
 
-    // IMP-101: pause/resume — pause cancels the collector (steps kept);
-    // resume restarts it against the same session.
+    // IMP-101: pause/resume — pause cancels the collector (steps kept) and
+    // moves the session to the core Paused phase (collects() gates redraws);
+    // resume restarts it against the same session in the Recording phase.
     var paused by remember { mutableStateOf(false) }
     var annotations by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    // IMP-101: the annotation just typed that core refused as sensitive, so
+    // the row can say why instead of dropping the note silently at save.
+    var noteWarning by remember { mutableStateOf<String?>(null) }
     // IMP-185: per-step variable names (keyed by TeachStep.id, never by
     // display position, so deleting a step cannot shift a name onto its
     // neighbour) + dry-run test values/report.
@@ -517,6 +527,9 @@ fun TeachCaptureSection(
         pillPaused.value = true
         captureJob?.cancel()
         captureJob = null
+        // Core phase tracks the UI flag so a persisted/paused session reads
+        // as Paused (not Recording) and reduce() refuses late events.
+        session = session?.copy(phase = TeachPhase.Paused) ?: return
     }
 
     fun finish() {
@@ -592,6 +605,7 @@ fun TeachCaptureSection(
             }
         }
         val current = session ?: return
+        session = current.copy(phase = TeachPhase.Recording)
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
             runCatching {
@@ -698,6 +712,12 @@ fun TeachCaptureSection(
             done = annotations.entries.fold(done) { acc, (stepId, note) ->
                 (TeachTrace.annotate(acc, stepId, note, null) as? TeachEdit.Ok)?.session ?: acc
             }
+            // IMP-101: only mirror the accepted notes back into `annotations`;
+            // a sensitive note the core refused is dropped from the map (the
+            // row already warned while typing) instead of lingering as saved.
+            annotations = done.steps.mapNotNull { s ->
+                s.correction?.let { s.id to it } ?: s.explanation?.let { s.id to it }
+            }.toMap()
             replayReport = null
             val route = TeachRoute.fold(done.steps, launcherPackages, browserPackages, appLabel)
             val result = if (route.steps.any { it.kind != null }) {
@@ -801,15 +821,18 @@ fun TeachCaptureSection(
                         style = ShiinaType.Caption, color = colors.ink2,
                         modifier = Modifier.weight(1f),
                     )
-                    // IMP-101: per-step Delete (removes from the session the
-                    // draft folds from) and Annotate (note kept for review).
+                    // IMP-101: per-step Delete via the core editor (removes
+                    // the step from the session the draft folds from, clears
+                    // its annotation, and renumbers) instead of a raw copy.
                     if (!recording) {
                         Text(
                             "Delete", style = ShiinaType.Caption, color = colors.bad,
                             modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                 val current = session ?: return@clickable
-                                session = current.copy(steps = current.steps.filter { it.id != step.id })
-                                annotations = annotations.filterKeys { it != step.id }
+                                val removed = (TeachTrace.remove(current, step.id) as? TeachEdit.Ok)?.session
+                                    ?: current.copy(steps = current.steps.filter { it.id != step.id })
+                                session = removed
+                                annotations = annotations - step.id
                                 varNames = varNames.filterKeys { it != step.id }
                                 replayReport = null
                             },
@@ -865,11 +888,24 @@ fun TeachCaptureSection(
                     )
                 }
                 if (!recording) {
-                    var note by remember(step.id) { mutableStateOf(annotations[step.id] ?: "") }
+                    // IMP-101: initialise from the persisted core note too, so
+                    // an annotation saved on a prior review shows on reopen.
+                    var note by remember(step.id) {
+                        mutableStateOf(annotations[step.id] ?: step.correction ?: step.explanation ?: "")
+                    }
                     BasicTextField(
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
                         value = note,
-                        onValueChange = { note = it; annotations = annotations + (step.id to it) },
+                        onValueChange = { i ->
+                            note = i
+                            val trimmed = i.trim()
+                            // IMP-101: give immediate feedback for a note the
+                            // core gate would refuse at save time.
+                            noteWarning = if (trimmed.isNotEmpty() && SensitiveFilter.classify(trimmed) != null) {
+                                "That note looks like a secret or personal detail — it won't be saved with the skill."
+                            } else null
+                            annotations = if (trimmed.isEmpty()) annotations - step.id else annotations + (step.id to trimmed)
+                        },
                         singleLine = true,
                         textStyle = ShiinaType.Caption.copy(color = colors.ink3),
                         decorationBox = { inner ->
@@ -880,6 +916,9 @@ fun TeachCaptureSection(
                         },
                         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
                     )
+                    noteWarning?.let { w ->
+                        Text(w, style = ShiinaType.Caption, color = colors.bad, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
+                    }
                 }
             }
         }

@@ -7,12 +7,14 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.TelephonyManager
 import com.example.shiina.calls.CallStateHolder
+import com.example.shiina.calls.CallTemplatesStore
 import com.example.shiina.calls.DialBlocker
 import com.example.shiina.calls.DialEvaluation
 import com.example.shiina.calls.evaluateDial
 import com.example.shiina.calls.realSimList
 import com.example.shiina.core.calls.PhoneCallPort
 import com.example.shiina.core.calls.PhoneCallTask
+import com.example.shiina.core.calls.PhoneCallTemplate
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -114,6 +116,13 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
 
     override suspend fun takeover(): JsonObject =
         result(false, "No AI audio session is attached to calls on this route, so there is nothing to hand back.")
+
+    // IMP-143: surface the user's saved call templates to the dial tool
+    // prompt (PhoneCallsCapability.templatesSection calls this). Reuses
+    // the stored entries via toCoreTemplates(); a store read failure
+    // falls back to no templates rather than breaking the prompt.
+    override fun callTemplates(): List<PhoneCallTemplate> =
+        runCatching { CallTemplatesStore.load(app).toCoreTemplates() }.getOrDefault(emptyList())
 
     private fun currentCall(callId: String) =
         CallStateHolder.current.value?.takeIf { it.phoneCallId == callId }

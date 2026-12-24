@@ -215,7 +215,11 @@ class AppMuter(
         return true
     }
 
-    /** Muted apps now visible on the main screen get sound back (except explicit re-mutes). */
+    /**
+     * Muted apps now visible on the main screen get sound back (except
+     * explicit re-mutes). IMP-145: the runner watchdog calls this every
+     * PLAYBACK_CHECK_MS tick beside [check].
+     */
     @Synchronized
     fun releaseShownOnMain() {
         (muted - forced).forEach { key ->
@@ -258,7 +262,9 @@ class AppMuter(
 
     /**
      * One verification pass (the host calls this every few seconds during a
-     * task). The system read happens outside the lock. Two consecutive
+     * task — wired at ChatLoopRunner's runner watchdog and PhoneScreenPort's
+     * muter feed, both PLAYBACK_CHECK_MS apart). The system read happens
+     * outside the lock. Two consecutive
      * audible checks count: right after muting, the system may not have
      * recorded the mute reason yet.
      */

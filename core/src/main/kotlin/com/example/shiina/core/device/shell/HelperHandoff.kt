@@ -311,8 +311,14 @@ class HandoffNonces(
         /**
          * Validity of the "Start from computer" token: after the script is written, the user may plug in and run the command only after a while (or run it again after a reboot).
          * Shiina rewrites the script every time it opens, sees no helper, and opens the guidance page; once half used, issue a fresh one.
+         * IMP-146: tightened from 24h to 1h — the script is world-readable
+         * on shared storage (/sdcard), so a day-long plaintext nonce is a
+         * long-lived credential sitting in a file any app with storage
+         * access can copy. One hour still covers "write script, plug in,
+         * run it" (the script is rewritten with a fresh token on every
+         * guidance-page open once half the validity is spent).
          */
-        const val USB_TTL_MS = 24 * 60 * 60_000L
+        const val USB_TTL_MS = 60 * 60_000L
         private val rng = SecureRandom()
         fun randomNonce(): String = ByteArray(32).also(rng::nextBytes).joinToString("") { "%02x".format(it) }
     }

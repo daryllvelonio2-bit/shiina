@@ -933,15 +933,21 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         for (root in roots) {
             val f = File(root, rel)
             if (f.exists() && f.isFile) {
-                // Refuse symlink escapes outside the root.
+                // Refuse symlink escapes outside the root. IMP-146: the
+                // separator matters — bare startsWith(canonRoot) also
+                // admits a sibling like `workspace2/secret` whose path
+                // merely shares the `workspace` prefix.
                 val canonRoot = root.canonicalPath
                 val canonFile = f.canonicalPath
-                if (canonFile.startsWith(canonRoot)) return f
+                if (canonFile == canonRoot || canonFile.startsWith(canonRoot + File.separator)) return f
             }
         }
         // Fallback: treat path relative to filesDir (sandbox ports store under filesDir).
         val direct = File(appContext.filesDir, rel)
-        if (direct.exists() && direct.isFile && direct.canonicalPath.startsWith(appContext.filesDir.canonicalPath)) {
+        val canonFiles = appContext.filesDir.canonicalPath
+        val canonDirect = direct.canonicalPath
+        if (direct.exists() && direct.isFile &&
+            (canonDirect == canonFiles || canonDirect.startsWith(canonFiles + File.separator))) {
             return direct
         }
         return null

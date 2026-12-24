@@ -123,6 +123,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -493,6 +494,28 @@ class ChatLoopRunner(
             screenControl = com.example.shiina.keepalive.A11yScreenControl.create(
                 context, spec.id.value, runManualControl,
             )
+            // IMP-145: this run's mute watchdog. PhoneScreenPort's own feed
+            // (startMuterFeed, wired in buildMainDispatcher) already ticks
+            // check(-1) every PLAYBACK_CHECK_MS; this runner-scoped child
+            // job adds the two things that feed cannot see:
+            // releaseShownOnMain (a muted app the user is now visibly using
+            // on the main screen gets its sound back mid-task — previously
+            // 0 production callers) and check() against the real
+            // virtual-display id (check(-1) never discovers apps audible on
+            // the agent display). Child of this launch, so cancelling the
+            // run stops it; teardownRun cancels it before restoreAll.
+            val muterWatchdog = launch(Dispatchers.IO) {
+                while (isActive) {
+                    delay(PhoneScreenPort.PLAYBACK_CHECK_MS)
+                    if (!isActive) break
+                    runCatching { runMuter.releaseShownOnMain() }
+                    runCatching {
+                        runMuter.check(
+                            com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context).displayId.value,
+                        )
+                    }
+                }
+            }
             // Attachment routing: only an explicitly picked Vision model
             // (a Vision pick different from Main's) outranks Main for runs
             // carrying image attachments (see goalImages below). Unset /
@@ -721,6 +744,7 @@ class ChatLoopRunner(
                 runVport = runVport,
                 runScreenPort = runScreenPort,
                 runMuter = runMuter,
+                muterWatchdog = muterWatchdog,
                 runManualControl = runManualControl,
                 traceStore = traceStore,
                 runTrace = runTrace,
@@ -735,7 +759,8 @@ class ChatLoopRunner(
      * muter, manual control, trace archive, phone seats, spec). Order
      * unchanged: capsule NeedsYou clearing, wake-lock close, retained
      * byte release, task-end display disposition, muter-feed stop,
-     * muted-app restoration under NonCancellable, manual-control and
+     * muted-app restoration under NonCancellable (watchdog cancelled
+     * first), manual-control and
      * trace close, and the final idempotent seat release last.
      * IMP-009 (decompose slice).
      */
@@ -747,21 +772,20 @@ class ChatLoopRunner(
         runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort?,
         runScreenPort: PhoneScreenPort?,
         runMuter: com.example.shiina.keepalive.AppMuter,
+        muterWatchdog: Job,
         runManualControl: ManualControl,
         traceStore: TraceStore?,
         runTrace: com.example.shiina.core.run.trace.RunTrace?,
         phoneSeats: PhoneSeats,
         spec: RunSpec,
     ) {
-        // IMP-137: the catch path publishes NeedsYou ("Model
-        // request failed.") — the finally owns it from here: keep
-        // it ONLY when this run actually ended in an unhandled
-        // failure, otherwise clear so a stale orange capsule
-        // never survives a finished/cancelled run. (The collect
+        // IMP-137: this run is over (success, failure, cancellation, or
+        // unhandled exception) — the capsule must never stay orange
+        // NeedsYou for a dead run. The catch path already downgrades an
+        // exception to Idle + error note; clear unconditionally here so
+        // no stale NeedsYou survives any terminal path. (The collect
         // job is already cancelled above; nothing re-publishes.)
-        if (agent.state.value !is TaskState.Failed) {
-            CapsuleStateHolder.clearNeedsYou()
-        }
+        CapsuleStateHolder.clearNeedsYou()
         runCatching { runWakeLocks.close() }
         // Persisted above (or not recorded): release this run's retained
         // pixels/events so finished tasks do not hold them for the
@@ -773,28 +797,39 @@ class ChatLoopRunner(
         // the shell rules) BEFORE unmuting, so a finished task cannot
         // leave its app sitting on the agent screen to shadow the
         // next task's surface in the preview.
+        // IMP-145: the whole disposition runs under NonCancellable — a
+        // cancelled run must still sort/close its apps.
+        // finishCurrentAtTaskEnd suspends on Dispatchers.IO, so a cancelled
+        // job threw CancellationException before the block ever ran and
+        // skipped AppsAfterTaskEnd.finish entirely, stranding the agent
+        // display's apps (restoreAll below was already NonCancellable).
         runCatching {
-            val cfg = runVport
-            if (cfg != null) {
-                val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
-                val outcome = host.finishCurrentAtTaskEnd { shell, id ->
-                    com.example.shiina.keepalive.AppsAfterTaskEnd.finish(
-                        shell, id, cfg.afterTask,
-                    )
+            withContext(kotlinx.coroutines.NonCancellable) {
+                val cfg = runVport
+                if (cfg != null) {
+                    val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+                    val outcome = host.finishCurrentAtTaskEnd { shell, id ->
+                        com.example.shiina.keepalive.AppsAfterTaskEnd.finish(
+                            shell, id, cfg.afterTask,
+                        )
+                    }
+                    if (outcome) {
+                        com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
+                            ?.let {
+                                DiagLog.record("apps_after_task", it)
+                                AgentScreenLog.record("task_end_finish", it)
+                            }
+                    } else {
+                        AgentScreenLog.record("task_end_finish", "skipped (no display/helper); see finish_skipped above")
+                    }
+                    cfg.discardAfterTaskMarks()
                 }
-                if (outcome) {
-                    com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
-                        ?.let {
-                            DiagLog.record("apps_after_task", it)
-                            AgentScreenLog.record("task_end_finish", it)
-                        }
-                } else {
-                    AgentScreenLog.record("task_end_finish", "skipped (no display/helper); see finish_skipped above")
-                }
-                cfg.discardAfterTaskMarks()
             }
         }
         runCatching { runScreenPort?.stopMuterFeed() }
+        // IMP-145: stop the runner watchdog too, before restoration, so no
+        // tick can re-mute or release an app while restoreAll unwinds.
+        runCatching { muterWatchdog.cancel() }
         // IMP-145: restoration must complete even when this run's
         // coroutine was cancelled — a cancelled shell call would
         // strand apps muted. NonCancellable guarantees the ledger
@@ -931,7 +966,14 @@ class ChatLoopRunner(
     ): ChildAgentRunner {
         return ChildAgentRunner(
             create = { childSpec, resources ->
+                // IMP-135: parallel children get an isolated port that never
+                // touches the one shared virtual display (its screen()
+                // returns null, so every call delegates to the a11y
+                // fallback) — SpawnAgent already excludes the phone verb
+                // for them, and this keeps any stray phone call off the
+                // shared display entirely.
                 val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
+                if (childSpec.parallelChild) childVport.isolated = true
                 childVport.askMainScreen = askMainScreenFn
                 // Polish (child runs parity): forward child screenshot
                 // frames to the run-scoped pixel store under the child's
@@ -956,6 +998,20 @@ class ChatLoopRunner(
                 }
                 resources.onClose {
                     runCatching { childTraceStore?.finish(childTrace) }
+                    // IMP-135: virtual-display cleanup for a child that
+                    // operated the phone — sort its leftovers off the
+                    // shared display before the seat is handed on.
+                    // Finish BEFORE discard (same ordering as
+                    // teardownRun): the finish reads the marks; a child
+                    // on a parallel/isolated port never opened anything.
+                    if (!childSpec.parallelChild) {
+                        runCatching {
+                            val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+                            host.finishCurrentAtTaskEnd { shell, id ->
+                                com.example.shiina.keepalive.AppsAfterTaskEnd.finish(shell, id, childVport.afterTask)
+                            }
+                        }
+                    }
                     runCatching { childVport.discardAfterTaskMarks() }
                 }
                 val childTools = toolDispatcher(
@@ -1018,9 +1074,12 @@ class ChatLoopRunner(
                     // attachment rule, computed from in-scope values:
                     // an explicit-vision attachment run puts Vision first
                     // (images ride every call), else Main + the direct
-                    // fallback chain. goalImages is not yet in scope at
-                    // this definition site, so presence is read from files.
-                    router = if (goalImageFiles.any { it.isFile } && visionExplicit) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+                    // fallback chain. Children never receive the parent's
+                    // opening images (SpawnAgent builds a text-only spec),
+                    // so the child has no goalImages of its own and the
+                    // attachment rule never fires here — the router always
+                    // applies.
+                    router = routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
                     routes = if (!guest && childSpeedFlags.replay && routeStore != null) {
                         RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
                             if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
@@ -1031,8 +1090,9 @@ class ChatLoopRunner(
                     // P13: same ToolLabels table as the main loop.
                     stopLabel = com.example.shiina.ui.ToolLabels()::label,
                     // IMP-135: child spans go to the child's own trace
-                    // archive (started above under childSpec.id).
-                    trace = childTrace,
+                    // archive (started above under childSpec.id), or to
+                    // the trace core stashed on the spec when one is set.
+                    trace = childSpec.childTrace ?: childTrace,
                     // IMP-188: children checkpoint beside the parent's, keyed
                     // by their own run id, so a killed long child run can be
                     // resumed as its own task instead of repeating steps.
@@ -1047,6 +1107,10 @@ class ChatLoopRunner(
             ownerAlive = {
                 handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
             },
+            // IMP-135: the runner releases the parent's phone seat when the
+            // last seat-capable child exits (and the child's own
+            // ResourceScope onClose above does too — release is idempotent).
+            phoneSeats = sharedPhoneSeats(context),
         )
     }
 
@@ -2134,13 +2198,13 @@ class ChatLoopRunner(
         // P6: the background saver proposes into the pending inbox; it never
         // writes active memory directly (extractor direct-writes retired).
         // Tool-saved changes above still publish their result-card notes.
-        if (said.isNotEmpty()) {
-            runCatching {
-                // IMP-137: the goal is the user's instruction — label it
-                // "user", never "assistant" (the saver treats roles as
-                // provenance for what may become durable memory).
-                val tail = said.map { "user" to it } +
-                    goal.takeIf { it.isNotBlank() && it !in said }?.let { listOf("user" to it) }.orEmpty()
+        runCatching {
+            // IMP-137: the goal is the user's instruction — label it
+            // "user", never "assistant"; the assistant's actual reply
+            // (end.answer) carries the "assistant" role. The saver treats
+            // roles as provenance for what may become durable memory.
+            val tail = MemorySaver.buildRunTail(said, goal, end.answer)
+            if (tail.isNotEmpty()) {
                 MemorySaver(model).run(runtime.storeDb(), spec.threadId, tail)
             }
         }
@@ -2304,7 +2368,11 @@ class ChatLoopRunner(
                         // compact wins while running); the narration /
                         // reason / note line stays only when no chip
                         // applies (non-Ui origin, idle/terminal).
-                        val chip = TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
+                        // IMP-105: a live sub-status (batch drain / retry /
+                        // switch) outranks stage compact and narration so the
+                        // chip never freezes on the outer tool name.
+                        val chip = state.subStatus?.text?.takeIf { it.isNotBlank() }
+                            ?: TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
                         val label = chip ?: (state.narration ?: state.reason ?: state.note)
                         if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
                         // IMP-168: feed the live TaskState fraction to the
@@ -2388,6 +2456,7 @@ class ChatLoopRunner(
         runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort?,
         runScreenPort: PhoneScreenPort?,
         runMuter: com.example.shiina.keepalive.AppMuter,
+        muterWatchdog: Job,
         runManualControl: ManualControl,
         traceStore: TraceStore?,
         runTrace: com.example.shiina.core.run.trace.RunTrace?,
@@ -2581,7 +2650,13 @@ class ChatLoopRunner(
                     )
                 }
             }
-            CapsuleStateHolder.publishNeedsYou(e.message ?: "Model request failed.")
+            // IMP-137: an unhandled exception is not a user question —
+            // never publish NeedsYou (it would stay orange forever with
+            // nothing left to answer). Return the capsule to Idle with
+            // the error as a note; teardownRun clears NeedsYou again.
+            CapsuleStateHolder.clearNeedsYou()
+            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
+            CapsuleStateHolder.publishNote(e.message ?: "Model request failed.")
             withContext(Dispatchers.Main.immediate) {
                 onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
             }
@@ -2597,6 +2672,7 @@ class ChatLoopRunner(
                 runVport = runVport,
                 runScreenPort = runScreenPort,
                 runMuter = runMuter,
+                muterWatchdog = muterWatchdog,
                 runManualControl = runManualControl,
                 traceStore = traceStore,
                 runTrace = runTrace,

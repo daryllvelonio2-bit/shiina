@@ -213,6 +213,22 @@ object CapsuleStateHolder {
     private val _lastNote = MutableStateFlow<String?>(null)
     val lastNote: StateFlow<String?> = _lastNote.asStateFlow()
 
+    /**
+     * IMP-131: true only while [CapsuleService] has actually attached its
+     * overlay window (published by the service itself on start/destroy).
+     * The persisted enabled wish alone is NOT proof of running — the
+     * system may kill the plain started service — so the QS tile derives
+     * its state from this flag (see [CapsuleTilePolicy]) instead of
+     * claiming STATE_ACTIVE for a capsule that is not on screen.
+     */
+    private val _serviceRunning = MutableStateFlow(false)
+    val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
+
+    /** Published by CapsuleService only: overlay attached -> true. */
+    fun publishServiceRunning(running: Boolean) {
+        _serviceRunning.value = running
+    }
+
     fun registerActions(actions: CapsuleActions?) {
         _actions.value = actions
     }

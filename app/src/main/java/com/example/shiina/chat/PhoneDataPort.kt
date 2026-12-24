@@ -249,6 +249,15 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         val id = args.strField("id")
         val limit = (args.intField("limit") ?: 50).coerceIn(1, 500)
         val boxType = args.strField("type")?.lowercase()
+        // IMP-144: `from` filters by sender ADDRESS. The core tool schema
+        // documents from/to as the date range, so a value that parses as a
+        // date/time stays the range start (parseRangeStart); any other
+        // value is a sender filter (e.g. sms_code from="Google"), matched
+        // case-insensitively against ADDRESS in the cursor loop below.
+        // `sender` is accepted as an explicit alias.
+        val fromRaw = args.strField("from")
+        val senderFilter = args.strField("sender")
+            ?: fromRaw?.takeIf { parseDateTime(it) == null }
         val sinceMs = parseRangeStart(args)
         val untilMs = parseRangeEnd(args)
 
@@ -280,8 +289,10 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         runCatching {
             appContext.contentResolver.query(uri, projection, selection, null, "${Telephony.Sms.DATE} DESC")?.use { c ->
                 while (c.moveToNext() && messages.size < limit) {
+                    val address = c.getString(1).orEmpty()
                     val body = c.getString(2).orEmpty()
-                    if (query != null && !(c.getString(1).orEmpty().contains(query, true) || body.contains(query, true))) continue
+                    if (senderFilter != null && !address.contains(senderFilter, true)) continue
+                    if (query != null && !(address.contains(query, true) || body.contains(query, true))) continue
                     messages += smsRowFromCursor(c)
                 }
             }
@@ -660,9 +671,16 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             else -> Manifest.permission.READ_MEDIA_IMAGES
         }
         // Pre-33 devices use READ_EXTERNAL_STORAGE; fall back to checking it.
+        // IMP-113: on API 34+ "Select photos and videos" also counts for
+        // image/video reads (selected items only), so a partial grant is readable.
         if (readPerm != null && !hasPermission(readPerm)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return permissionMissing(readPerm)
-            if (!hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)) {
+            val partialOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                (mediaType == "image" || mediaType == "video") &&
+                hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            if (partialOk) {
+                // fall through: MediaStore returns only the selected items
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return permissionMissing(readPerm)
+            else if (!hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)) {
                 return permissionMissing(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
         }
@@ -1182,11 +1200,14 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         // IMP-144: delete existing phone/email rows for this contact.
         // (The old delete URI appended the content-uri string as a query
         // parameter, which never matched anything.)
+        // IMP-144: the subquery FROM clause must name the SQLite table
+        // ("raw_contacts"), not the content URI: a content:// URI there is
+        // invalid SQL and applyBatch threw (no SQLiteException-safe path).
         ops += android.content.ContentProviderOperation.newDelete(
             ContactsContract.Data.CONTENT_URI,
         )
             .withSelection(
-                "${ContactsContract.Data.RAW_CONTACT_ID} IN (SELECT ${ContactsContract.RawContacts._ID} FROM ${ContactsContract.RawContacts.CONTENT_URI} WHERE ${ContactsContract.RawContacts.CONTACT_ID} = ?) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",
+                "${ContactsContract.Data.RAW_CONTACT_ID} IN (SELECT ${ContactsContract.RawContacts.TABLE_NAME}._ID FROM ${ContactsContract.RawContacts.TABLE_NAME} WHERE ${ContactsContract.RawContacts.TABLE_NAME}.${ContactsContract.RawContacts.CONTACT_ID} = ?) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",
                 arrayOf(id, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE),
             )
             .build()
@@ -1777,9 +1798,13 @@ class AndroidMediaImporter(private val context: Context) :
 
     /** True when this build may read the user's media on this Android version. */
     private fun mediaReadable(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // IMP-113: API 34+ selected-photos-only grant also counts as readable
+        // (MediaStore/openInputStream then see only the selected items).
         granted(Manifest.permission.READ_MEDIA_IMAGES) ||
             granted(Manifest.permission.READ_MEDIA_VIDEO) ||
-            granted(Manifest.permission.READ_MEDIA_AUDIO)
+            granted(Manifest.permission.READ_MEDIA_AUDIO) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
     } else {
         granted(Manifest.permission.READ_EXTERNAL_STORAGE)
     }

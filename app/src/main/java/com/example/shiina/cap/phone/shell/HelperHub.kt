@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import android.os.ParcelFileDescriptor
 import java.io.IOException
 import com.example.shiina.shell.IShiinaShell
@@ -38,6 +40,15 @@ import com.example.shiina.shell.IShiinaShell
 class HelperHub internal constructor(
     context: Context,
     initialShell: IShiinaShell? = null,
+    /**
+     * Real granted directory roots pushed to the helper by the device-file
+     * sync (IMP-146). Each root must already be a canonical shared-storage
+     * path (`/storage/emulated/<user>/…` or `/sdcard/…`) the helper's
+     * `DeviceFilePolicy` accepts — the helper rejects the whole sync on any
+     * bad entry, and `DeviceFilePolicy.EMPTY` then denies every file call.
+     * Default empty: no grant store wired, helper denies all (honest).
+     */
+    private val grantedDeviceRoots: () -> List<String> = { emptyList() },
 ) {
     private val app = context.applicationContext
 
@@ -61,18 +72,45 @@ class HelperHub internal constructor(
     }
 
     private val deviceFilesLock = Any()
+    /** Serializes nonce consumption in [offer] (IMP-146); the Binder identity probe runs outside it. */
+    private val offerLock = Any()
     private val deviceFilesSession = java.util.UUID.randomUUID().toString()
     private val detachScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
-    /** Push the (empty) device-file policy; Shiina has no directory-grant store yet, so the helper denies all. */
+    /**
+     * Push the real granted directory roots to the helper (IMP-146).
+     *
+     * Roots come from [grantedDeviceRoots] (the live user grants), are
+     * de-duplicated (order-stable) and capped at the helper's 32-root
+     * limit, and are pushed recursive so files and subdirectories under
+     * each grant are reachable. The Binder call runs outside
+     * `deviceFilesLock` (as in [deviceFileCall]) and identity is
+     * re-checked afterwards, so a slow/wedged helper cannot block
+     * `_shell` updates and a stale push cannot land on a replaced
+     * helper. With no grants wired the push is the previous honest
+     * empty policy (helper denies all). Revision stays 0 for this
+     * session: the helper answers `ok` for an identical resync and
+     * `stale_policy` when the same revision carries different roots,
+     * in which case we report false and the next sync retries with
+     * the then-current grants (a grant change needs a fresh session
+     * to force through — see the `Fixed` note in to-do.md).
+     */
     fun syncDeviceFiles(): Boolean {
         val sh = shell.value ?: return false
         return syncDeviceFilesLocked(sh, 0L)
     }
 
     private fun syncDeviceFilesLocked(sh: IShiinaShell, revision: Long): Boolean {
+        // Granted roots are read off-lock; the helper validates them
+        // (shared-storage prefix, canonical, no traversal) and rejects
+        // the whole update on any bad entry.
+        val roots = runCatching { grantedDeviceRoots() }.getOrDefault(emptyList())
+            .distinct().take(32)
         return try {
-            val result = sh.setDeviceFilePolicy(1, deviceFilesSession, revision, emptyArray(), booleanArrayOf())
+            val result = sh.setDeviceFilePolicy(
+                1, deviceFilesSession, revision,
+                roots.toTypedArray(), BooleanArray(roots.size) { true },
+            )
             val ok = result?.getString("status") == "ok" && result.getInt("protocol") == 1 &&
                 result.getString("session") == deviceFilesSession && result.getLong("revision", -1) == revision &&
                 shell.value === sh
@@ -83,7 +121,7 @@ class HelperHub internal constructor(
     // IMP-146: never hold deviceFilesLock across a Binder call — a slow or
     // wedged helper would block _shell updates (offer/attach/detach) and
     // serialize every file call behind one hang. The policy push is
-    // idempotent (fixed session, revision 0, empty roots), so concurrent
+    // idempotent (fixed session, revision 0, granted roots), so concurrent
     // syncs are harmless; identity is re-checked after the call.
     private inline fun deviceFileCall(block: (IShiinaShell) -> Bundle): Bundle {
         val sh = shell.value ?: return policyUnsynced()
@@ -137,7 +175,30 @@ class HelperHub internal constructor(
      * The helper comes to hand over. Accept only shell (uid 2000), a self-reported uid/pid matching the caller, running this current APK, with the correct password;
      * then call its Binder once more to confirm it really is in the process that came to hand over, and only then spend the password and issue the next one.
      */
-    @Synchronized
+    // IMP-146: identity() is a remote Binder call. Never hold the
+    // @Synchronized handoff lock across it — a wedged helper would block
+    // every handoff behind a hang. Run it on a daemon thread with a hard
+    // timeout; on timeout the abandoned call is left to die with the
+    // (presumably dead) helper and the handoff is rejected without
+    // touching the Binder further. The nonce is still consumed only
+    // after a successful identity check (see offer()), so a timed-out
+    // probe spends nothing.
+    private fun identityWithTimeout(sh: IShiinaShell): IntArray? {
+        val future = CompletableFuture<IntArray?>()
+        val t = Thread {
+            val ids = runCatching { sh.identity() }.getOrNull()
+            future.complete(ids)
+        }
+        t.isDaemon = true
+        t.name = "shiina-helper-identity"
+        t.start()
+        return try {
+            future.get(IDENTITY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun offer(extras: Bundle?, callingUid: Int, callingPid: Int): Bundle {
         val binder = extras?.getBinder(HelperHandoff.KEY_BINDER)
         HelperHandoff.check(
@@ -153,11 +214,15 @@ class HelperHub internal constructor(
         // Wrong password: never touch the Binder it offers
         if (!gate.matches(nonce)) return reject(callingUid, HelperHandoff.Reject.BadNonce)
         val shell = IShiinaShell.Stub.asInterface(binder!!)
-        val ids = runCatching { shell.identity() }.getOrNull()
+        val ids = identityWithTimeout(shell)
         if (ids == null || ids.size < 2 || ids[0] != callingUid || ids[1] != callingPid) {
             return reject(callingUid, HelperHandoff.Reject.BinderElsewhere)
         }
-        val next = gate.accept(nonce) ?: return reject(callingUid, HelperHandoff.Reject.BadNonce)
+        // Consume the nonce atomically: the Binder identity probe above
+        // already ran unlocked (IMP-146), so a slow helper no longer
+        // serializes handoffs; accept() (prefs write) must not interleave
+        // with a racing handoff consuming the same nonce.
+        val next = synchronized(offerLock) { gate.accept(nonce) } ?: return reject(callingUid, HelperHandoff.Reject.BadNonce)
         try {
             binder.linkToDeath({ synchronized(deviceFilesLock) { _shell.compareAndSet(shell, null) } }, 0)
         } catch (e: Exception) {
@@ -185,10 +250,9 @@ class HelperHub internal constructor(
      * Attach a helper binder obtained from Shizuku's UserService.
      * Verifies the remote identity runs as shell (2000) or root (0) and links death cleanup.
      */
-    @Synchronized
     fun attachShizuku(binder: IBinder): IShiinaShell? {
         val shell = IShiinaShell.Stub.asInterface(binder) ?: return null
-        val ids = runCatching { shell.identity() }.getOrNull()
+        val ids = identityWithTimeout(shell)
         if (ids == null || ids.size < 2 || (ids[0] != HelperHandoff.SHELL_UID && ids[0] != 0)) {
             DiagLog.warn(TAG, "shizuku helper identity rejected: ${ids?.contentToString()}")
             return null
@@ -241,6 +305,8 @@ class HelperHub internal constructor(
     private companion object {
         const val TAG = "ShiinaHelperHub"
         const val PREFS = "builtin_helper"
+        /** Hard bound on the handoff identity probe (IMP-146): identity() is a fast local Binder call on a healthy helper. */
+        const val IDENTITY_TIMEOUT_MS = 2_000L
     }
 
     private class PrefsNonceStore(context: Context) : NonceStore {

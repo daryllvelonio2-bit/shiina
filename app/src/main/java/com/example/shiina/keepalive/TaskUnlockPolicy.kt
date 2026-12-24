@@ -26,7 +26,10 @@ import com.example.shiina.settings.PhoneOpsPrefs
  * Authorization here is permission to *attempt* the helper unlock flow;
  * the credential itself is only ever handed to the shell helper's
  * enterDeviceCredential Binder call, never read by this class beyond the
- * has-credential boolean.
+ * has-credential boolean. IMP-145: already wired — ChatLoopRunner's gate
+ * calls [authorization] for unattended runs and fires its onTaskUnlocked
+ * seam only on a performed unlock, which TaskService binds to
+ * [TaskRelockHost.onUnlocked]; no relock obligation is armed otherwise.
  */
 object TaskUnlockPolicy {
 
