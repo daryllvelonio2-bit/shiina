@@ -327,6 +327,7 @@ class OperationGuards(private val stepBudget: Int? = null) {
             GuardCode.NoProgress to "guard.no_progress", GuardCode.SameState to "guard.same_state",
             GuardCode.StateCycle to "guard.state_cycle", GuardCode.NoNewState to "guard.no_new_state",
             GuardCode.ReadLoop to "guard.read_loop", GuardCode.TooManyFailures to "guard.too_many_failures",
+            GuardCode.SandboxLoop to "guard.sandbox_loop",
         )
     }
 }

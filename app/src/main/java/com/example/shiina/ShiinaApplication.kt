@@ -11,6 +11,7 @@ import com.example.shiina.core.device.shell.RecoveryConsent
 import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.core.net.NetProxy
+import com.example.shiina.core.run.record.RunMetricsStore
 import com.example.shiina.core.trigger.conditionCheckGoal
 import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.files.sandbox.ZenFreeTransport
@@ -61,6 +62,19 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
 
     /** Shared sandbox port for service-created task runners (P24). */
     private val taskSandbox: SandboxPortImpl by lazy { SandboxPortImpl(this) }
+
+    /**
+     * M35 — the single run-record metrics store, owned by the app root
+     * for the whole process (`filesDir/run-metrics.jsonl`, core-owned
+     * format). `RunEventsStore` (persist) and the run-stats page (read)
+     * both ask this instance for it instead of constructing their own,
+     * so the one in-process lock in [RunMetricsStore] really serializes
+     * every read/write pair. Constructed lazily: the file is only
+     * touched when a run actually finishes or stats are opened.
+     */
+    val runMetricsStore: RunMetricsStore by lazy {
+        RunMetricsStore(java.io.File(applicationContext.filesDir, RunMetricsStore.FILE_NAME))
+    }
 
     override fun onCreate() {
         super.onCreate()

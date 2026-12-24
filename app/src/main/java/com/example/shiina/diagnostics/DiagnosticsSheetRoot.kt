@@ -127,7 +127,10 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         ShiinaButton(
             text = "Export redacted diagnostics .zip",
-            enabled = diagStored > 0 || screenStored > 0,
+            // IMP-195: facts, self-check and last failed run are useful even
+            // before any in-memory log lines exist; the bundle degrades with
+            // honest placeholder entries instead of hiding the export.
+            enabled = true,
             large = false,
             onClick = {
                 // IMP-195: redacted bundle (facts + logs + last failed run)

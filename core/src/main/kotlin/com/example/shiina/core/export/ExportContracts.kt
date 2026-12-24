@@ -1,5 +1,15 @@
 package com.example.shiina.core.export
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
  * The choices for one export: conversation id, which message blocks are checked, content options.
  * When [allSelected] is true, [blocks] does not participate (all selected by default); an empty set with [allSelected] false means export nothing.
@@ -80,7 +90,23 @@ data class ExportWarning(val code: Code, val detail: String) {
         AssetMissing("asset_missing"),
         AssetUnreadable("asset_unreadable"),
         AssetTooLarge("asset_too_large"),
-        AssetTotalTooLarge("asset_total_too_large"),
+        AssetTotalTooLarge("asset_total_too_large");
+
+        companion object {
+            /** Recognises by [wire]; null for a name written by an older or newer version. */
+            fun of(wire: String?): Code? = entries.firstOrNull { it.wire == wire }
+        }
+    }
+}
+
+/** Serializes a warning code to and from its [ExportWarning.Code.wire] name, so manifests keep the old strings. */
+@OptIn(ExperimentalSerializationApi::class)
+object ExportWarningCodeSerializer : KSerializer<ExportWarning.Code> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("ExportWarningCode", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: ExportWarning.Code) = encoder.encodeString(value.wire)
+    override fun deserialize(decoder: Decoder): ExportWarning.Code {
+        val wire = (decoder as JsonDecoder).decodeJsonElement().let { (it as? JsonPrimitive)?.content }
+        return checkNotNull(ExportWarning.Code.of(wire)) { "unknown export warning code: $wire" }
     }
 }
 

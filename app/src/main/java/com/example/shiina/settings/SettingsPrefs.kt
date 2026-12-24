@@ -447,21 +447,12 @@ object SettingsPrefs {
     fun setLanguageTag(context: Context, value: String) =
         update(context) { it.copy(languageTag = value.trim()) }
 
-    /** Picked text-to-speech engine package (A39); null = system default. */
-    fun getSpeechLanguage(context: Context): String =
-        prefs(context).getString("speech_language", "").orEmpty()
-    fun setSpeechLanguage(context: Context, value: String) {
-        prefs(context).edit().putString("speech_language", value).apply()
-    }
-
     fun getTtsEngine(context: Context): String? = snapshot(context).ttsEngine?.takeIf { it.isNotBlank() }
     fun setTtsEngine(context: Context, value: String?) =
         update(context) { it.copy(ttsEngine = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Developer-options diagnostics log switch (A40): gates the append-only log file the page shows. */
     fun getDiagnosticsLog(context: Context): Boolean = snapshot(context).diagnosticsLog
-    fun setDiagnosticsLog(context: Context, value: Boolean) =
-        update(context) { it.copy(diagnosticsLog = value) }
 
     /** IMP-081: Enter-to-send pref (default off; Ctrl+Enter always sends). */
     fun getEnterToSend(context: Context): Boolean = snapshot(context).enterToSend
@@ -477,8 +468,6 @@ object SettingsPrefs {
         update(context) { it.copy(personaText = value) }
 
     fun getVisionChoice(context: Context): String = snapshot(context).visionChoice
-    fun setVisionChoice(context: Context, value: String) =
-        update(context) { it.copy(visionChoice = value) }
 
     /** Picked light/fast model for background triage (P191); null = use the main pick. */
     fun getLightModel(context: Context): String? = snapshot(context).lightModel?.takeIf { it.isNotBlank() }
@@ -528,13 +517,9 @@ object SettingsPrefs {
 
     /** Provider-backed decision-model pick (Models › Decision model); null = none picked there. */
     fun getDecisionModel(context: Context): String? = snapshot(context).decisionModel?.takeIf { it.isNotBlank() }
-    fun setDecisionModel(context: Context, value: String?) =
-        update(context) { it.copy(decisionModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Confirmation mode: "Ask" or "Auto" (decision model decides; see Models › Decision model). */
     fun getApprovalMode(context: Context): String = snapshot(context).approvalMode
-    fun setApprovalMode(context: Context, value: String) =
-        update(context) { it.copy(approvalMode = normalizeApprovalMode(value)) }
 
     fun getOperatingPace(context: Context): String = snapshot(context).operatingPace
     fun setOperatingPace(context: Context, value: String) =
@@ -548,17 +533,9 @@ object SettingsPrefs {
         NetProxy.shared.changed()
     }
 
-    fun getDeveloperOptions(context: Context): Boolean = snapshot(context).developerOptions
-    fun setDeveloperOptions(context: Context, value: Boolean) =
-        update(context) { it.copy(developerOptions = value) }
-
     fun getSkipSplashAds(context: Context): Boolean = snapshot(context).skipSplashAds
     fun setSkipSplashAds(context: Context, value: Boolean) =
         update(context) { it.copy(skipSplashAds = value) }
-
-    fun getAnimations(context: Context): Boolean = snapshot(context).animations
-    fun setAnimations(context: Context, value: Boolean) =
-        update(context) { it.copy(animations = value) }
 
     /** IMP-187: per-run token budget for new runs; null = unlimited. */
     fun getRunTokenBudget(context: Context): Long? = snapshot(context).runTokenBudget
@@ -590,12 +567,8 @@ object SettingsPrefs {
         }
 
     fun getTokenCalls(context: Context): Int = snapshot(context).tokenCalls
-    fun setTokenCalls(context: Context, value: Int) =
-        update(context) { it.copy(tokenCalls = maxOf(0, value)) }
 
     fun getTokenTotal(context: Context): Int = snapshot(context).tokenTotal
-    fun setTokenTotal(context: Context, value: Int) =
-        update(context) { it.copy(tokenTotal = maxOf(0, value)) }
 
     /** Adds to the local usage tally in one read-modify-write. */
     fun addUsage(context: Context, calls: Int, tokens: Int) = update(context) {

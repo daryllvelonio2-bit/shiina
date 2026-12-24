@@ -69,6 +69,7 @@ import com.example.shiina.core.model.usage.metered
 import com.example.shiina.core.safety.verify.AnswerSource
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.voice.ReadAloudController
+import com.example.shiina.voice.ReadAloudHolder
 import com.example.shiina.voice.VoicePrefs
 import com.example.shiina.core.frontdesk.ReplyContext
 import com.example.shiina.core.model.ChatModel
@@ -209,7 +210,9 @@ class ChatState(
 
     // P157 read replies aloud (off by default in VoicePrefs): settled
     // assistant bubbles route through here; the controller no-ops while off.
-    val readAloud = ReadAloudController(appContext)
+    // M34: the app-wide media holder's one controller, shared with the
+    // voice call and the read-aloud page (never shut down by a screen).
+    val readAloud: ReadAloudController = ReadAloudHolder.controller(appContext)
 
     /** Speak a settled assistant reply when "Read every answer aloud" is on. */
     fun speakReply(text: String) = readAloud.speak(text)

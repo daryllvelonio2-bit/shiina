@@ -1,5 +1,6 @@
 package com.example.shiina.core.device
 
+import com.example.shiina.core.screen.uistate.KeyInjectDenied
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -279,6 +280,6 @@ class DeviceAccess(private val port: DeviceAccessPort, private val store: Device
 
     companion object {
         /** The credential page is ready, but the system rejected keys for lack of permission (no key reached the lock screen); leave no placeholder and retry normally next time. */
-        const val KEYS_REFUSED = "key_inject_denied"
+        const val KEYS_REFUSED = KeyInjectDenied.REASON
     }
 }

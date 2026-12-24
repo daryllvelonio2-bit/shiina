@@ -206,7 +206,10 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
     val controller = remember { VoiceInputController(appContext) }
-    val readAloud = remember { ReadAloudController(appContext) }
+    // M34: the app-wide media holder's controller, shared with chat and
+    // the read-aloud page; a call ending stops its playback here but
+    // never shuts the shared instance down.
+    val readAloud = remember { ReadAloudHolder.controller(appContext) }
     val vadCapture = remember { StreamingVadCapture() }
     val vadState by vadCapture.state.collectAsState()
     val routerState by VoiceCallAudioRouter.state.collectAsState()
@@ -223,7 +226,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     DisposableEffect(controller, readAloud, vadCapture) {
         onDispose {
             controller.destroy()
-            readAloud.shutdown()
+            readAloud.stop()
             vadCapture.close()
             VoiceCallAudioRouter.release(appContext)
         }

@@ -41,6 +41,7 @@ import com.example.shiina.core.model.takeWhole
 import com.example.shiina.core.model.wholeEnd
 import com.example.shiina.core.net.UrlHost
 import com.example.shiina.core.screen.uistate.ActionResult
+import com.example.shiina.core.screen.uistate.KeyInjectDenied
 import com.example.shiina.core.screen.uistate.KeyCombo
 import com.example.shiina.core.screen.uistate.ScreenCheck
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
@@ -1021,7 +1022,7 @@ class WebPortImpl(private val store: BrowserStore) :
             sent = true
         }
         return if (sent) ActionResult.Ok(changed = false)
-        else ActionResult.Failed("key_inject_denied")
+        else ActionResult.Failed(KeyInjectDenied.REASON)
     }
 
     override suspend fun answerDialog(accept: Boolean, text: String?): ActionResult {

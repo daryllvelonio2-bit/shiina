@@ -6,9 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
+import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.shell.SystemIntents
+import com.example.shiina.core.device.shell.KeyInjection
 import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.APP_IN_USE_BY_OTHER_TASK
+import com.example.shiina.core.screen.uistate.KeyInjectDenied
 import com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS
 import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
 import com.example.shiina.core.screen.uistate.OpenedElsewhere
@@ -283,12 +286,26 @@ class VirtualScreenPort(
 
     override suspend fun back(): ActionResult {
         if (screen() == null) return onUserScreen(fallback.back(), "the action ran on your own screen instead of Shiina's")
-        return if (host.key(KeyEvent.KEYCODE_BACK)) ActionResult.Ok() else refused("The back key did not reach Shiina's screen.")
+        val r = if (host.key(KeyEvent.KEYCODE_BACK)) ActionResult.Ok() else refused("The back key did not reach Shiina's screen.")
+        return keyDenied(r)
     }
 
     override suspend fun pressKey(keyCode: Int): ActionResult {
         if (screen() == null) return onUserScreen(fallback.pressKey(keyCode), "the action ran on your own screen instead of Shiina's")
-        return if (host.key(keyCode)) ActionResult.Ok() else refused("The key did not reach Shiina's screen.")
+        val r = if (host.key(keyCode)) ActionResult.Ok() else refused("The key did not reach Shiina's screen.")
+        return keyDenied(r)
+    }
+
+    /**
+     * M30 — a failed key press on Shiina's screen is reported as a key-injection
+     * denial (vendor security switch in Developer options, named in [KeyInjection.VENDOR_FIX])
+     * when the helper's last injection was refused for lack of INJECT_EVENTS; other failures keep
+     * their generic wording. Successes that completed another way still get the reminder via
+     * [KeyInjectDenied.annotate].
+     */
+    private fun keyDenied(r: ActionResult): ActionResult {
+        val denied = runCatching { PhoneServices.of(appContext)?.hub?.shell?.value?.keyInjectState() }.getOrNull() == KeyInjection.DENIED
+        return if (denied) KeyInjectDenied.annotate(r, KeyInjection.VENDOR_FIX) else r
     }
 
     /**

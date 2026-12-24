@@ -31,7 +31,8 @@ data class ExportManifest(
 )
 @Serializable data class ManifestCounts(val blocks: Int, val toolSteps: Int, val assets: Int)
 @Serializable data class ManifestEntry(val path: String, val bytes: Long, val sha256: String)
-@Serializable data class ManifestWarning(val code: String, val detail: String)
+@Serializable data class ManifestWarning(
+    @Serializable(with = ExportWarningCodeSerializer::class) val code: ExportWarning.Code, val detail: String)
 
 object ExportManifestJson {
     val json = Json { prettyPrint = true; encodeDefaults = true }

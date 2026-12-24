@@ -219,16 +219,21 @@ object RunEventsStore {
 
     /**
      * The one metrics store for the whole process (`filesDir/run-metrics.jsonl`, core-owned format).
-     * Every caller gets this same instance instead of constructing its own: [RunMetricsStore] serializes
-     * reads and writes on the instance, so one instance per file is what keeps a page reading while a run
-     * finishes from interleaving mid-file.
+     * M35: the instance is owned by the app root ([ShiinaApplication.runMetricsStore]); this
+     * accessor only delegates to it, so a page reading while a run finishes and the run's own
+     * append serialize on the same instance lock instead of interleaving mid-file. A context
+     * whose application is not [ShiinaApplication] (tests, tools) falls back to a module-held
+     * instance over the same file rather than constructing per call.
      */
-    fun metricsStore(context: Context): RunMetricsStore = sharedMetricsStore
-        ?: synchronized(this) {
+    fun metricsStore(context: Context): RunMetricsStore {
+        (context.applicationContext as? com.example.shiina.ShiinaApplication)
+            ?.let { return it.runMetricsStore }
+        return sharedMetricsStore ?: synchronized(this) {
             sharedMetricsStore ?: RunMetricsStore(
                 File(context.applicationContext.filesDir, RunMetricsStore.FILE_NAME),
             ).also { sharedMetricsStore = it }
         }
+    }
 
     // ------------------------------------------------------------ framing
 

@@ -60,8 +60,11 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     val engine = remember { TtsEngine(appContext) }
     DisposableEffect(engine) { onDispose { engine.shutdown() } }
     val engineState by engine.state.collectAsState()
-    val controller = remember { ReadAloudController(appContext) }
-    DisposableEffect(controller) { onDispose { controller.shutdown() } }
+    // M34: borrow the app-wide media holder's controller instead of
+    // owning a private one: leaving this page stops playback but must
+    // not shut down the shared instance chat and calls depend on.
+    val controller = remember { ReadAloudHolder.controller(appContext) }
+    DisposableEffect(controller) { onDispose { controller.stop() } }
     val playback by controller.playback.collectAsState()
     val progress by controller.progress.collectAsState()
     val readError by controller.error.collectAsState()

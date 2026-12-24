@@ -57,6 +57,9 @@ The page has not changed, and reading it again ({{count}} times) shows nothing n
 ## guard.too_many_failures
 {{count}} actions in a row have failed.
 
+## guard.sandbox_loop
+This exact command has failed {{count}} times in a row. Do not repeat it unchanged: read the error, then try a different approach.
+
 ## payment_takeover
 Payment is not confirmed here: the user pays with their own hands. Open the payment page, then call hand_to_user with reason payment, giving the item, the amount shown and the address; afterwards check the order status.
 

@@ -1472,12 +1472,15 @@ class ChatLoopRunner(
                         if (result.performedUnlock) onTaskUnlocked()
                     }
                     if (deviceLocked()) {
-                        // Still locked (no credential, refused, or nobody
-                        // present): wait for the real state to clear.
-                        while (deviceLocked()) {
-                            kotlinx.coroutines.delay(500L)
-                            if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
-                        }
+                        // M36: still locked (no credential, refused, or
+                        // nobody present): suspend on the run-stream
+                        // unlock signal instead of polling the keyguard
+                        // every 500 ms. Each wake re-reads the live lock
+                        // state; cancellation ends the wait.
+                        com.example.shiina.keepalive.awaitUnlocked(
+                            context = context,
+                            isLocked = { deviceLocked() },
+                        )
                     }
                 }
                 setWaiting(null)
