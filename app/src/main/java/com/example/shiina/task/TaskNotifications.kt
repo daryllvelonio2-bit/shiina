@@ -143,14 +143,7 @@ class TaskNotifications(private val context: Context) {
             .setSmallIcon(smallIcon())
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(
-                NotificationCompat.InboxStyle()
-                    .addLine(body)
-                    .apply {
-                        val detail = categoryLines(counts).joinToString("\n")
-                        if (detail.isNotBlank()) addLine(detail)
-                    }
-            )
+            .setStyle(summaryStyle(body, counts))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setGroup(GROUP_KEY)
@@ -158,6 +151,13 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(contentIntent())
             .build()
+    }
+
+    private fun summaryStyle(body: String, counts: Map<String, Int>): NotificationCompat.InboxStyle {
+        val style = NotificationCompat.InboxStyle().addLine(body)
+        val detail = categoryLines(counts).joinToString("\n")
+        if (detail.isNotBlank()) style.addLine(detail)
+        return style
     }
 
     /** Back-compat: a bare running count (tests/callers without a snapshot). */

@@ -18,6 +18,7 @@ import com.example.shiina.core.run.RunProvenance
 import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.run.RunStore
 import com.example.shiina.core.run.StoredRun
+import com.example.shiina.core.safety.gate.SafetyPolicies
 import com.example.shiina.core.tool.ToolDispatcher
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +41,8 @@ class McpToolSession internal constructor(
     private val store: RunStore,
     approvals: ApprovalSettings,
     private val clock: () -> Long,
+    /** IMP-190: per-app/per-action safety rules; null = global mode only. */
+    policies: SafetyPolicies? = null,
 ) {
     val events = RunEventBus()
     private val lock = Mutex()
@@ -48,7 +51,7 @@ class McpToolSession internal constructor(
     private val offered = tools.definitions().map { it.name }.toSet()
     private val executor = ActionExecutor(tools, OperationGuards(), null, gate = {},
         recorder = ActionRecorder(events, clock), offScreen = tools.offScreenGuard(), approvals = approvals,
-        provenance = spec.provenance, autonomous = true)
+        provenance = spec.provenance, autonomous = true, policies = policies)
 
     init {
         store.save(StoredRun(spec.id, spec.threadId, spec.goal, RunPhase.Running, roundInProgress = true))
@@ -84,11 +87,13 @@ class McpServer(
     private val store: RunStore = MemoryRunStore(),
     private val approvals: ApprovalSettings = ApprovalSettings.ASK,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** IMP-190: per-app/per-action safety rules for tool sessions; null = global mode only. */
+    private val policies: SafetyPolicies? = null,
 ) {
     fun openToolSession(threadId: String, attendance: Attendance = Attendance.Unattended): McpToolSession {
         val spec = RunSpec(RunId(UUID.randomUUID().toString()), "MCP tool session", threadId,
             provenance = RunProvenance(RunOrigin.Mcp, attendance))
-        return McpToolSession(spec, assemble(spec), store, approvals, clock)
+        return McpToolSession(spec, assemble(spec), store, approvals, clock, policies)
     }
 
     fun submitTask(goal: String, threadId: String, attendance: Attendance = Attendance.Unattended): McpTaskLink {

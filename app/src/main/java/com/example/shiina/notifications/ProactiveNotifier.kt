@@ -230,7 +230,8 @@ object ProactiveNotifier {
             .getSystemService(NotificationManager::class.java) ?: return
         keys.forEach { manager.cancel(childId(it)) }
         manager.cancel(summaryId(pkg))
-        postedChildren = postedChildren - keys.map { it to pkg }.toMap()
+        val drop = keys.toSet()
+        postedChildren = postedChildren.filterKeys { it !in drop }
     }
 
     private fun childNotification(app: Context, pkg: String, label: String, hint: NoticeHint): Notification {
