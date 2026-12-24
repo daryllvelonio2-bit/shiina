@@ -469,7 +469,7 @@ object ProviderModelFactory {
             )
         }
         val transport = LocalLlmTransport(
-            http = LocalLlmTransport.probeClient(http),
+            http = LocalLlmTransport.chatClient(http),
             baseUrl = baseUrlFor(KIND_LOCAL, provider.baseUrl),
             providerName = provider.name,
         )
@@ -606,7 +606,10 @@ object ProviderModelFactory {
 
     /** Same line for the settings-form [ProviderInfo] row. Pure. */
     fun canDoFor(name: String, baseUrl: String, kind: String): String =
-        canDoFor(
+        // Explicit kind wins: the local preset is chat-only (IMP-189) by
+        // construction, no StoredProvider inference needed on this path.
+        if (kind == KIND_LOCAL) "Chat"
+        else canDoFor(
             StoredProvider(
                 name = name,
                 baseUrl = baseUrl,
@@ -722,7 +725,13 @@ object ProviderModelFactory {
         is com.example.shiina.core.model.ModelError.RateLimited -> "Too many requests — try again in a moment."
         is com.example.shiina.core.model.ModelError.Server -> "The provider had a server error — try again in a moment."
         is com.example.shiina.core.model.ModelError.Proxy -> "Could not reach the provider through the network proxy."
-        is com.example.shiina.core.model.ModelError.Network -> "Could not reach this address. Check your network and the base URL."
+        is com.example.shiina.core.model.ModelError.Network -> when (e.kind) {
+            com.example.shiina.core.model.NetworkFailureKind.Dns -> "Could not find this address (DNS lookup failed). Check the network and the Base URL."
+            com.example.shiina.core.model.NetworkFailureKind.Timeout -> "The provider did not respond in time. Check the network and try again."
+            com.example.shiina.core.model.NetworkFailureKind.Tls -> "The secure connection (TLS) failed. Check the Base URL, device clock and certificate."
+            com.example.shiina.core.model.NetworkFailureKind.Refused -> "The connection was refused. Check the Base URL and port, or whether a proxy is blocking it."
+            com.example.shiina.core.model.NetworkFailureKind.Other -> "Could not reach this address. Check your network and the base URL."
+        }
         else -> e.message?.take(200) ?: (e::class.simpleName ?: "error")
     }
 

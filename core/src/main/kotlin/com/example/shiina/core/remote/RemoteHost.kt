@@ -35,7 +35,14 @@ class RemoteHost(
     private val endpoints: RemoteEndpoints = RemoteEndpoints(tasks, serverVersion, clock, device, history, records, protocol = protocol),
     /** The per-AI tokens ([TokenClients.grantFor]); when null only [token] and [loopbackToken] are accepted. */
     grants: ((String) -> String?)? = null,
-    /** IMP-149: the OAuth service whose access tokens gate web AIs. When set, [RemoteAccess] accepts them here too — without it, Relay/Tailscale paths that already verified an OAuth token upstream re-authenticated with oauth=null and returned 401 (double-auth). */
+    /**
+     * IMP-149: the OAuth service whose tokens gate web AIs. When set, [handle] serves the
+     * OAuth paths through it directly (discovery/registration/authorize/token need no
+     * bearer) and [RemoteAccess] accepts its access tokens, so a request already verified
+     * upstream (Relay/Tailscale) is not re-authenticated with oauth=null and 401'd
+     * (double-auth). Null means this host has no OAuth door and every path takes the
+     * token gate.
+     */
     oauth: RemoteOAuth? = null,
 ) {
     private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken, oauth = oauth, protocol = protocol, grants = grants)
@@ -44,7 +51,18 @@ class RemoteHost(
 
     val boundPort: Int get() = server?.port ?: -1
 
-    fun handle(req: HttpRequest): HttpResponse = access.handle(req, endpoints::handle)
+    /**
+     * IMP-149: dispatch. OAuth paths are served by [oauth] itself, before any token gate
+     * (discovery/registration/authorize/token need no bearer). Everything else goes through
+     * [RemoteAccess] exactly once — the same instance that accepted an OAuth access token on
+     * the Relay/Tailscale path — so a pre-authenticated request is never re-checked against
+     * an oauth-less door and 401'd (double-auth). Hosts built without an [oauth] fall
+     * straight through to the token gate and then [endpoints].
+     */
+    fun handle(req: HttpRequest): HttpResponse {
+        oauth?.handle(req)?.let { return it }
+        return access.handle(req, endpoints::handle)
+    }
 
     /** Start listening; a failed bind (port in use, and so on) throws. */
     fun start() {

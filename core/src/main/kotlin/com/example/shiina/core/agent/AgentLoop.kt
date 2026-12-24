@@ -344,6 +344,16 @@ class AgentLoop(
     internal var provenance = RunProvenance()
     /** This run's id ([RunSpec.id.value]); carried when images are delivered via the media channel; null for the old entry (run(task)) which has no opening info. */
     @Volatile internal var activeRunId: String? = null
+
+    /**
+     * IMP-188: checkpoint identity for the legacy `run(task)` entry, which
+     * has no RunSpec/activeRunId (its media and records carry no run id).
+     * Checkpoints save/clear under this id only; RunSpec runs leave it null
+     * and checkpoint under [activeRunId] as before.
+     */
+    @Volatile internal var checkpointRunId: String? = null
+
+    private val effectiveCheckpointRunId: String? get() = checkpointRunId ?: activeRunId
     /** [RunSpec.threadId] of the live run (session scope for scoped memory); set in [run], cleared when it returns. */
     @Volatile internal var activeThreadId: String = "local"
     /** [RunSpec.fullHistory] of the live run (persistent worker sessions); false for the old entry. Set in [run], cleared when it returns. */
@@ -373,11 +383,11 @@ class AgentLoop(
         // this run's checkpoints are written (and retired at a terminal
         // end) instead of silently never persisting.
         val syntheticId = "local-${java.util.UUID.randomUUID()}"
-        activeRunId = syntheticId
+        checkpointRunId = syntheticId
         try {
             return runInternal(task, priorTurns, null, RunProvenance(), "local")
         } finally {
-            if (activeRunId == syntheticId) activeRunId = null
+            if (checkpointRunId == syntheticId) checkpointRunId = null
         }
     }
 
@@ -456,7 +466,7 @@ class AgentLoop(
             // offered as a stale resume of a run that already failed).
             if (end is TaskState.Terminal || end == null) {
                 val dir = checkpointDir
-                val runId = activeRunId
+                val runId = effectiveCheckpointRunId
                 if (dir != null && runId != null) {
                     runCatching { AgentCheckpointCodec.clear(checkpointDir(base = dir, runId = runId)) }
                 }
@@ -636,7 +646,7 @@ class AgentLoop(
             // IMP-188: an ignored checkpoint is dead — clear its file so the
             // resume card does not keep offering it forever.
             val baseDir = checkpointDir
-            if (baseDir != null && pending.runId != activeRunId) {
+            if (baseDir != null && pending.runId != effectiveCheckpointRunId) {
                 runCatching { AgentCheckpointCodec.clear(checkpointDir(base = baseDir, runId = pending.runId)) }
             }
         }
@@ -649,7 +659,7 @@ class AgentLoop(
             // terminal clear below (keyed by the new id) would leave the old
             // file behind to be offered again.
             val baseDir = checkpointDir
-            if (baseDir != null && resumed.runId != activeRunId) {
+            if (baseDir != null && resumed.runId != effectiveCheckpointRunId) {
                 runCatching { AgentCheckpointCodec.clear(checkpointDir(base = baseDir, runId = resumed.runId)) }
             }
         }
@@ -743,7 +753,7 @@ class AgentLoop(
         /** IMP-188: persist a checkpoint after a completed step (best-effort, never fails the run). */
         private fun checkpoint(step: Int) {
             val dir = checkpointDir ?: return
-            val runId = activeRunId ?: return
+            val runId = effectiveCheckpointRunId ?: return
             if (step > AgentCheckpoint.MAX_CHECKPOINT_STEPS) return
             val cp = agentCheckpoint(
                 runId = runId,

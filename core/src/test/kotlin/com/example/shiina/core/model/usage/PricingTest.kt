@@ -47,7 +47,16 @@ class PricingTest {
         assertNull(DeepSeekPriceTable.parse(markdown.lineSequence().filterNot { "off-peak | 3 yuan" in it }.joinToString("\n")))
         assertTrue(DeepSeekPriceTable.isOfficialEndpoint("https://api.deepseek.com/v1/"))
         assertEquals(DeepSeekTariff, Tariffs.forEndpoint("https://api.deepseek.com/v1"))
-        assertNull(Tariffs.forEndpoint("https://api.openai.com/v1"))
+        assertEquals(OpenAiTariff, Tariffs.forEndpoint("https://api.openai.com/v1"))
+        assertEquals(AnthropicTariff, Tariffs.forEndpoint("https://api.anthropic.com"))
+        assertEquals(GeminiTariff, Tariffs.forEndpoint("https://generativelanguage.googleapis.com"))
+        assertEquals(XaiTariff, Tariffs.forEndpoint("https://api.x.ai/v1"))
+        assertEquals(OpenRouterTariff, Tariffs.forEndpoint("https://openrouter.ai/api/v1"))
+        // Relays and lookalike hosts never inherit an official tariff's prices.
+        assertNull(Tariffs.forEndpoint("https://api.openai.com.evil.example/v1"))
+        assertNull(Tariffs.forEndpoint("http://api.openai.com/v1"))
+        assertNull(Tariffs.forEndpoint("https://api.openai.com:8443/v1"))
+        assertNull(Tariffs.forEndpoint("https://relay.example.com/openai/v1"))
         assertFalse(DeepSeekPriceTable.isOfficialEndpoint("https://api.deepseek.com.example.test/v1"))
         assertFalse(DeepSeekPriceTable.isOfficialEndpoint("https://api.deepseek.com/v1?proxy=1"))
     }
