@@ -56,6 +56,8 @@ private val page190 = listOf(
     el190("@e1", "text", "Inbox", listOf(0, 0, 999, 80)),
     el190("@e2", "button", "Send", listOf(800, 900, 990, 990)),
     el190("@e3", "button", "Emoji", listOf(400, 300, 600, 360)),
+    // The composed draft the grant test consents to send ("hi").
+    UiElement("@e4", "field", "hi", 500, 700, listOf(100, 650, 900, 750), null, clickable = true, editable = true, scrollable = false),
 )
 
 private class Events190 : RunSink {
@@ -264,7 +266,14 @@ class SafetyPoliciesEnforcementTest {
             ),
         )
         val m = FakeModel(OBSERVE190, tap190("@e2"), confirm, tap190("@e2"), FINISH190)
-        loop(m, s, policies).run("send hi")
+        val l = AgentLoop(
+            m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
+            approvals = ApprovalSettings.ASK, selfPackage = "com.shiina.self", safetyPolicies = policies,
+        )
+        val run = async { l.run("send hi") }
+        advanceUntilIdle()
+        l.answerConfirmation(true)
+        run.await()
         assertEquals(listOf("@e2"), s.taps)
     }
 

@@ -232,7 +232,15 @@ object FallbackChainBuilder {
         // row reads `now enabled/disabled` for the member it measured.
         val memberPicks: List<Pair<StoredProvider, String>?> =
             group.members.map { resolveMember(it.configId, providers) }
-        val groupKeys = memberPicks.filterNotNull().map { it.first.name to it.second }.toSet()
+        // Composite "provider/model" configIds match their probe even when
+        // no providers list was passed (resolveMember needs the saved row).
+        fun memberKey(i: Int): Pair<String, String>? =
+            memberPicks[i]?.let { it.first.name to it.second }
+                ?: group.members[i].configId.trim().let { id ->
+                    val slash = id.indexOf('/')
+                    if (slash > 0) id.substring(0, slash) to id.substring(slash + 1) else null
+                }
+        val groupKeys = group.members.indices.mapNotNull { memberKey(it) }.toSet()
         val orderedMeasured = suggestOrder(measured, mode)
             .filter { m -> (m.provider.name to m.model) in groupKeys }
         // Take members in suggested order; duplicates of one key drain in
@@ -240,7 +248,7 @@ object FallbackChainBuilder {
         val remainingIdx = group.members.indices.toMutableList()
         val reorderedIdx = orderedMeasured.mapNotNull { m ->
             val idx = remainingIdx.firstOrNull { i ->
-                memberPicks[i]?.let { it.first.name to it.second } == (m.provider.name to m.model)
+                memberKey(i) == (m.provider.name to m.model)
             }
             if (idx != null) { remainingIdx.remove(idx); idx } else null
         }
@@ -249,7 +257,7 @@ object FallbackChainBuilder {
         return group.copy(
             members = allIdx.mapIndexed { index, memberIdx ->
                 val member = group.members[memberIdx]
-                val key = memberPicks[memberIdx]?.let { it.first.name to it.second }
+                val key = memberKey(memberIdx)
                 val m = key?.let { byKey[it] }
                 member.copy(
                     priority = index,
