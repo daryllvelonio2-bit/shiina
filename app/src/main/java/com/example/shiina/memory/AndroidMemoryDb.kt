@@ -2,7 +2,6 @@ package com.example.shiina.memory
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import com.example.shiina.core.learn.memory.MemoryDb
 
 /** The Android framework-SQLite implementation of the core memory db seam.
@@ -10,21 +9,22 @@ import com.example.shiina.core.learn.memory.MemoryDb
  *  directory both backup rule files already exclude — so the plaintext
  *  SQLite store (live records live there; see [MemoryRuntime]) never enters
  *  cloud backup or device transfer. WAL sidecars sit beside it in the same
- *  excluded directory. */
+ *  excluded directory.
+ *
+ *  Opened directly on the absolute file path: `SQLiteOpenHelper` rejects
+ *  any database *name* containing '/' ("File memory/memory.db contains a
+ *  path separator"), which aborted every task at startup. */
 class AndroidMemoryDb(context: Context) : MemoryDb {
     private val app = context.applicationContext
-    private val helper = MemoryHelper(app)
-    private val db: SQLiteDatabase get() = helper.writableDatabase
+    private val dbFile = java.io.File(app.filesDir, "memory/memory.db")
 
-    init {
+    private val db: SQLiteDatabase by lazy {
         // One-time move: the DB used to live at the files root, outside the
         // backup-excluded memory/ directory. Move it (and WAL sidecars) in
-        // before the helper opens it; SQLiteOpenHelper creates the parent
-        // directory for the new path.
+        // before opening; parents are created for the new path.
         val legacy = java.io.File(app.filesDir, "memory.db")
-        val current = java.io.File(app.filesDir, "memory/memory.db")
-        if (legacy.isFile && !current.isFile) {
-            current.parentFile?.mkdirs()
+        if (legacy.isFile && !dbFile.isFile) {
+            dbFile.parentFile?.mkdirs()
             listOf("", "-wal", "-shm", "-journal").forEach { suffix ->
                 val from = java.io.File(app.filesDir, "memory.db$suffix")
                 if (from.isFile) {
@@ -32,6 +32,10 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
                     runCatching { from.renameTo(to) }
                 }
             }
+        }
+        dbFile.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).apply {
+            enableWriteAheadLogging()
         }
     }
 
@@ -81,7 +85,7 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
                     is Boolean -> stmt.bindLong(idx + 1, if (v) 1L else 0L)
                     is Int -> stmt.bindLong(idx + 1, v.toLong())
                     is Long -> stmt.bindLong(idx + 1, v)
-                    is Double -> stmt.bindDouble(idx + 1, v)
+                    is Double -> stmt.bindDouble(idx + 1, v.toDouble())
                     is Float -> stmt.bindDouble(idx + 1, v.toDouble())
                     is ByteArray -> stmt.bindBlob(idx + 1, v)
                     else -> stmt.bindString(idx + 1, v.toString())
@@ -91,13 +95,8 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
         } finally { stmt.close() }
     }
 
-    override fun close() { helper.close() }
-
-    private class MemoryHelper(context: Context) : SQLiteOpenHelper(context, "memory/memory.db", null, 2) {
-        override fun onCreate(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
-        override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
-        override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { }
-        override fun onDowngrade(db: SQLiteDatabase, old: Int, new: Int) { }
+    override fun close() {
+        if (db.isOpen) db.close()
     }
 }
 
