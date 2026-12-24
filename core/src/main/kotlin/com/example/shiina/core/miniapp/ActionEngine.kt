@@ -197,7 +197,7 @@ class ActionEngine(
             }
             ActionKind.update -> {
                 val id = rowId(params)
-                val fields = params.filterKeys { it != "_id" }
+                val fields = params.filterKeys { it != "_id" && it != "id" }
                 if (fields.isEmpty()) reject("bad_params", "nothing to update")
                 val values = fields.mapValues { (col, v) ->
                     val cd = t.columns[col] ?: reject("bad_manifest", "no column \"$col\"")
@@ -227,7 +227,7 @@ class ActionEngine(
     private fun checkParams(params: JsonObject, accepted: Set<String>, idAllowed: Boolean) {
         params.keys.forEach { k ->
             when {
-                k == "_id" && idAllowed -> Unit
+                (k == "_id" || k == "id") && idAllowed -> Unit
                 k in INTERNAL_COLUMNS -> reject("bad_params", "parameter \"$k\" is filled in automatically")
                 k !in accepted -> reject("bad_params", "unknown parameter \"$k\"")
             }
@@ -235,7 +235,7 @@ class ActionEngine(
     }
 
     private fun rowId(params: JsonObject): Long {
-        val v = params["_id"] ?: reject("bad_params", "_id is required")
+        val v = params["_id"] ?: params["id"] ?: reject("bad_params", "_id is required")
         return (v as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
             ?: reject("bad_params", "_id: expected an integer row id")
     }

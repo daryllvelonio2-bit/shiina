@@ -109,11 +109,11 @@ object MiniAppTemplates {
                     actions = mapOf(
                         "add_entry" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "Add an entry", kind = com.example.shiina.core.miniapp.ActionKind.insert,
-                            table = "entries", params = listOf("title", "amount", "note", "whenTs"),
+                            table = "entries", params = listOf("title", "amount", "note", "when_ts"),
                         ),
                         "list_entries" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "List entries", kind = com.example.shiina.core.miniapp.ActionKind.query,
-                            table = "entries", orderBy = "whenTs desc",
+                            table = "entries", orderBy = "when_ts desc",
                         ),
                     ),
                     ui = "ui/index.html",
@@ -192,11 +192,11 @@ object MiniAppTemplates {
                     actions = mapOf(
                         "add_transaction" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "Record a transaction", kind = com.example.shiina.core.miniapp.ActionKind.insert,
-                            table = "transactions", params = listOf("label", "amount", "whenTs"),
+                            table = "transactions", params = listOf("label", "amount", "when_ts"),
                         ),
                         "list_transactions" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "List transactions", kind = com.example.shiina.core.miniapp.ActionKind.query,
-                            table = "transactions", orderBy = "whenTs desc",
+                            table = "transactions", orderBy = "when_ts desc",
                         ),
                     ),
                     ui = "ui/index.html",
@@ -318,7 +318,7 @@ object MiniAppTemplates {
                 "note" to com.example.shiina.core.miniapp.ColumnDecl(
                     type = com.example.shiina.core.miniapp.ColType.text,
                 ),
-                "whenTs" to com.example.shiina.core.miniapp.ColumnDecl(
+                "when_ts" to com.example.shiina.core.miniapp.ColumnDecl(
                     type = com.example.shiina.core.miniapp.ColType.time,
                 ),
             ),
@@ -347,7 +347,7 @@ object MiniAppTemplates {
                 "amount" to com.example.shiina.core.miniapp.ColumnDecl(
                     type = com.example.shiina.core.miniapp.ColType.number, required = true,
                 ),
-                "whenTs" to com.example.shiina.core.miniapp.ColumnDecl(
+                "when_ts" to com.example.shiina.core.miniapp.ColumnDecl(
                     type = com.example.shiina.core.miniapp.ColType.time,
                 ),
             ),
@@ -466,7 +466,7 @@ object MiniAppTemplates {
           var title=document.getElementById('t').value.trim(); if(!title) return;
           var amount=parseFloat(document.getElementById('a').value||'');
           var note=document.getElementById('n').value.trim();
-          var params={title:title,note:note,whenTs:Date.now()};
+          var params={title:title,note:note,when_ts:Date.now()};
           if(!isNaN(amount)) params.amount=amount;
           window.shiina.run("add_entry",params).then(function(){ load(); });
         });
@@ -490,13 +490,13 @@ object MiniAppTemplates {
             var li=document.createElement('li');
             var box=document.createElement('input'); box.type='checkbox'; box.checked=!!r.done;
             box.addEventListener('change',function(){
-              window.shiina.run("set_done",{_id:r._id,done:box.checked}).catch(function(){}).then(load);
+              window.shiina.run("set_done",{"id":r._id,done:box.checked}).catch(function(){}).then(load);
             });
             var span=document.createElement('span'); span.textContent=' '+(r.label||'');
             if(r.done) span.style.textDecoration='line-through';
             var del=document.createElement('button'); del.textContent='Delete'; del.style.marginLeft='8px';
             del.addEventListener('click',function(){
-              window.shiina.run("delete_item",{_id:r._id}).catch(function(){}).then(load);
+              window.shiina.run("delete_item",{"id":r._id}).catch(function(){}).then(load);
             });
             li.appendChild(box); li.appendChild(span); li.appendChild(del); ul.appendChild(li);
           });
@@ -587,7 +587,7 @@ object MiniAppTemplates {
         document.getElementById('add').addEventListener('click',function(){
           var label=document.getElementById('t').value.trim(); if(!label) return;
           var amount=parseFloat(document.getElementById('a').value||'0')||0;
-          window.shiina.run("add_transaction",{label:label,amount:amount,whenTs:Date.now()}).catch(function(){}).then(load);
+          window.shiina.run("add_transaction",{label:label,amount:amount,when_ts:Date.now()}).catch(function(){}).then(load);
         });
         load();
         """.trimIndent(),
