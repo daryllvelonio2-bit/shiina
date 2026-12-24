@@ -448,13 +448,21 @@ class WebPortImpl(private val store: BrowserStore) :
             val tab = currentTabOrNull()
                 ?: return PageText("", "", "", emptyList(), emptyList(), false, null)
             checkCrashed(tab)
-            return readTab(tab, req.maxChars, req.offset, req.lazy, unfold = req.unfold)
+            return readTab(tab, req.maxChars, req.offset, req.offset, req.lazy, unfold = req.unfold)
         }
         // Background read in a temporary tab that never becomes current.
         val bgUrl = req.url ?: return readPage(req.maxChars, req.offset, req.lazy)
         val tab = store.newBackgroundTab(bgUrl) // throws when the cap is hit
         try {
             val wv = onMain { currentWebView(tab) }
+            // IMP-119: same arming as navigate() — mark loading + arm the
+            // waiter BEFORE loadUrl, so a fast finish cannot slip past
+            // awaitLoadFinished (which would otherwise see not-loading
+            // from a stale tab and read a half-loaded page).
+            onMain {
+                tab.setLoading(true)
+                loadWaiters.getOrPut(tab.id) { mutableListOf() }
+            }
             onMain { wv.loadUrl(bgUrl) }
             awaitLoadFinished(tab, NAV_TIMEOUT_MS)
             checkCrashed(tab)
@@ -465,7 +473,7 @@ class WebPortImpl(private val store: BrowserStore) :
                     nextOffset = null, netError = tab.lastNetError,
                 )
             }
-            return readTab(tab, req.maxChars, req.offset, req.lazy, unfold = req.unfold, background = true)
+            return readTab(tab, req.maxChars, req.offset, req.offset, req.lazy, unfold = req.unfold, background = true)
         } finally {
             store.closeTab(tab.id)
         }
@@ -475,6 +483,7 @@ class WebPortImpl(private val store: BrowserStore) :
         tab: BrowserTab,
         maxChars: Int,
         offset: Int,
+        blockOffset: Int,
         scrollLazy: Boolean,
         unfold: Boolean,
         background: Boolean = false,
