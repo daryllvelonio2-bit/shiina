@@ -2,6 +2,7 @@ package com.example.shiina.keepalive
 
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -18,10 +19,11 @@ import kotlin.coroutines.resume
  *
  * The wake-up source is [DeviceStateWatcher.onStateChanged], the
  * existing process-wide watcher started at app startup
- * (`ShiinaApplication` deferred block). Waiters chain onto whatever
- * handler was installed before them, so an existing consumer keeps
- * receiving events; if the watcher has not been started yet it is
- * started here (idempotent) and the previous handler is preserved.
+ * (`ShiinaApplication` deferred block). Concurrent waiters share a
+ * single dispatcher installed over whatever handler preceded the
+ * first waiter, so an existing consumer keeps receiving events; the
+ * dispatcher is removed again when the last waiter leaves, and if the
+ * watcher has not been started yet it is started here (idempotent).
  *
  * Race safety: the live lock state is re-checked before suspending
  * and after every wake, so an unlock that landed between the check
@@ -53,45 +55,106 @@ object KeyguardWait {
 
     /**
      * One suspension that resumes on the next `USER_PRESENT` wake-up.
-     * The handler chains to whatever was installed before this waiter
-     * and is removed again on cancellation or wake, so concurrent
-     * waiters and any pre-existing consumer keep working.
+     * Concurrent waiters share one installed dispatcher (see
+     * [installDispatcher]): each waiter registers its continuation in
+     * [waiters] and the dispatcher resumes and drops exactly the
+     * registrations it wakes, so a waiter finishing out of order only
+     * ever removes itself — the handler installed before the first
+     * waiter (the pre-existing consumer) is restored only when the
+     * last waiter leaves, never a finished waiter's stale chain.
+     *
+     * Registration order matters for the cancellation path:
+     * [CancellableContinuation.invokeOnCancellation] is registered
+     * only after the waiter is added, so a cancellation racing the
+     * registration cannot be missed — cancellation disposes the
+     * suspension and [removeWaiter] then drops the registration.
      */
     private suspend fun awaitNextUnlock(app: Context) {
         // Start the watcher if startup has not reached it yet; the
         // registration is idempotent and the previous handler is
-        // preserved by the chaining below.
+        // preserved by the dispatcher install below.
         runCatching { DeviceStateWatcher.start(app) }
         suspendCancellableCoroutine<Unit> { continuation ->
-            val previous = DeviceStateWatcher.onStateChanged
-            lateinit var chained: (DeviceStateWatcher.State, String?) -> Unit
-            chained = { state, action ->
-                // Preserve any handler installed before this waiter.
-                previous?.invoke(state, action)
-                if (isUnlockWakeAction(action) && continuation.isActive) {
-                    if (DeviceStateWatcher.onStateChanged === chained) {
-                        DeviceStateWatcher.onStateChanged = previous
-                    }
-                    continuation.resume(Unit)
-                }
-            }
-            DeviceStateWatcher.onStateChanged = chained
+            installDispatcher()
+            synchronized(lock) { waiters.add(continuation) }
+            continuation.invokeOnCancellation { removeWaiter(continuation) }
             // Close the race: an unlock that landed between the caller's
             // live check and this subscription would otherwise wait for
             // the next USER_PRESENT. Re-check now that we are subscribed;
-            // if already unlocked, wake at once (still via the chain
-            // restore, so no handler leaks).
+            // if already unlocked, wake at once (still removing only
+            // this registration, so no other waiter is disturbed).
             if (continuation.isActive && DeviceStateWatcher.readState(app).let { !it.keyguardLocked && !it.deviceLocked }) {
-                if (DeviceStateWatcher.onStateChanged === chained) {
-                    DeviceStateWatcher.onStateChanged = previous
-                }
+                removeWaiter(continuation)
                 continuation.resume(Unit)
-                return@suspendCancellableCoroutine
             }
-            continuation.invokeOnCancellation {
-                if (DeviceStateWatcher.onStateChanged === chained) {
-                    DeviceStateWatcher.onStateChanged = previous
+        }
+    }
+
+    /** Guards [waiters], [dispatcherInstalled] and [previousHandler]. */
+    private val lock = Any()
+
+    /** Live waiter continuations, in registration order. Guarded by [lock]. */
+    private val waiters = mutableListOf<CancellableContinuation<Unit>>()
+
+    /** Handler captured when the dispatcher was installed. Guarded by [lock]. */
+    private var previousHandler: ((DeviceStateWatcher.State, String?) -> Unit)? = null
+
+    /** True while [dispatcher] is the installed [DeviceStateWatcher.onStateChanged]. Guarded by [lock]. */
+    private var dispatcherInstalled = false
+
+    /**
+     * The single shared handler installed while any waiter is
+     * suspended. Forwards every event to the handler captured at
+     * install time (the pre-existing consumer), then — on an unlock
+     * wake — resumes every still-active waiter and clears the
+     * registry. Resuming outside [lock] avoids re-entrant
+     * registration from resumed coroutines while the lock is held.
+     */
+    private val dispatcher: (DeviceStateWatcher.State, String?) -> Unit = { state, action ->
+        val previous = synchronized(lock) { previousHandler }
+        previous?.invoke(state, action)
+        if (isUnlockWakeAction(action)) {
+            val woken = synchronized(lock) {
+                val active = waiters.filter { it.isActive }
+                waiters.clear()
+                active
+            }
+            if (woken.isNotEmpty()) {
+                woken.forEach { it.resume(Unit) }
+            }
+        }
+    }
+
+    /**
+     * Installs [dispatcher] as the device-state handler the first
+     * time a suspension starts, capturing whatever handler preceded
+     * it. Later concurrent waiters reuse the installed dispatcher, so
+     * the chain never grows per waiter.
+     */
+    private fun installDispatcher() {
+        synchronized(lock) {
+            if (dispatcherInstalled) return
+            previousHandler = DeviceStateWatcher.onStateChanged
+            DeviceStateWatcher.onStateChanged = dispatcher
+            dispatcherInstalled = true
+        }
+    }
+
+    /**
+     * Drops [continuation]'s registration; when the last waiter
+     * leaves, restores the handler captured at install time — but
+     * only if the dispatcher is still the installed handler, so a
+     * handler installed over it meanwhile is never clobbered.
+     */
+    private fun removeWaiter(continuation: CancellableContinuation<Unit>) {
+        synchronized(lock) {
+            waiters.remove(continuation)
+            if (waiters.isEmpty() && dispatcherInstalled) {
+                if (DeviceStateWatcher.onStateChanged === dispatcher) {
+                    DeviceStateWatcher.onStateChanged = previousHandler
                 }
+                previousHandler = null
+                dispatcherInstalled = false
             }
         }
     }
