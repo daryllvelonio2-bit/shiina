@@ -147,6 +147,7 @@ import com.example.shiina.core.theme.Appearance
 import com.example.shiina.core.theme.AppearanceMode
 import com.example.shiina.core.theme.BackgroundKind
 import com.example.shiina.ui.theme.AppBackground
+import com.example.shiina.ui.theme.GlassBackdropSource
 import com.example.shiina.ui.theme.GradientBackground
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaAccent

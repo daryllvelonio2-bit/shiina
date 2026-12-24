@@ -343,7 +343,7 @@ private fun highlighted(annotated: AnnotatedString, query: String?, fill: Color)
         for (range in ranges) {
             addStyle(SpanStyle(background = fill), range.first, range.last + 1)
         }
-        for (annotation in annotated.stringAnnotations) {
+        for (annotation in annotated.getStringAnnotations(0, annotated.length)) {
             addStringAnnotation(annotation.tag, annotation.item, annotation.start, annotation.end)
         }
     }

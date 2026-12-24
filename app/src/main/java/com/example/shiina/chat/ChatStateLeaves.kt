@@ -45,6 +45,15 @@ internal class TaskSession(
      * after a switch) — instead of being lost with the open chat's state.
      */
     val altOriginTurnIndex: Int = -1,
+    /**
+     * IMP-165: stored-turn index of this send's pending STATUS user row,
+     * or -1 when the send carried no pending row. Task finishes merge
+     * their report turn into this row (instead of appending a second
+     * REPORT turn), so an edit/regenerate branch stays one stored turn
+     * — exactly like the desk path's persistCompletion — and the
+     * `< n/m >` group hides/shows the pair as a unit.
+     */
+    val altPendingTurnIndex: Int = -1,
 ) {
     var runner: ChatLoopRunner? = null
     /**
