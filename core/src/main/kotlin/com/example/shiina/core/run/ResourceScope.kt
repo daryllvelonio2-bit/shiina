@@ -45,7 +45,11 @@ class ResourceScope {
      */
     fun onClose(release: suspend () -> Unit) {
         val owned = synchronized(lock) { if (!closed) entries += Entry(kotlin.coroutines.EmptyCoroutineContext) { release() }; !closed }
-        if (!owned) release()
+        // Late registration (scope already closing): run now, blocking.
+        // close() drains registered entries under NonCancellable; a late
+        // callback can only run here, and onClose callers are teardown
+        // paths where a bounded block beats a leaked resource.
+        if (!owned) kotlinx.coroutines.runBlocking { release() }
     }
 
     /** Releases everything in reverse registration order; one failure does not affect the rest, and the first error is thrown afterwards. Not interrupted by cancellation. */
