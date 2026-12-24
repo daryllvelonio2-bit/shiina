@@ -38,7 +38,6 @@ import com.example.shiina.core.screen.uistate.UiWindowTree
 import com.example.shiina.core.screen.uistate.Verification
 import com.example.shiina.core.screen.uistate.WheelOutcome
 import com.example.shiina.core.screen.uistate.normalize
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -362,34 +361,26 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         }
     }
 
-    override suspend fun screenshotPng(): ByteArray? =
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) null
-        else withContext(Dispatchers.Main) {
-            val svc = service() ?: return@withContext null
-            val deferred = CompletableDeferred<ByteArray?>()
-            svc.takeScreenshot(
-                android.view.Display.DEFAULT_DISPLAY,
-                svc.mainExecutor,
-                object : AccessibilityService.TakeScreenshotCallback {
-                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                        runCatching {
-                            val buffer = result.hardwareBuffer
-                            val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                            buffer.close()
-                            if (bitmap == null) null else ByteArrayOutputStream().use { out ->
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                                out.toByteArray()
-                            }
-                        }.onSuccess { deferred.complete(it) }.onFailure { deferred.complete(null) }
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        deferred.complete(null)
-                    }
-                },
-            )
-            withTimeoutOrNull(6_000) { deferred.await() }
+    // IMP-025: delegate to ScreenAccessibility.takeMainScreenshot(), which
+    // hands back a safe ARGB_8888 copy (the HARDWARE source is recycled
+    // there) and handles the 1s screenshot interval. PNG compression is
+    // the expensive part (100-400ms), so it runs on Dispatchers.Default,
+    // never on Main; the caller-owned bitmap is always recycled.
+    override suspend fun screenshotPng(): ByteArray? {
+        val svc = service() ?: return null
+        val shot = svc.takeMainScreenshot()
+        if (shot !is ScreenAccessibility.MainShot.Ok) return null
+        val bitmap = shot.bitmap
+        return try {
+            withContext(Dispatchers.Default) {
+                val out = ByteArrayOutputStream()
+                val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                if (ok) out.toByteArray() else null
+            }
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
+    }
 
     // ------------------------------------------------------------------ act
 

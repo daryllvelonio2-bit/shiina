@@ -900,7 +900,7 @@ private fun HtmlViewer(file: File) {
     // during the async HTML read no longer removes/recreates (and destroys)
     // the AndroidView mid-load.
     val webViewHolder = remember(file.absolutePath) { WebViewHolder() }
-    val webView: WebView? get() = webViewHolder.value
+    fun webView(): WebView? = webViewHolder.value
     var count by remember(file.absolutePath) { mutableIntStateOf(0) }
     var stepped by remember(file.absolutePath) { mutableIntStateOf(0) }
     // Real count/active match from the WebView itself (same plumbing as the
@@ -921,7 +921,7 @@ private fun HtmlViewer(file: File) {
             ?.let { (bytes, _, _) -> bytes.toString(Charsets.UTF_8) }
     }
     LaunchedEffect(query, file.absolutePath) {
-        val wv = webView ?: return@LaunchedEffect
+        val wv = webView() ?: return@LaunchedEffect
         if (query.isEmpty()) {
             count = 0
             stepped = 0
@@ -936,7 +936,7 @@ private fun HtmlViewer(file: File) {
             onQuery = { query = it; count = 0; stepped = 0 },
             countLabel = if (query.isEmpty()) "" else "${if (count == 0) 0 else stepped.coerceIn(1, count)} of $count",
             onPrev = {
-                webView?.let { wv ->
+                webView()?.let { wv ->
                     if (count > 0) {
                         stepped = if (stepped <= 1) count else stepped - 1
                         runCatching { wv.findNext(false) }
@@ -944,7 +944,7 @@ private fun HtmlViewer(file: File) {
                 }
             },
             onNext = {
-                webView?.let { wv ->
+                webView()?.let { wv ->
                     if (count > 0) {
                         stepped = if (stepped >= count) 1 else stepped + 1
                         runCatching { wv.findNext(true) }

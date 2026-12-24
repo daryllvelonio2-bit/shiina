@@ -95,6 +95,19 @@ class VirtualDisplayHost private constructor(context: Context) {
     @Volatile private var latestGeneration: Long = 0L
     @Volatile private var encodedGeneration: Long = -1L
 
+    // IMP-027 follow-up: superseded bitmaps are retired, not recycled in
+    // place. Compose reads _previewBitmap on the main thread, so recycling
+    // the predecessor in the same pump tick that swaps the preview can draw
+    // a recycled bitmap; retired bitmaps are recycled after a short grace
+    // delay, and only once they are no longer the latest bitmap, the
+    // published preview, or pinned by an in-flight lazy encode (see
+    // encodeLatestIfNeeded). Guarded by frameLock.
+    private val retiredBitmaps = mutableListOf<Bitmap>()
+    private var retireScheduled = false
+    // Set (not a single slot): concurrent awaitFrame() encodes can pin
+    // different generations at once.
+    private val pinnedBitmaps = mutableSetOf<Bitmap>()
+
     /** Why Shiina's screen is not up; null while it is fine or running. */
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -157,6 +170,14 @@ class VirtualDisplayHost private constructor(context: Context) {
     fun attachViewer() {
         activeViewers.incrementAndGet()
         lastFrameAt = 0L
+        // IMP-027: publish the retained bitmap immediately. The pump only
+        // publishes to _previewBitmap when a viewer is attached, so a frame
+        // decoded while no viewer was open (or before detachViewer cleared
+        // the preview) would otherwise leave a freshly opened panel blank
+        // on a static screen until the next buffer arrived.
+        synchronized(frameLock) {
+            latestBitmap?.takeIf { !it.isRecycled }?.let { _previewBitmap.value = it }
+        }
     }
 
     /** Release a live viewer previously added with [attachViewer]. */
@@ -323,6 +344,10 @@ class VirtualDisplayHost private constructor(context: Context) {
             // IMP-027: also drop the retained bitmap so the next
             // awaitFrame() cannot resurrect the closed app's frame.
             clearLatestFrameLocked()
+            // IMP-027: the retired bitmap is no longer the published
+            // preview either, so the grace drain can recycle it instead
+            // of redrawing the closed app from _previewBitmap.
+            _previewBitmap.value = null
             AgentScreenLog.record("idle_frame_drop", "nothing open (top=null); dropped cached frame of the closed app")
             noteActivity()
             return
@@ -376,9 +401,9 @@ class VirtualDisplayHost private constructor(context: Context) {
                         // encode; only publish a preview bitmap when a viewer
                         // is attached (same gate as before). No PNG/JPEG work
                         // on the pump thread. The superseded bitmap is
-                        // recycled after the _previewBitmap swap below (or
-                        // immediately when no viewer ever published it), so
-                        // Compose never draws a recycled bitmap.
+                        // retired (recycled after a grace delay) rather than
+                        // recycled inline, so Compose never draws a bitmap
+                        // recycled in the same tick that swapped it out.
                         val superseded = synchronized(frameLock) {
                             val prev = latestBitmap
                             latestBitmap = bmp
@@ -392,13 +417,13 @@ class VirtualDisplayHost private constructor(context: Context) {
                             prev
                         }
                         if (activeViewers.get() > 0) {
-                            // Publish first, then recycle the predecessor:
-                            // _previewBitmap now holds bmp, so Compose reads
-                            // the new bitmap; the old one is no longer drawn.
+                            // Publish first; the predecessor is recycled only
+                            // after the grace delay below, by which time
+                            // Compose has dropped the old draw.
                             _previewBitmap.value = bmp
                         }
-                        if (superseded != null && superseded !== bmp && !superseded.isRecycled) {
-                            runCatching { superseded.recycle() }
+                        if (superseded != null && superseded !== bmp) {
+                            retireBitmap(superseded)
                         }
                     }
                 } finally {
@@ -487,8 +512,10 @@ class VirtualDisplayHost private constructor(context: Context) {
             delay(20L)
         }
         // Encode (or reuse) the newest retained bitmap off the pump thread.
-        // One retry covers the race where the pump superseded/recycled the
-        // bitmap awaitFrame picked: the second pass encodes the newest.
+        // One retry covers the race where the pump superseded the bitmap
+        // awaitFrame picked: the second pass encodes the newest. encode
+        // pins its bitmap under frameLock, so the pump's retire path never
+        // recycles it mid-compress.
         var result = withContext(Dispatchers.Default) { encodeLatestIfNeeded() }
         if (result == null && synchronized(frameLock) { latestBitmap != null }) {
             result = withContext(Dispatchers.Default) { encodeLatestIfNeeded() }
@@ -508,11 +535,12 @@ class VirtualDisplayHost private constructor(context: Context) {
     /**
      * Materialize [_frames] for the newest retained bitmap, reusing the
      * previous encode when the generation is unchanged. Runs on
-     * [Dispatchers.Default] from [awaitFrame]; the bitmap is read under
-     * [frameLock] and compressed outside it so a pump publish/recycle never
-     * blocks on compression. If the bitmap was superseded (and recycled)
-     * mid-encode, the encode fails fast and the caller retries once with
-     * the newest bitmap via [_frames] being null.
+     * [Dispatchers.Default] from [awaitFrame]; the bitmap is pinned under
+     * [frameLock] for the duration of the compress so the pump's retire
+     * path can never recycle it mid-encode (it re-checks the pin after the
+     * grace delay). The pin is released in a finally, including when a
+     * newer generation superseded this one, in which case the encoded
+     * bytes are returned to the caller but not cached/published.
      */
     private fun encodeLatestIfNeeded(): ByteArray? {
         val (bmp, jpeg, gen) = synchronized(frameLock) {
@@ -521,31 +549,98 @@ class VirtualDisplayHost private constructor(context: Context) {
                 return cached
             }
             val b = latestBitmap ?: return null
+            // Pin under the lock: retireBitmap() re-checks this before
+            // recycling, and clearLatestFrameLocked() only retires.
+            pinnedBitmaps += b
             Triple(b, latestBitmapIsJpeg, latestGeneration)
         }
-        if (bmp.isRecycled) return null
-        val bytes = compressBitmap(bmp, jpeg = jpeg) ?: return null
-        synchronized(frameLock) {
-            // Only cache/publish when this generation is still the newest;
-            // a newer pump frame already superseded it.
-            if (latestGeneration == gen && latestBitmap === bmp) {
-                latestEncoded = bytes
-                encodedGeneration = gen
-                _frames.value = bytes
+        try {
+            if (bmp.isRecycled) return null
+            val bytes = compressBitmap(bmp, jpeg = jpeg) ?: return null
+            synchronized(frameLock) {
+                // Only cache/publish when this generation is still the newest;
+                // a newer pump frame already superseded it.
+                if (latestGeneration == gen && latestBitmap === bmp) {
+                    latestEncoded = bytes
+                    encodedGeneration = gen
+                    _frames.value = bytes
+                }
+            }
+            return bytes
+        } finally {
+            synchronized(frameLock) {
+                pinnedBitmaps -= bmp
             }
         }
-        return bytes
     }
 
-    /** Drop the retained bitmap/encode; recycles the bitmap. Caller need not hold [frameLock]. */
-    private fun clearLatestFrameLocked() {
+    /**
+     * Recycle a superseded bitmap after [PREVIEW_RECYCLE_GRACE_MS], once it
+     * is confirmed dead: not the latest bitmap, not the published preview,
+     * and not pinned by an in-flight [encodeLatestIfNeeded]. A bitmap still
+     * referenced at the check (e.g. it became latest again via
+     * [attachViewer]) is kept in the list and re-checked on the next drain;
+     * [clearLatestFrameLocked] drops the whole list on teardown.
+     */
+    private fun retireBitmap(bitmap: Bitmap) {
         synchronized(frameLock) {
-            val prev = latestBitmap
+            if (bitmap.isRecycled) return
+            retiredBitmaps += bitmap
+            if (retireScheduled) return
+            retireScheduled = true
+        }
+        idleScope.launch {
+            delay(PREVIEW_RECYCLE_GRACE_MS)
+            drainRetiredBitmaps()
+        }
+    }
+
+    private fun drainRetiredBitmaps() {
+        var reschedule = false
+        synchronized(frameLock) {
+            retireScheduled = false
+            val preview = _previewBitmap.value
+            val stillHeld = mutableListOf<Bitmap>()
+            for (b in retiredBitmaps) {
+                if (b.isRecycled) continue
+                if (b === latestBitmap || b === preview || b in pinnedBitmaps) {
+                    stillHeld += b
+                } else {
+                    // Re-checks above ran under frameLock, so no pump publish
+                    // or encode pin can have claimed this bitmap since.
+                    runCatching { b.recycle() }
+                }
+            }
+            retiredBitmaps.clear()
+            retiredBitmaps += stillHeld
+            // Launch outside the lock below: holding frameLock while
+            // starting the next drain could stall the pump on dispatch.
+            reschedule = stillHeld.isNotEmpty()
+            if (reschedule) retireScheduled = true
+        }
+        if (reschedule) {
+            idleScope.launch {
+                delay(PREVIEW_RECYCLE_GRACE_MS)
+                drainRetiredBitmaps()
+            }
+        }
+    }
+
+    /**
+     * Drop the retained bitmap/encode. The bitmap is retired (not recycled
+     * inline) for the same reason as [retireBitmap]: _previewBitmap may
+     * still point at it and Compose may be mid-draw. Callers that also
+     * clear _previewBitmap reschedule the drain via [retireBitmap].
+     */
+    private fun clearLatestFrameLocked() {
+        val prev = synchronized(frameLock) {
+            val p = latestBitmap
             latestBitmap = null
             latestEncoded = null
             encodedGeneration = -1L
-            if (prev != null && !prev.isRecycled) runCatching { prev.recycle() }
+            p
         }
+        if (prev != null && !prev.isRecycled) retireBitmap(prev)
     }
 
     // ---------------------------------------------------------------- control
@@ -838,7 +933,10 @@ class VirtualDisplayHost private constructor(context: Context) {
             reader = null
             _displayId.value = -1
             _frames.value = null
-            // IMP-027: recycled retained bitmap; new display starts clean.
+            // IMP-027: retired retained bitmap; new display starts clean.
+            // _previewBitmap is cleared so the grace drain can recycle it
+            // rather than holding the dead display's frame as the preview.
+            _previewBitmap.value = null
             clearLatestFrameLocked()
             AgentScreenLog.record("display_drop", "display $staleId gone on helper; dropped cached id (next ensureDisplay rebuilds)")
         }
@@ -880,7 +978,10 @@ class VirtualDisplayHost private constructor(context: Context) {
         reader = null
         _displayId.value = -1
         _frames.value = null
-        // IMP-027: recycled retained bitmap; rebuild starts clean.
+        // IMP-027: retired retained bitmap; rebuild starts clean.
+        // _previewBitmap is cleared (see dropStaleDisplay) so the grace
+        // drain can recycle the dead display's frame.
+        _previewBitmap.value = null
         clearLatestFrameLocked()
         missedAt = 0L
         AgentScreenLog.record("display_recreate", "display $staleId dead; rebuilding on next ensure")
@@ -1024,6 +1125,14 @@ class VirtualDisplayHost private constructor(context: Context) {
 
         /** In the background, stop encoding after this long with no frame read (buffers still drain). */
         private const val BACKGROUND_IDLE_MS = 20_000L
+
+        /**
+         * IMP-027: grace before a superseded preview bitmap is recycled.
+         * Long enough for Compose (main thread) to drop the previous draw
+         * after the pump swaps _previewBitmap; short enough that a 10 fps
+         * pump retains at most a couple of retired frames.
+         */
+        private const val PREVIEW_RECYCLE_GRACE_MS = 300L
 
         /** No activity on Shiina's screen for this long closes the app left open on it. */
         private const val IDLE_CLOSE_MS = 5 * 60_000L
