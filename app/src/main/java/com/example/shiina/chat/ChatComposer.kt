@@ -197,6 +197,7 @@ fun DockedComposer(
     // hold-started recognizer would listen forever) — tell the user to
     // hold the mic again.
     var micGrantedNote by remember { mutableStateOf(false) }
+    var handsFreePermissionTick by remember { mutableStateOf(0) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             state.holding = false
@@ -204,6 +205,108 @@ fun DockedComposer(
         } else {
             state.holding = false
             micGrantedNote = true
+            handsFreePermissionTick++
+        }
+    }
+    // IMP-177: hands-free dictation in the composer. When an offline voice
+    // pack is enabled, the streaming VAD capture (Silero when a model file
+    // exists, honest energy detection otherwise) endpoints speech and the
+    // pack transcribes it; without a pack the system recognizer listens
+    // continuously and its endpointed finals land in the draft. Speech start
+    // while TTS plays interrupts the reply (barge-in).
+    val handsFreePack = remember(context, state.handsFree) {
+        runCatching { com.example.shiina.voice.VoicePacksStore.enabledPackName(context) }.getOrNull()
+    }
+    val handsFreeCapture = remember { com.example.shiina.voice.StreamingVadCapture() }
+    val handsFreeState by handsFreeCapture.state.collectAsState()
+    var handsFreeStatus by remember { mutableStateOf<String?>(null) }
+    var handsFreeOwnsRecognizer by remember { mutableStateOf(false) }
+    var handsFreeLastSeq by remember { mutableStateOf(-1) }
+    DisposableEffect(handsFreeCapture) {
+        onDispose { handsFreeCapture.close() }
+    }
+    DisposableEffect(voice, handsFreePack) {
+        voice.onSpeechStart = {
+            if (state.handsFree && handsFreePack == null &&
+                com.example.shiina.voice.VoicePrefs.getBargeIn(context)
+            ) {
+                if (state.bargeIn()) handsFreeStatus = "Interrupted — listening to you."
+            }
+        }
+        onDispose { voice.onSpeechStart = null }
+    }
+    LaunchedEffect(state.handsFree, handsFreePack, handsFreePermissionTick) {
+        if (!state.handsFree) {
+            handsFreeCapture.stop()
+            if (handsFreeOwnsRecognizer) {
+                voice.cancel()
+                handsFreeOwnsRecognizer = false
+            }
+            handsFreeStatus = null
+            return@LaunchedEffect
+        }
+        if (voice.needsPermission()) {
+            handsFreeStatus = "Microphone permission is off — allow it to use hands-free dictation."
+            return@LaunchedEffect
+        }
+        if (handsFreePack != null) {
+            if (handsFreeOwnsRecognizer) {
+                voice.cancel()
+                handsFreeOwnsRecognizer = false
+            }
+            val availability = com.example.shiina.voice.SileroVadLocator.availability(context)
+            val model = (availability as? com.example.shiina.voice.VadAvailability.Silero)?.modelFile
+            val started = handsFreeCapture.start(context, sileroModel = model)
+            handsFreeStatus = when {
+                !started -> handsFreeCapture.state.value.note ?: "Hands-free could not start the microphone."
+                availability is com.example.shiina.voice.VadAvailability.Silero ->
+                    "Hands-free on (Silero) — speak; pause to end a turn."
+                else -> "Hands-free on (energy detection) — speak; pause to end a turn."
+            }
+        } else {
+            handsFreeCapture.stop()
+            voice.cancel()
+            handsFreeStatus = "Hands-free on (system recognizer) — speak; pause to end a turn."
+            handsFreeOwnsRecognizer = true
+        }
+    }
+    LaunchedEffect(
+        state.handsFree, handsFreePack, handsFreePermissionTick,
+        voiceState.listening, voiceState.finalText,
+    ) {
+        if (!state.handsFree || handsFreePack != null) return@LaunchedEffect
+        if (voiceState.listening) return@LaunchedEffect
+        if (voice.needsPermission()) return@LaunchedEffect
+        val text = voiceState.finalText.trim()
+        if (text.isNotBlank()) {
+            state.appendDictation(text)
+            handsFreeStatus = "Heard: $text"
+        }
+        handsFreeOwnsRecognizer = true
+        voice.start()
+    }
+    LaunchedEffect(state.handsFree, handsFreePack, handsFreeState.inSpeech, handsFreeState.level) {
+        if (!state.handsFree || handsFreePack == null) return@LaunchedEffect
+        if (handsFreeState.inSpeech && state.readAloud.speaking.value &&
+            com.example.shiina.voice.VoicePrefs.getBargeIn(context)
+        ) {
+            if (state.bargeIn()) handsFreeStatus = "Interrupted — listening to you."
+        }
+    }
+    LaunchedEffect(state.handsFree, handsFreePack, handsFreeState.utteranceSeq) {
+        if (!state.handsFree || handsFreePack == null) return@LaunchedEffect
+        if (handsFreeState.utteranceSeq < 0 || handsFreeState.utteranceSeq == handsFreeLastSeq) {
+            return@LaunchedEffect
+        }
+        handsFreeLastSeq = handsFreeState.utteranceSeq
+        val pcm = handsFreeCapture.utterancePcm
+        if (pcm.isEmpty()) return@LaunchedEffect
+        val text = withContext(Dispatchers.IO) {
+            runCatching { com.example.shiina.voice.transcribeEnabledPack(context, pcm) }.getOrNull()
+        }?.trim()
+        if (!text.isNullOrBlank()) {
+            state.appendDictation(text)
+            handsFreeStatus = "Heard: $text"
         }
     }
     Column(
@@ -288,6 +391,41 @@ fun DockedComposer(
         }
         if (micGrantedNote) {
             ComposerNote("Microphone enabled — hold the mic to talk") { micGrantedNote = false }
+        }
+        if (state.handsFree) {
+            Surface(
+                color = c.fill, shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        handsFreeStatus ?: "Hands-free on — speak; pause to end a turn.",
+                        style = ShiinaType.Hint, color = c.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (voice.needsPermission()) {
+                        Text(
+                            "Allow", style = ShiinaType.Caption, color = c.accent,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Text(
+                        "Stop", style = ShiinaType.Caption, color = c.bad,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                state.setHandsFree(false)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
         }
         AnimatedVisibility(state.holding) {
             ListeningCard(state, voiceState, voice)
@@ -1180,7 +1318,11 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         dragY = 0f
-                        if (currentVoice.needsPermission()) {
+                        if (currentState.handsFree) {
+                            // IMP-177: hands-free already owns the microphone;
+                            // hold-to-talk is off until the mode is stopped.
+                            started = false
+                        } else if (currentVoice.needsPermission()) {
                             currentRequest()
                         } else {
                             currentState.holding = true
@@ -1506,6 +1648,16 @@ fun PlusSheet(
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
                     PlusRowImage(ShiinaIcons.Star, "Prompt templates", templatesLabel167) { showTemplates167 = true }
+                    PlusRowImage(
+                        ShiinaIcons.Waveform,
+                        "Hands-free dictation",
+                        when {
+                            !state.handsFree -> "Off"
+                            com.example.shiina.voice.SileroVadLocator.availability(context) is
+                                com.example.shiina.voice.VadAvailability.Silero -> "On (Silero)"
+                            else -> "On (energy detection)"
+                        },
+                    ) { state.setHandsFree(!state.handsFree) }
                 }
             }
             Spacer(Modifier.height(24.dp))

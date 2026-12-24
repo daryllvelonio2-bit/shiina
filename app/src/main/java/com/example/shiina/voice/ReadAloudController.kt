@@ -92,21 +92,49 @@ class ReadAloudController(context: Context) {
     }
 
     /**
+     * IMP-178: speak a settled reply in a voice call even when the
+     * chat-wide "Read every answer aloud" preference is off. The call
+     * screen asked explicitly; barge-in ([stop]) halts it at once. This
+     * is the non-streaming twin of [speakStreaming] for hosts without a
+     * streaming path — the call never waits for tokens when it already
+     * has the settled reply, and never stays silent when the user is
+     * in a spoken call.
+     */
+    fun speakCall(text: String) {
+        if (text.isBlank()) return
+        stop()
+        val model = readAloudModel(appContext)
+        if (model != null) {
+            _error.value = null
+            reading = scope.launch {
+                player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
+                    ?.let { _error.value = it }
+            }
+            return
+        }
+        speakOnEngine(text)
+    }
+
+    /**
      * IMP-178: segmented streaming TTS for duplex calls. Deltas are cut
      * with [SentenceSplitter] as they arrive (the host streams LLM tokens
      * here), each finished segment is spoken immediately, and [finish]
-     * flushes the tail. On the provider path segments queue through
-     * [ReadAloudPlayer] look-ahead; on the system path each segment is
-     * queued behind the previous one (QUEUE_ADD via [TtsEngine.speakQueued])
-     * instead of flushing, so sentence-by-sentence latency stays low and
-     * nothing is cut off. [stop] (barge-in) halts playback at once.
+     * flushes the tail. On the provider path segments queue through a
+     * single look-ahead [ReadAloudPlayer] job (see [streamQueue]) so a
+     * mid-reply segment never restarts or cuts the one already playing.
+     * On the system path each segment is queued behind the previous one
+     * (QUEUE_ADD via [TtsEngine.speakQueued]) instead of flushing, so
+     * sentence-by-sentence latency stays low and nothing is cut off.
+     * [stop] (barge-in) halts playback at once.
      *
      * Returns false when read-aloud is off (callers then just show text).
      */
     fun speakStreaming(delta: String): Boolean {
         if (!enabled() && !streamForced) return false
         if (delta.isEmpty()) return true
-        val splitter = streamSplitter ?: SentenceSplitter().also { streamSplitter = it }
+        val splitter = synchronized(streamLock) {
+            streamSplitter ?: SentenceSplitter().also { streamSplitter = it }
+        }
         val pieces = splitter.push(delta)
         for (piece in pieces) speakSegment(piece)
         return true
@@ -114,20 +142,37 @@ class ReadAloudController(context: Context) {
 
     /** Flush the streaming buffer's tail segment (IMP-178). */
     fun finishStreaming() {
-        val splitter = streamSplitter ?: return
-        streamSplitter = null
-        splitter.flush()?.let { speakSegment(it) }
+        val tail = synchronized(streamLock) {
+            val splitter = streamSplitter
+            streamSplitter = null
+            splitter?.flush()
+        }
+        if (!tail.isNullOrBlank()) speakSegment(tail)
     }
 
-    /** Drop streaming state without speaking the tail (barge-in cancel). */
+    /**
+     * Drop streaming state without speaking the tail (barge-in cancel).
+     * Queued pieces are discarded too, so a barge-in never leaves a
+     * stopped sentence queued behind the user's next turn.
+     */
     fun cancelStreaming() {
-        streamSplitter = null
+        synchronized(streamLock) {
+            streamSplitter = null
+            streamQueue.clear()
+        }
     }
 
     /** True while a streaming (segmented) read is in progress. */
-    fun isStreaming(): Boolean = streamSplitter != null || reading?.isActive == true
+    fun isStreaming(): Boolean = synchronized(streamLock) {
+        streamSplitter != null || streamQueue.isNotEmpty() || reading?.isActive == true
+    }
 
+    private val streamLock = Any()
     private var streamSplitter: SentenceSplitter? = null
+
+    /** Provider-path streaming segments waiting behind the playing one (IMP-178). Guarded by [streamLock]. */
+    private val streamQueue = mutableListOf<String>()
+    private var streamJob: Job? = null
 
     /** Multiplexed streaming reads (duplex call) ignore the master switch: the call screen asked explicitly. */
     @Volatile var streamForced: Boolean = false
@@ -135,17 +180,15 @@ class ReadAloudController(context: Context) {
     private fun speakSegment(piece: String) {
         val model = readAloudModel(appContext)
         if (model != null) {
-            streamPieces += piece
-            // Provider path: synthesize+play the accumulated queue via the
-            // player's look-ahead on each segment batch. Restarting the
-            // player per segment keeps latency low without a new player API.
-            _error.value = null
-            reading?.cancel()
-            val batch = streamPieces.toList()
-            streamPieces.clear()
-            reading = scope.launch {
-                player.speak(model, batch.joinToString(" "), VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
-                    ?.let { _error.value = it }
+            // Provider path: append to the streaming queue behind the
+            // playing segment. One long-lived job drains the queue with
+            // player look-ahead — a new segment never cancels playback
+            // of the sentence already speaking (IMP-178).
+            synchronized(streamLock) {
+                streamQueue += piece
+                if (streamJob?.isActive != true) {
+                    streamJob = scope.launch { drainStreaming(model) }
+                }
             }
             return
         }
@@ -162,7 +205,36 @@ class ReadAloudController(context: Context) {
         _speaking.update { true }
     }
 
-    private val streamPieces = mutableListOf<String>()
+    /** Drains [streamQueue] segment-by-segment while pieces keep arriving (IMP-178). */
+    private suspend fun drainStreaming(model: com.example.shiina.core.model.TtsModel) {
+        _speaking.update { true }
+        try {
+            while (true) {
+                // Atomic exit: clear [streamJob] in the same lock that
+                // observes the empty queue, so a piece arriving right
+                // after the drain ends always starts a fresh drain.
+                val piece = synchronized(streamLock) {
+                    if (streamQueue.isEmpty()) {
+                        streamJob = null
+                        null
+                    } else {
+                        streamQueue.removeAt(0)
+                    }
+                } ?: break
+                // The player failure lands on its own state; keep draining the
+                // queue so one bad segment does not strand the rest of the reply.
+                val failure = player.speak(
+                    model,
+                    piece,
+                    VoicePrefs.getVoiceName(appContext),
+                    VoicePrefs.getRate(appContext),
+                )
+                if (failure != null) _error.value = failure
+            }
+        } finally {
+            _speaking.update { false }
+        }
+    }
 
     /**
      * Read [text] right now, regardless of the master switch: the read-aloud
@@ -192,6 +264,9 @@ class ReadAloudController(context: Context) {
 
     /** Stop reading now, on either path. No-op (never creates the engine) if never spoken. */
     fun stop() {
+        cancelStreaming()
+        streamJob?.cancel()
+        streamJob = null
         reading?.cancel()
         reading = null
         player.stop()
@@ -201,6 +276,9 @@ class ReadAloudController(context: Context) {
 
     /** Release everything for good. Call when the owner goes away for good. */
     fun shutdown() {
+        cancelStreaming()
+        streamJob?.cancel()
+        streamJob = null
         reading?.cancel()
         reading = null
         player.shutdown()

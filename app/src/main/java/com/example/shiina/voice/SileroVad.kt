@@ -1,14 +1,18 @@
 package com.example.shiina.voice
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -395,6 +399,8 @@ class StreamingVadCapture(
         val level: Float = 0f,
         val silero: Boolean = false,
         val note: String? = null,
+        /** IMP-177: incremented at every SpeechEnd so hosts can claim each utterance once. */
+        val utteranceSeq: Int = 0,
     )
 
     private val _state = MutableStateFlow(State())
@@ -420,6 +426,17 @@ class StreamingVadCapture(
     fun start(context: Context, sileroModel: File? = null, config: SileroVadDetector.VadConfig = SileroVadDetector.VadConfig()): Boolean {
         if (job?.isActive == true) return true
         val app = context.applicationContext
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            _state.update {
+                it.copy(
+                    running = false,
+                    note = "Microphone permission missing — allow RECORD_AUDIO to use hands-free voice.",
+                )
+            }
+            return false
+        }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) {
             _state.update { it.copy(running = false, note = "Microphone buffer unavailable on this device.") }
@@ -466,37 +483,56 @@ class StreamingVadCapture(
         return true
     }
 
-    private fun readLoop(rec: AudioRecord, config: SileroVadDetector.VadConfig) {
+    private suspend fun readLoop(rec: AudioRecord, config: SileroVadDetector.VadConfig) {
         val window = ShortArray(SherpaSileroVad.WINDOW_SAMPLES)
+        // Pre-roll: keep the candidate-speech windows that led up to the
+        // detector's delayed SpeechStart (minSpeechWindows) so the utterance
+        // handed to STT starts at the real speech onset.
+        val preSpeech = ArrayDeque<ShortArray>()
+        val maxPreRoll = (config.minSpeechWindows + 1).coerceIn(1, 64)
+        var localInSpeech = false
         try {
             rec.startRecording()
-            while (scope.isActive) {
+            while (currentCoroutineContext().isActive) {
                 val n = try { rec.read(window, 0, window.size) } catch (_: RuntimeException) { -1 }
                 if (n <= 0) break
-                val pcm = if (n == window.size) window else window.copyOf(n)
+                // Snapshot: AudioRecord reuses the read buffer next window.
+                val pcm = if (n == window.size) window.copyOf() else window.copyOf(n)
                 val level = rmsLevel(pcm)
+                val inSpeechAtStart = localInSpeech
+                if (!inSpeechAtStart) {
+                    preSpeech.addLast(pcm)
+                    while (preSpeech.size > maxPreRoll) preSpeech.removeFirst()
+                } else {
+                    synchronized(lock) { utterance.addAll(pcm.toList()) }
+                }
                 val events: List<VadEvent> = sherpaVad?.feed(pcm) ?: rmsDetector?.feedLevel(level).orEmpty()
                 for (event in events) {
                     when (event) {
-                        is VadEvent.Level -> _state.update { it.copy(level = event.value, inSpeech = sherpaVad?.inSpeech ?: rmsDetector?.inSpeech ?: false) }
+                        is VadEvent.Level -> _state.update {
+                            it.copy(level = event.value, inSpeech = localInSpeech)
+                        }
                         is VadEvent.SpeechStart -> {
-                            synchronized(lock) { utterance.clear(); utterance.addAll(pcm.toList()) }
+                            synchronized(lock) {
+                                utterance.clear()
+                                for (w in preSpeech) utterance.addAll(w.toList())
+                            }
+                            preSpeech.clear()
+                            localInSpeech = true
                             _state.update { it.copy(inSpeech = true) }
                         }
                         is VadEvent.SpeechEnd -> {
                             synchronized(lock) {
-                                utterance.addAll(pcm.toList())
-                                utterancePcm = sherpaVad?.lastUtterancePcm?.takeIf { it.isNotEmpty() }
-                                    ?: utterance.toShortArray()
+                                val captured = utterance.toShortArray()
+                                val fromSherpa = sherpaVad?.lastUtterancePcm?.takeIf { it.isNotEmpty() }
+                                utterancePcm = captured.takeIf { it.isNotEmpty() } ?: fromSherpa ?: ShortArray(0)
                                 utterance.clear()
                             }
-                            _state.update { it.copy(inSpeech = false) }
+                            localInSpeech = false
+                            _state.update { it.copy(inSpeech = false, utteranceSeq = it.utteranceSeq + 1) }
                         }
                     }
                     onEvent(event)
-                }
-                if ((sherpaVad?.inSpeech == true) || (rmsDetector?.inSpeech == true)) {
-                    synchronized(lock) { utterance.addAll(pcm.toList()) }
                 }
             }
         } catch (_: RuntimeException) {
@@ -517,6 +553,7 @@ class StreamingVadCapture(
         rmsDetector = null
         record?.let { runCatching { it.stop() }; runCatching { it.release() } }
         record = null
+        synchronized(lock) { utterance.clear() }
         _state.update { it.copy(running = false, inSpeech = false, level = 0f) }
     }
 

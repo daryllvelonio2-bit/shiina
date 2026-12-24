@@ -59,15 +59,19 @@ import kotlinx.coroutines.withContext
  * IMP-179: full interactive active-call screen for the default-dialer
  * [ShiinaInCallService]. Everything here acts on the one live Telecom
  * call mirrored in [CallStateHolder] — Answer/Decline/Hangup, Mute,
- * audio-route picker (from Telecom's supported-route mask), Hold/Swap,
- * DTMF keypad, and the AI Assist toggle — and reports refusals
- * plainly. Caller ID is a real Contacts lookup (READ_CONTACTS when
- * granted; otherwise the raw number, never a guessed name).
+ * speaker toggle, audio-route picker (from Telecom's supported-route
+ * mask), Hold/Resume (only when Telecom advertises hold support),
+ * Swap/Merge (likewise capability-gated), DTMF keypad, and the AI
+ * Assist toggle — and reports refusals plainly. Caller ID is a real
+ * Contacts lookup (READ_CONTACTS when granted; otherwise Telecom's own
+ * display name, else the raw number, never a guessed name).
  *
  * This screen only renders/actions while a call is live; with no call
  * it says so and offers nothing that could pretend to control one.
  * The in-call service stays the Telecom owner — this page is just its
- * face, mounted by the host when a call is up (see ShiinaApp wiring).
+ * face. [ShiinaInCallService] raises MainActivity on every added call,
+ * and the host auto-navigates here while a call is live (see
+ * ShiinaApp wiring) until the user leaves manually.
  */
 
 /** Real Contacts display name for [number], or null (no permission / no match / no number). */
@@ -171,10 +175,12 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    contactName ?: call.number?.takeIf { it.isNotBlank() } ?: if (call.direction == "incoming") "Unknown caller" else "Calling…",
+                    contactName ?: call.contactDisplayName ?: call.callerDisplayName
+                        ?: call.number?.takeIf { it.isNotBlank() }
+                        ?: if (call.direction == "incoming") "Unknown caller" else "Calling…",
                     style = ShiinaType.Title, color = c.ink, textAlign = TextAlign.Center,
                 )
-                if (contactName != null && !call.number.isNullOrBlank()) {
+                if ((contactName != null || call.contactDisplayName != null || call.callerDisplayName != null) && !call.number.isNullOrBlank()) {
                     Text(call.number!!, style = ShiinaType.Caption, color = c.ink3)
                 }
                 Spacer(Modifier.height(4.dp))
@@ -192,6 +198,12 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                         if (call.direction == "incoming") "Incoming" else "Outgoing",
                         style = ShiinaType.Caption, color = c.ink3,
                     )
+                }
+                // IMP-179: video calls say so (audio-only here: answering
+                // uses VideoProfile.STATE_AUDIO_ONLY, so the call stays
+                // audio on this device; the label is informational).
+                if (call.isVideoCall) {
+                    Text("Video call", style = ShiinaType.Caption, color = c.ink3)
                 }
             }
         }
@@ -230,6 +242,32 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                         else "Mute refused — no bound in-call service to apply it."
                     },
                 )
+                // IMP-179: speaker toggle as a primary control. Shown
+                // whenever Telecom offers the speaker route for this
+                // call; tapping asks the holder, which re-checks the
+                // supported-route mask before applying anything.
+                InCallButton(
+                    icon = SpeakerGlyph,
+                    label = if (call.audioRoute == android.telecom.CallAudioState.ROUTE_SPEAKER) "Speaker on" else "Speaker",
+                    tint = if (call.audioRoute == android.telecom.CallAudioState.ROUTE_SPEAKER) c.accent else c.ink,
+                    onClick = {
+                        notice = if (CallStateHolder.toggleSpeaker()) null
+                        else "Speaker refused — Telecom does not offer a speaker route on this call."
+                    },
+                )
+                // IMP-179: hold/resume as a primary control, shown only
+                // when Telecom advertises hold support for this call.
+                if (call.supportsHold) {
+                    InCallButton(
+                        icon = ShiinaIcons.Pause,
+                        label = if (call.onHold) "Resume" else "Hold",
+                        tint = if (call.onHold) c.accent else c.ink,
+                        onClick = {
+                            val ok = if (call.onHold) CallStateHolder.unhold() else CallStateHolder.hold()
+                            notice = if (ok) null else "Hold refused by Telecom for this call."
+                        },
+                    )
+                }
                 InCallButton(
                     icon = ShiinaIcons.Close,
                     label = "Hang up",
@@ -246,25 +284,31 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
         GroupLabel("Call controls")
         GroupCard {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (call.onHold) "Resume call" else "Hold call",
-                        style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            val ok = if (call.onHold) CallStateHolder.unhold() else CallStateHolder.hold()
-                            notice = if (ok) null else "Hold refused by Telecom for this call."
-                        },
-                    ) { Text(if (call.onHold) "Resume" else "Hold", color = c.accent) }
+                // IMP-179: hold row only when Telecom supports hold on
+                // this call; the primary Hold button above does the same.
+                if (call.supportsHold) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (call.onHold) "Resume call" else "Hold call",
+                            style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                val ok = if (call.onHold) CallStateHolder.unhold() else CallStateHolder.hold()
+                                notice = if (ok) null else "Hold refused by Telecom for this call."
+                            },
+                        ) { Text(if (call.onHold) "Resume" else "Hold", color = c.accent) }
+                    }
                 }
-                if (call.hasConferenceChildren) {
+                if (call.supportsSwapConference && call.hasConferenceChildren) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Swap conference", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                         TextButton(onClick = {
                             notice = if (CallStateHolder.swap()) "Swapped." else "Swap refused by Telecom for this call."
                         }) { Text("Swap", color = c.accent) }
                     }
+                }
+                if (call.supportsMergeConference) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Merge conference", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                         TextButton(onClick = {
@@ -390,4 +434,30 @@ private fun InCallButton(icon: ImageVector, label: String, tint: androidx.compos
         Spacer(Modifier.height(6.dp))
         Text(label, style = ShiinaType.Caption, color = c.ink2)
     }
+}
+
+/** Loudspeaker glyph for the speaker toggle (IMP-179), drawn in Shiina's stroke weight. */
+private val SpeakerGlyph: ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "in-call-speaker",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        addPath(
+            androidx.compose.ui.graphics.vector.addPathNodes("M4 10v4h3l5 4V6l-5 4H4z"),
+            stroke = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+            strokeLineWidth = 1.7f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        addPath(
+            androidx.compose.ui.graphics.vector.addPathNodes("M15.5 9.5a4 4 0 0 1 0 5 M18 7a7.5 7.5 0 0 1 0 10"),
+            stroke = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+            strokeLineWidth = 1.7f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+    }.build()
 }

@@ -36,10 +36,12 @@ class TaskCenterPauseTest {
         assertEquals(listOf(d), c.onEnded(a))
         assertEquals(listOf(b), c.queued())
         assertTrue(c.hasPausedQueued())
-        // Resuming alone starts nothing; the release starts it.
+        // Resuming alone starts nothing while d occupies the slot; the queue keeps b.
         assertTrue(c.resumeQueued(b))
         assertFalse(c.hasPausedQueued())
-        assertEquals(listOf(b), c.releaseReadyQueued())
+        assertEquals(emptyList<FakeRun>(), c.releaseReadyQueued())
+        assertEquals(listOf(b), c.queued())
+        assertEquals(listOf(b), c.onEnded(d))
         assertEquals(emptyList<FakeRun>(), c.queued())
     }
 

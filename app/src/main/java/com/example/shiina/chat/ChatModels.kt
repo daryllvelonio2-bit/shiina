@@ -69,6 +69,7 @@ import com.example.shiina.core.model.usage.metered
 import com.example.shiina.core.safety.verify.AnswerSource
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.voice.ReadAloudController
+import com.example.shiina.voice.VoicePrefs
 import com.example.shiina.core.frontdesk.ReplyContext
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.ModelError
@@ -212,6 +213,34 @@ class ChatState(
 
     /** Speak a settled assistant reply when "Read every answer aloud" is on. */
     fun speakReply(text: String) = readAloud.speak(text)
+
+    // IMP-177: hands-free dictation state for the composer. Persisted in
+    // VoicePrefs so Voice Call and the composer share the same switch.
+    var handsFree by mutableStateOf(VoicePrefs.getHandsFree(appContext))
+
+    /** Toggle and persist hands-free dictation (IMP-177). */
+    fun setHandsFree(enabled: Boolean) {
+        handsFree = enabled
+        VoicePrefs.setHandsFree(appContext, enabled)
+    }
+
+    /**
+     * IMP-177 barge-in: speech started while the reply was being read aloud.
+     * Stops TTS (and any queued streaming sentences) at once; returns true
+     * when something was actually speaking/streaming so hosts can say so.
+     */
+    fun bargeIn(): Boolean {
+        val wasSpeaking = readAloud.speaking.value || readAloud.isStreaming()
+        readAloud.stop()
+        return wasSpeaking
+    }
+
+    /** Append a settled hands-free transcript to the draft for editing. */
+    fun appendDictation(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        draft = if (draft.isBlank()) clean else draft.trimEnd() + " " + clean
+    }
 
     // P55 quote / edit, P65 queued steers (FollowUpBar).
     var quoteText by mutableStateOf<String?>(null)

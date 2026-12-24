@@ -157,45 +157,65 @@ object VoiceCallAudioRouter {
                 }
             }
             Route.SPEAKER -> {
+                // API 31+ setCommunicationDevice(speaker) is the source of
+                // truth. The deprecated isSpeakerphoneOn flag is only a
+                // pre-API-31 fallback — writing it on API 31+ can undo the
+                // communication device just set, so never touch it there.
                 val on = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     val speaker = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
                     if (speaker != null) runCatching { am.setCommunicationDevice(speaker) }.getOrDefault(false)
-                    else runCatching { @Suppress("DEPRECATION") am.isSpeakerphoneOn = true; true }.getOrDefault(false)
+                    else false
                 } else {
                     runCatching { @Suppress("DEPRECATION") am.isSpeakerphoneOn = true; true }.getOrDefault(false)
                 }
-                val actual = @Suppress("DEPRECATION") am.isSpeakerphoneOn
+                val actual = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                } else {
+                    @Suppress("DEPRECATION") am.isSpeakerphoneOn
+                }
                 _state.update {
                     it.copy(
                         speakerOn = actual,
                         bluetoothOn = false,
-                        routeNote = if (on && actual) "Speakerphone on."
-                        else "Speakerphone refused by the system — audio stays on the current route.",
+                        routeNote = when {
+                            on && actual -> "Speakerphone on."
+                            on -> "Speakerphone requested — the system kept another route."
+                            else -> "Speakerphone refused by the system — audio stays on the current route."
+                        },
                     )
                 }
                 on && actual
             }
             Route.EARPIECE -> {
+                // API 31+ setCommunicationDevice(earpiece) is the source of
+                // truth; the deprecated speaker flag is left alone so it
+                // cannot fight the communication device. Pre-API-31 the
+                // flag is the only public speaker switch.
                 val off = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     val ear = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
                     }
                     if (ear != null) runCatching { am.setCommunicationDevice(ear) }.getOrDefault(false)
                     else false
-                } else false
-                val speakerOff = runCatching {
-                    @Suppress("DEPRECATION") am.isSpeakerphoneOn = false; true
-                }.getOrDefault(false)
+                } else {
+                    runCatching { @Suppress("DEPRECATION") am.isSpeakerphoneOn = false; true }.getOrDefault(false)
+                }
+                val actual = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                } else off
                 _state.update {
                     it.copy(
                         speakerOn = false, bluetoothOn = false,
-                        routeNote = if (off || speakerOff) "Earpiece routed."
-                        else "Earpiece routing unavailable — audio stays on the current route.",
+                        routeNote = when {
+                            actual -> "Earpiece routed."
+                            off -> "Earpiece requested — the system kept another route."
+                            else -> "Earpiece routing unavailable — audio stays on the current route."
+                        },
                     )
                 }
-                off || speakerOff
+                actual
             }
         }
         if (ok) _state.update { it.copy(route = route) }
@@ -227,11 +247,30 @@ object VoiceCallAudioRouter {
 
     /** IMP-178: map a persisted [VoicePrefs.getCallRoute] id to a [Route]; "auto"/unknown = null (use [preferredOrder]). */
     fun routeForPreference(id: String): Route? = when (id.trim().lowercase()) {
-        "bluetooth" -> Route.BLUETOOTH
-        "wired" -> Route.WIRED
-        "speaker" -> Route.SPEAKER
-        "earpiece", "speakerphone" -> Route.EARPIECE
+        VoicePrefs.CALL_ROUTE_BLUETOOTH -> Route.BLUETOOTH
+        VoicePrefs.CALL_ROUTE_WIRED -> Route.WIRED
+        VoicePrefs.CALL_ROUTE_SPEAKER -> Route.SPEAKER
+        VoicePrefs.CALL_ROUTE_EARPIECE, "speakerphone" -> Route.EARPIECE
         else -> null
+    }
+
+    /** IMP-178: persisted id for a [Route], for [VoicePrefs.setCallRoute]. */
+    fun preferenceForRoute(route: Route): String = when (route) {
+        Route.BLUETOOTH -> VoicePrefs.CALL_ROUTE_BLUETOOTH
+        Route.WIRED -> VoicePrefs.CALL_ROUTE_WIRED
+        Route.SPEAKER -> VoicePrefs.CALL_ROUTE_SPEAKER
+        Route.EARPIECE -> VoicePrefs.CALL_ROUTE_EARPIECE
+    }
+
+    /**
+     * IMP-178: resolve the effective route order from the persisted
+     * preference. A specific preference leads, then [preferredOrder]
+     * fallbacks, so an unavailable preference degrades honestly instead
+     * of stranding audio. "auto"/unknown = [preferredOrder].
+     */
+    fun resolveOrder(preferenceId: String): List<Route> {
+        val preferred = routeForPreference(preferenceId) ?: return preferredOrder()
+        return listOf(preferred) + preferredOrder().filter { it != preferred }
     }
 
     /** Best currently-available route label for the call screen (real device reads only). */

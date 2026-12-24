@@ -156,10 +156,17 @@ object VoicePrefs {
 
     /** Preferred duplex call route (IMP-178): bluetooth/wired/speaker/earpiece. */
     fun getCallRoute(context: Context): String =
-        prefs(context).getString("call_route", "auto")?.takeIf { it.isNotBlank() } ?: "auto"
+        prefs(context).getString("call_route", CALL_ROUTE_AUTO)?.takeIf { it.isNotBlank() } ?: CALL_ROUTE_AUTO
     fun setCallRoute(context: Context, value: String) {
-        prefs(context).edit().putString("call_route", value.ifBlank { "auto" }).apply()
+        prefs(context).edit().putString("call_route", value.ifBlank { CALL_ROUTE_AUTO }).apply()
     }
+
+    /** Persisted call-route ids (IMP-178), mapped by VoiceCallAudioRouter.routeForPreference. */
+    const val CALL_ROUTE_AUTO = "auto"
+    const val CALL_ROUTE_BLUETOOTH = "bluetooth"
+    const val CALL_ROUTE_WIRED = "wired"
+    const val CALL_ROUTE_SPEAKER = "speaker"
+    const val CALL_ROUTE_EARPIECE = "earpiece"
 
     // ------------------------------------------------------------ vendor STT
 

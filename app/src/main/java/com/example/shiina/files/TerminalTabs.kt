@@ -43,9 +43,9 @@ import kotlinx.coroutines.withContext
 data class TerminalTab(val id: Int, val workspace: String)
 
 /** Saveable form of the open tabs: restores the tab list (not the live PTYs) after process death. */
-val TerminalTabListSaver = listSaver<TerminalTab, String>(
-    save = { tab -> listOf(TerminalTabs.encodeTabSpec(tab)) },
-    restore = { specs -> specs.firstNotNullOfOrNull { TerminalTabs.decodeTabSpec(it) } },
+val TerminalTabListSaver = listSaver<List<TerminalTab>, String>(
+    save = { tabs -> tabs.map { TerminalTabs.encodeTabSpec(it) } },
+    restore = { specs -> specs.mapNotNull { TerminalTabs.decodeTabSpec(it) } },
 )
 
 /**

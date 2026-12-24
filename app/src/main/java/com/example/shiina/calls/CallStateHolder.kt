@@ -42,10 +42,35 @@ object CallStateHolder {
         val onHold: Boolean = false,
         /** IMP-179: conference children present (swap/conference possible). */
         val hasConferenceChildren: Boolean = false,
+        /**
+         * IMP-179 (rework): Telecom capability mask and caller identity,
+         * copied verbatim from `Call.Details` in `toLive` so the screen
+         * can gate Hold / Swap / Merge on what Telecom actually
+         * supports instead of offering them blindly. `callCapabilities`
+         * is 0 while unknown (older Telecom stacks / first frame), which
+         * [supportsHold] etc. treat as "not proven supported".
+         */
+        val callCapabilities: Int = 0,
+        /** Telecom contact display name (null when Telecom has none). */
+        val contactDisplayName: String? = null,
+        /** Telecom caller display name (null when Telecom has none). */
+        val callerDisplayName: String? = null,
+        /** IMP-179: raw `VideoProfile` state; non-zero means a video call. */
+        val videoState: Int = 0,
     ) {
         val isRinging: Boolean get() = state == Call.STATE_RINGING
         val isActive: Boolean get() = state == Call.STATE_ACTIVE
         val isEnded: Boolean get() = state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING
+        /** True when Telecom advertises hold support for this call. */
+        val supportsHold: Boolean get() = (callCapabilities and Call.Details.CAPABILITY_SUPPORT_HOLD) != 0
+        /** True when Telecom advertises conference merge for this call. */
+        val supportsMergeConference: Boolean
+            get() = (callCapabilities and Call.Details.CAPABILITY_MERGE_CONFERENCE) != 0
+        /** True when Telecom advertises conference swap for this call. */
+        val supportsSwapConference: Boolean
+            get() = (callCapabilities and Call.Details.CAPABILITY_SWAP_CONFERENCE) != 0
+        /** True for a video call as Telecom reports it (`VideoProfile.isVideo`). */
+        val isVideoCall: Boolean get() = android.telecom.VideoProfile.isVideo(videoState)
     }
 
     /**
@@ -151,6 +176,10 @@ object CallStateHolder {
      *  False when no call is live or no service is bound to apply it. */
     fun setAudioRoute(route: Int): Boolean {
         if (liveTelecomCall == null) return false
+        val live = _current.value ?: return false
+        // IMP-179: refuse routes Telecom does not offer for this call
+        // (mask 0 means "unknown yet" — let the first real mask decide).
+        if (live.supportedAudioRoutes != 0 && (live.supportedAudioRoutes and route) == 0) return false
         return audioRouteRequest?.invoke(route) == true
     }
 
@@ -218,6 +247,16 @@ object CallStateHolder {
             supportedAudioRoutes = previous?.supportedAudioRoutes ?: 0,
             onHold = liveState == Call.STATE_HOLDING,
             hasConferenceChildren = runCatching { children.isNotEmpty() }.getOrDefault(false),
+            // IMP-179 rework: capability mask, Telecom-supplied names and
+            // video state copied verbatim so the screen gates controls on
+            // real support. Each read is runCatching-guarded: a Telecom
+            // stack that throws here must not drop the mirrored call.
+            callCapabilities = runCatching { d?.callCapabilities ?: previous?.callCapabilities ?: 0 }.getOrDefault(0),
+            contactDisplayName = runCatching { d?.contactDisplayName?.takeIf { it.isNotBlank() } }.getOrNull()
+                ?: previous?.contactDisplayName,
+            callerDisplayName = runCatching { d?.callerDisplayName?.takeIf { it.isNotBlank() } }.getOrNull()
+                ?: previous?.callerDisplayName,
+            videoState = runCatching { d?.videoState ?: previous?.videoState ?: 0 }.getOrDefault(0),
         )
     }
 
@@ -243,28 +282,47 @@ object CallStateHolder {
         return runCatching { call.disconnect(); true }.getOrDefault(false)
     }
 
-    /** Put the active call on hold (`Call.hold()`); false when no call is live. */
+    /** Put the active call on hold (`Call.hold()`); capability-gated (IMP-179). */
     fun hold(): Boolean {
         val call = liveTelecomCall ?: return false
+        val live = _current.value ?: return false
+        if (!live.supportsHold || live.state != Call.STATE_ACTIVE) return false
         return runCatching { call.hold(); true }.getOrDefault(false)
     }
 
-    /** Take the held call off hold (`Call.unhold()`). */
+    /** Take the held call off hold (`Call.unhold()`); capability-gated (IMP-179). */
     fun unhold(): Boolean {
         val call = liveTelecomCall ?: return false
+        val live = _current.value ?: return false
+        if (!live.supportsHold || live.state != Call.STATE_HOLDING) return false
         return runCatching { call.unhold(); true }.getOrDefault(false)
     }
 
-    /** Swap conference participants (`Call.swapConference()`) when present. */
+    /** Swap conference participants (`Call.swapConference()`); capability-gated (IMP-179). */
     fun swap(): Boolean {
         val call = liveTelecomCall ?: return false
+        val live = _current.value ?: return false
+        if (!live.supportsSwapConference || !live.hasConferenceChildren) return false
         return runCatching { call.swapConference(); true }.getOrDefault(false)
     }
 
-    /** Merge the live call into its conference (`Call.mergeConference()`). */
+    /** Merge the live call into its conference (`Call.mergeConference()`); capability-gated (IMP-179). */
     fun merge(): Boolean {
         val call = liveTelecomCall ?: return false
+        val live = _current.value ?: return false
+        if (!live.supportsMergeConference) return false
         return runCatching { call.mergeConference(); true }.getOrDefault(false)
+    }
+
+    /**
+     * Toggle the loudspeaker route (IMP-179): speaker on when off,
+     * earpiece when on, refused when Telecom does not offer the target
+     * route. Returns true only when the route request was accepted.
+     */
+    fun toggleSpeaker(): Boolean {
+        val on = _current.value?.audioRoute == Call.AudioState.ROUTE_SPEAKER
+        val target = if (on) Call.AudioState.ROUTE_EARPIECE else Call.AudioState.ROUTE_SPEAKER
+        return setAudioRoute(target)
     }
 
     /** DTMF tone for one dialled key via Telecom (`Call.playDtmfTone`). Unknown keys are a no-op (false). */

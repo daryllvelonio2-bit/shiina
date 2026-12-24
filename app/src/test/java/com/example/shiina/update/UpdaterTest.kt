@@ -286,4 +286,28 @@ class UpdaterTest {
         assertTrue(Updater.displayNotes("x".repeat(50), maxChars = 10).endsWith("…"))
         assertEquals("", Updater.displayNotes("   \n\n"))
     }
+
+    @Test
+    fun cachedApkListMarksKeptAndPartialAndClearable() {
+        val dir = Files.createTempDirectory("upd176list").toFile()
+        try {
+            val keep = File(dir, "shiina-v2.apk").apply { writeBytes(ByteArray(200)); setLastModified(3_000L) }
+            val old = File(dir, "shiina-v1.apk").apply { writeBytes(ByteArray(100)); setLastModified(1_000L) }
+            val tmp = File(dir, "shiina-v3.123.tmp").apply { writeBytes(ByteArray(50)); setLastModified(2_000L) }
+            File(dir, "notes.txt").writeBytes(ByteArray(999))
+            val list = Updater.cachedApkList(listOf(old, keep, tmp), keep.absolutePath)
+            // Newest first, txt excluded, kept flagged, tmp flagged partial.
+            assertEquals(listOf("shiina-v2.apk", "shiina-v3.123.tmp", "shiina-v1.apk"), list.map { it.name })
+            assertTrue(list[0].isKept && !list[0].isPartial)
+            assertTrue(list[1].isPartial && !list[1].isKept)
+            assertTrue(Updater.clearableApkBytes(list) == 150L)
+            assertTrue(Updater.cachedApkBytes(listOf(old, keep)) == 300L)
+            // No ready file: nothing is kept, everything is clearable.
+            val noKeep = Updater.cachedApkList(listOf(old, keep, tmp), null)
+            assertTrue(noKeep.none { it.isKept })
+            assertTrue(Updater.clearableApkBytes(noKeep) == 350L)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

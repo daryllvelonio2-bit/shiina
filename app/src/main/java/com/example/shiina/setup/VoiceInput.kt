@@ -72,6 +72,14 @@ class VoiceInputController(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
 
+    /**
+     * IMP-177: invoked when the platform recognizer reports the beginning of
+     * speech (onBeginningOfSpeech). Hosts use it for barge-in while a
+     * hands-free system-recognizer session is listening over TTS.
+     */
+    @Volatile
+    var onSpeechStart: (() -> Unit)? = null
+
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -250,7 +258,9 @@ class VoiceInputController(private val context: Context) {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+        override fun onBeginningOfSpeech() {
+            onSpeechStart?.invoke()
+        }
         override fun onRmsChanged(rmsdB: Float) {
             // Real recognizer RMS (roughly -2..10 dB). Map to 0..1 honestly:
             // silence stays near the floor, loud speech near the top. No fake bars.

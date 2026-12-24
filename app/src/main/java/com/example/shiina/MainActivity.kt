@@ -3,13 +3,17 @@ package com.example.shiina
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.backup.RestoreGate
 import com.example.shiina.browser.BrowserMediaKeeper
 import com.example.shiina.browser.WebViewParking
+import com.example.shiina.calls.CallStateHolder
 import com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost
 import com.example.shiina.diagnostics.CrashGuard
 import com.example.shiina.settings.SettingsPrefs
@@ -94,6 +98,35 @@ class MainActivity : ComponentActivity() {
                     "rect=$rect fits=${window.decorView.fitsSystemWindows} " +
                     "flags=${window.attributes.flags}",
             )
+        }
+        // IMP-179: while a Telecom call is live this activity may be
+        // raised over the lock screen by ShiinaInCallService, so opt into
+        // show-when-locked / turn-screen-on only while a call is live.
+        // Both flags are cleared again when the call ends, so normal
+        // launches keep the default lock-screen behaviour. Re-evaluated
+        // on every START/RESUME: an incoming call raises this activity
+        // (onNewIntent -> START), which is exactly when the flags matter.
+        applyCallWindowFlags(CallStateHolder.current.value != null)
+        val callFlagObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) {
+                applyCallWindowFlags(CallStateHolder.current.value != null)
+            }
+        }
+        lifecycle.addObserver(callFlagObserver)
+        // No removal needed: the activity owns this observer for life.
+    }
+
+    /**
+     * IMP-179: show over the lock screen and turn the screen on while a
+     * call is live (API 27+ activity methods; no-op below). Both flags
+     * are cleared when no call is live. `runCatching` so a window quirk
+     * on an OEM never breaks launch.
+     */
+    private fun applyCallWindowFlags(callLive: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        runCatching {
+            setShowWhenLocked(callLive)
+            setTurnScreenOn(callLive)
         }
     }
 

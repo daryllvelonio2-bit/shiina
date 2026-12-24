@@ -1,6 +1,7 @@
 package com.example.shiina.calls
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +9,7 @@ import android.telecom.Call
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import androidx.core.content.ContextCompat
+import com.example.shiina.MainActivity
 
 /**
  * In-call service (P161): receives Telecom call callbacks while Shiina is the
@@ -31,6 +33,13 @@ import androidx.core.content.ContextCompat
  * answering also needs the runtime `ANSWER_PHONE_CALLS` grant. Audio
  * route/mute (IMP-141) are mirrored into [CallStateHolder] from
  * onAudioStateChanged and applied via setAudioRoute/setMuted here.
+ *
+ * IMP-179: on every added call the service also brings [MainActivity]
+ * forward (`FLAG_ACTIVITY_NEW_TASK | CLEAR_TOP | SINGLE_TOP`) so the
+ * full-screen in-call UI is what the user sees — including when the
+ * device is locked: the activity itself opts into show-when-locked and
+ * turn-screen-on while a call is live (see `MainActivity`), which is
+ * the framework-supported path. No wake lock is taken here.
  */
 class ShiinaInCallService : InCallService() {
 
@@ -82,7 +91,31 @@ class ShiinaInCallService : InCallService() {
         super.onCallAdded(call)
         call.registerCallback(callback)
         CallStateHolder.onCallAdded(call)
+        // IMP-179: bring the in-call UI forward. MainActivity opts into
+        // show-when-locked / turn-screen-on while a call is live; here we
+        // only raise it. Failure to start an activity (background-start
+        // limits on some OEMs) must never break call handling, hence
+        // runCatching — the user can still open Shiina manually.
+        bringCallUiForward()
         maybeAutoAnswer(call)
+    }
+
+    /**
+     * Raise [MainActivity] (single task, via onNewIntent) so the
+     * full-screen in-call UI the root mounts while a call is live is
+     * what the user lands on. `CLEAR_TOP` keeps the existing instance;
+     * `SINGLE_TOP` routes a second arrival to `onNewIntent`.
+     */
+    private fun bringCallUiForward() {
+        runCatching {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                action = ACTION_SHOW_ACTIVE_CALL
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            startActivity(intent)
+        }
     }
 
     override fun onCallRemoved(call: Call) {
@@ -219,3 +252,6 @@ internal object CallSummaryRecorder {
         CallSummariesStore.append(context, record)
     }
 }
+
+/** Intent action [ShiinaInCallService] uses to raise the in-call UI (IMP-179). */
+const val ACTION_SHOW_ACTIVE_CALL = "com.example.shiina.action.SHOW_ACTIVE_CALL"

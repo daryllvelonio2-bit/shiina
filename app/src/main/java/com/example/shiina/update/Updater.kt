@@ -27,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,8 +123,16 @@ sealed interface UpdateError {
 data class MirrorFailure(val mirror: String, val detail: String)
 
 sealed interface UpdateCheckResult {
-    /** Only after a mirror answered with a parseable release whose tag is not newer. */
-    data class UpToDate(val tagName: String, val mirror: String) : UpdateCheckResult
+    /**
+     * Only after a mirror answered with a parseable release whose tag is not
+     * newer. [release] carries that release so the Update page can still
+     * show its notes when the user is already up to date.
+     */
+    data class UpToDate(
+        val tagName: String,
+        val mirror: String,
+        val release: ReleaseInfo? = null,
+    ) : UpdateCheckResult
     data class Available(val release: ReleaseInfo, val mirror: String, val failures: List<MirrorFailure>) : UpdateCheckResult
     /** No mirror produced a usable answer. This is NOT "up to date". */
     data class Failed(val failures: List<MirrorFailure>) : UpdateCheckResult
@@ -463,16 +470,46 @@ object Updater {
     fun listApiUrlFor(apiUrl: String): String =
         if (apiUrl.endsWith("/releases/latest")) apiUrl.removeSuffix("/latest") else apiUrl
 
-    /** IMP-176: true out fresh cached-APK bytes (regular files only). */
+    /** IMP-176: total cached-APK bytes (regular files only, `.apk` only). */
     fun cachedApkBytes(files: List<File>): Long =
         files.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }.sumOf { it.length() }
+
+    /** IMP-176: one cached update file for display: name, size, whether clearing keeps it. */
+    data class CachedApk(val name: String, val sizeBytes: Long, val isPartial: Boolean, val isKept: Boolean)
+
+    /**
+     * IMP-176: snapshot of the updates dir for display, newest file first.
+     * The ready update's file is marked kept so the cleaner can say what
+     * stays; `.tmp` partials are listed too since clearing removes them.
+     * Pure apart from the file reads.
+     */
+    fun cachedApkList(files: List<File>, keepPath: String?): List<CachedApk> =
+        files.filter { it.isFile }
+            .filter { it.name.endsWith(".apk", true) || it.name.endsWith(".tmp", true) }
+            .sortedByDescending { it.lastModified() }
+            .map { f ->
+                CachedApk(
+                    name = f.name,
+                    sizeBytes = f.length(),
+                    isPartial = f.name.endsWith(".tmp", true),
+                    isKept = f.absolutePath == keepPath,
+                )
+            }
+
+    /** IMP-176: bytes the cleaner would actually free (everything listed except kept). */
+    fun clearableApkBytes(list: List<CachedApk>): Long =
+        list.filter { !it.isKept }.sumOf { it.sizeBytes }
 
     /**
      * IMP-176: deletes every cached update APK (and `.tmp` partials) in the
      * updates dir EXCEPT [keepPath] (the ready update's file). Returns the
      * bytes actually freed. Never touches anything outside the updates dir.
      */
-    fun clearCachedApks(context: Context, keepPath: String? = UpdateReadyStore.ready(context)?.filePath): Long {
+    fun clearCachedApks(
+        context: Context,
+        keepPath: String? = UpdateReadyStore.ready(context)?.filePath,
+        syncReady: Boolean = true,
+    ): Long {
         val dir = updatesDir(context)
         val files = dir.listFiles()?.toList().orEmpty()
         if (files.isEmpty()) return 0L
@@ -482,6 +519,13 @@ object Updater {
         (apks.filter { it.absolutePath != keepPath } + tmps).forEach { f ->
             val size = f.length()
             if (runCatching { f.delete() }.getOrDefault(false)) freed += size
+        }
+        // If the kept file went away anyway (or no ready file exists any
+        // more), drop the stale ready record so the page does not offer a
+        // deleted APK. keepPath is the ready file from the caller, so only
+        // clear when that file is actually gone.
+        if (syncReady && keepPath != null && !File(keepPath).isFile) {
+            UpdateReadyStore.clear(context)
         }
         return freed
     }
@@ -535,7 +579,10 @@ object Updater {
      * IMP-176: on the Pre-release channel each GitHub mirror is asked for
      * its release LIST (newest first) so a newer pre-release counts; a
      * mirror that cannot serve a list falls back to its latest answer.
-     * Stable keeps the exact previous /latest behaviour.
+     * Stable also queries the list endpoint first, so a mirror whose
+     * /latest happens to be a pre-release can never leak one onto the
+     * Stable channel; it falls back to /latest only when the list is
+     * unreadable, and that answer is still channel-checked.
      */
     fun checkForUpdate(
         context: Context,
@@ -560,7 +607,7 @@ object Updater {
             return if (cmp > 0) {
                 UpdateCheckResult.Available(release, mirror, failures.toList())
             } else {
-                UpdateCheckResult.UpToDate(release.tagName, mirror)
+                UpdateCheckResult.UpToDate(release.tagName, mirror, release)
             }
         }
         return UpdateCheckResult.Failed(failures)
@@ -574,17 +621,46 @@ object Updater {
         failures: MutableList<MirrorFailure>,
         mirror: String,
     ): ReleaseInfo? {
+        // Stable must never offer a pre-release, even from a custom mirror
+        // whose /latest endpoint happens to point at one. The list endpoint
+        // gives the real newest stable; a /latest-only mirror that serves a
+        // pre-release is rejected here instead of being offered or compared.
         if (channel == UpdateChannel.STABLE) {
+            val listUrl = listApiUrlFor(apiUrl)
+            if (listUrl != apiUrl) {
+                val listBody = try {
+                    fetchText(listUrl)
+                } catch (e: Exception) {
+                    null
+                }
+                val list = listBody?.let { parseReleaseList(it) }
+                val newestStable = list?.let { newestForChannel(it, channel, current) }
+                if (newestStable != null) return newestStable
+                if (list != null && list.isNotEmpty()) {
+                    // The list answered honestly: no stable release that
+                    // compares against the current build, so there is
+                    // nothing to offer on this channel. Fall through only
+                    // when the list was empty/unreadable (handled by the
+                    // latest fetch below).
+                    failures += MirrorFailure(mirror, "Stable channel: no stable release compares with $current on this mirror")
+                    return null
+                }
+            }
             val body = try {
                 fetchText(apiUrl)
             } catch (e: Exception) {
                 failures += MirrorFailure(mirror, describe(e))
                 return null
             }
-            return parseRelease(body) ?: run {
+            val parsed = parseRelease(body) ?: run {
                 failures += MirrorFailure(mirror, "Response was not a parseable GitHub release")
-                null
+                return null
             }
+            if (!channelAccepts(channel, parsed)) {
+                failures += MirrorFailure(mirror, "Stable channel: mirror latest is a pre-release (${parsed.tagName}); skipped")
+                return null
+            }
+            return parsed
         }
         // Pre-release: try the list endpoint first; fall back to latest.
         val listUrl = listApiUrlFor(apiUrl)
@@ -1161,18 +1237,19 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     var installerShown by remember { mutableStateOf(false) }
     // IMP-176: channel, changelog, cached-APK cache.
     var channel by remember(context) { mutableStateOf(UpdateChannelStore.load(context)) }
-    var cacheBytes by remember(context) { mutableLongStateOf(0L) }
+    var cachedApks by remember(context) { mutableStateOf<List<Updater.CachedApk>>(emptyList()) }
     var cacheNote by remember { mutableStateOf<String?>(null) }
-    var changelogTick by remember { mutableIntStateOf(0) }
+    var notesExpanded by remember { mutableStateOf(false) }
 
-    fun refreshCacheBytes() {
-        cacheBytes = runCatching {
+    fun refreshCachedApks() {
+        cachedApks = runCatching {
             val dir = Updater.updatesDir(context)
-            Updater.cachedApkBytes(dir.listFiles()?.toList().orEmpty())
-        }.getOrDefault(0L)
+            val keep = UpdateReadyStore.ready(context)?.filePath
+            Updater.cachedApkList(dir.listFiles()?.toList().orEmpty(), keep)
+        }.getOrDefault(emptyList())
     }
 
-    LaunchedEffect(context) { refreshCacheBytes() }
+    LaunchedEffect(context) { refreshCachedApks() }
 
     fun check() {
         if (checking || busy) return
@@ -1184,7 +1261,7 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             result = Updater.checkForUpdateAsync(context, channel = useChannel)
             checking = false
             checked = true
-            refreshCacheBytes()
+            refreshCachedApks()
         }
     }
 
@@ -1231,6 +1308,8 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
         when (download.phase) {
             UpdateDownloadPhase.Done -> if (prevPhase != UpdateDownloadPhase.Done) {
                 ready = UpdateReadyStore.ready(context)
+                refreshCachedApks()
+                cacheNote = null
                 download.filePath?.let { install(File(it)) }
             }
             UpdateDownloadPhase.Failed -> if (prevPhase != UpdateDownloadPhase.Failed) {
@@ -1243,8 +1322,15 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
 
     val available = result as? UpdateCheckResult.Available
     val asset = available?.let { Updater.preferredApk(it.release) }
-    val notes = available?.let { Updater.displayNotes(it.release.body) }
-    val readyCached = ready
+    val upToDate = result as? UpdateCheckResult.UpToDate
+    // Notes for the newest release on the chosen channel, shown whether an
+    // update is available or the build is already current so the viewer is
+    // reachable on every check, not only when there is something to install.
+    val notesRelease: ReleaseInfo? = available?.release ?: upToDate?.release
+    val notes = notesRelease?.let { Updater.displayNotes(it.body) }
+    val totalCachedBytes = cachedApks.filter { !it.isPartial }.sumOf { it.sizeBytes }
+    val clearableBytes = Updater.clearableApkBytes(cachedApks)
+    val keptCached = cachedApks.firstOrNull { it.isKept }
 
     PlainPage(title = "Update", onBack = onBack) {
         // Checklist #101: the single update pipeline. The check-status line
@@ -1424,55 +1510,143 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             )
         }
 
-        // IMP-176 changelog viewer: the available release's notes, rendered
-        // through the shared MarkdownText; an expanded dialog with the same
-        // notes is also reachable from the auto-prompt.
-        if (available != null) {
+        // IMP-176 changelog viewer: notes for the newest release on the
+        // chosen channel, shown whether an update is available or the
+        // build is already current. Collapsed it shows title plus a short
+        // preview; expanded it renders the full body through the shared
+        // MarkdownText. The auto-prompt dialog shows the same notes.
+        if (notesRelease != null) {
             Spacer(Modifier.height(16.dp))
-            GroupLabel("What's new in ${available.release.tagName}")
+            val heading = when {
+                available != null -> "What's new in ${notesRelease.tagName}"
+                notesRelease.prerelease -> "Current pre-release ${notesRelease.tagName}"
+                else -> "Release notes for ${notesRelease.tagName}"
+            }
+            GroupLabel(heading)
             GroupCard {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    if (available.release.title.isNotBlank() && available.release.title != available.release.tagName) {
-                        Text(available.release.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
+                    if (notesRelease.title.isNotBlank() && notesRelease.title != notesRelease.tagName) {
+                        Text(notesRelease.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
                         Spacer(Modifier.height(6.dp))
                     }
+                    if (available == null) {
+                        Text(
+                            "You are up to date on the ${if (channel == UpdateChannel.PRERELEASE) "pre-release" else "stable"} channel.",
+                            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    if (notesRelease.prerelease) {
+                        Text(
+                            "Pre-release",
+                            style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     if (!notes.isNullOrBlank()) {
-                        com.example.shiina.chat.MarkdownText(notes)
+                        if (notesExpanded) {
+                            com.example.shiina.chat.MarkdownText(notes)
+                        } else {
+                            Text(
+                                notes.take(280).trimEnd() + if (notes.length > 280) "\u2026" else "",
+                                style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
+                            )
+                        }
+                        if (notes.length > 280 || notesRelease.htmlUrl.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (notesExpanded) "Show less" else "Read full notes",
+                                    style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
+                                    modifier = Modifier.clickable { notesExpanded = !notesExpanded }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                )
+                                if (notesRelease.htmlUrl.startsWith("http")) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "View release online", style = ShiinaType.Caption,
+                                        color = LocalShiinaColors.current.accent,
+                                        modifier = Modifier.clickable {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(notesRelease.htmlUrl))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            }
+                                        }.padding(horizontal = 4.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Text(
                             "No release notes were provided for this version.",
                             style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
                         )
-                    }
-                    if (available.release.htmlUrl.startsWith("http")) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "View release online", style = ShiinaType.Caption,
-                            color = LocalShiinaColors.current.accent,
-                            modifier = Modifier.clickable {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(available.release.htmlUrl))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }
-                            }.padding(vertical = 4.dp),
-                        )
+                        if (notesRelease.htmlUrl.startsWith("http")) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "View release online", style = ShiinaType.Caption,
+                                color = LocalShiinaColors.current.accent,
+                                modifier = Modifier.clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(notesRelease.htmlUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                }.padding(vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
+        } else if (result is UpdateCheckResult.Failed) {
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("Release notes")
+            GroupCard {
+                Text(
+                    "Notes are unavailable because the update check failed on every mirror. Use Check updates above to try again.",
+                    style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
 
-        // IMP-176 cached-APK cleaner: frees downloaded update APKs except
-        // the one currently ready to install.
+        // IMP-176 cached-APK cleaner: lists each cached file with its size,
+        // marks the ready update as kept, and frees everything else.
         Spacer(Modifier.height(16.dp))
         GroupLabel("Cached updates")
         GroupCard {
-            ListRow(
-                title = "Downloaded APKs on this phone",
-                subtitle = if (cacheBytes > 0L) "${sizeLabel(cacheBytes)} cached (ready updates are kept)." else "Nothing cached right now.",
-                chevron = false, first = true,
-            )
+            if (cachedApks.isEmpty()) {
+                ListRow(
+                    title = "Downloaded APKs on this phone",
+                    subtitle = "Nothing cached right now.",
+                    chevron = false, first = true,
+                )
+            } else {
+                cachedApks.forEachIndexed { idx, cached ->
+                    val suffix = when {
+                        cached.isKept -> " \u00B7 kept (ready to install)"
+                        cached.isPartial -> " \u00B7 partial download"
+                        else -> ""
+                    }
+                    ListRow(
+                        title = cached.name,
+                        subtitle = "${sizeLabel(cached.sizeBytes)}$suffix",
+                        chevron = false, first = idx == 0,
+                    )
+                }
+                ListRow(
+                    title = "Total cached",
+                    subtitle = buildString {
+                        append(sizeLabel(totalCachedBytes))
+                        if (keptCached != null) append(" \u00B7 keeping ${sizeLabel(keptCached.sizeBytes)}")
+                        if (clearableBytes > 0L) append(" \u00B7 ${sizeLabel(clearableBytes)} can be cleared")
+                    },
+                    chevron = false,
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ShiinaButton(
                     "Clear cached APKs",
@@ -1480,23 +1654,25 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                         scope.launch(Dispatchers.IO) {
                             val freed = Updater.clearCachedApks(context)
                             withContext(Dispatchers.Main) {
-                                refreshCacheBytes()
+                                refreshCachedApks()
                                 ready = UpdateReadyStore.ready(context)
                                 cacheNote = if (freed > 0L) {
                                     "Freed ${sizeLabel(freed)} of cached APKs."
+                                } else if (keptCached != null) {
+                                    "Nothing to clear \u2014 only the ready update is kept."
                                 } else {
-                                    "Nothing to clear (only the ready update, if any, is kept)."
+                                    "Nothing to clear."
                                 }
                             }
                         }
                     },
-                    enabled = cacheBytes > 0L && !busy,
+                    enabled = clearableBytes > 0L && !busy,
                     large = false,
                 )
-                if (readyCached != null) {
+                if (keptCached != null) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Keeping ${readyCached.tagName} (ready to install).",
+                        "Keeping ${sizeLabel(keptCached.sizeBytes)} (ready to install).",
                         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                     )
                 }
@@ -1509,7 +1685,6 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             }
             Spacer(Modifier.height(6.dp))
         }
-        @Suppress("UNUSED_EXPRESSION") changelogTick
     }
 }
 

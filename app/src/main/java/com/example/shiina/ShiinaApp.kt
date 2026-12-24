@@ -78,6 +78,7 @@ import com.example.shiina.capsule.CapsuleVisualState
 import com.example.shiina.calls.CallAudioCheckRoot
 import com.example.shiina.calls.CallHistoryRoot
 import com.example.shiina.calls.ActiveCallScreen
+import com.example.shiina.calls.CallStateHolder
 import com.example.shiina.calls.CallPersonaRoot
 import com.example.shiina.calls.CallSettingsRoot
 import com.example.shiina.calls.CallTemplatesRoot
@@ -456,11 +457,27 @@ fun ShiinaRoot() {
     }
     val currentSessionId = chat.conversationId.orEmpty()
 
+    // IMP-179: manual-return suppression flag for the in-call page.
+    // Declared before push/pop (which read/write it); set when the user
+    // leaves ActiveCall during a live call, cleared on manual re-open
+    // and when the call ends.
+    var callAutoNavSuppressedForId by remember { mutableStateOf<String?>(null) }
+
     fun push(route: Route, param: String = "") {
         val entry = NavEntry(route, param)
+        // IMP-179: a manual open of the in-call page clears any earlier
+        // auto-nav suppression for the live call, so the user can return.
+        if (route == Route.ActiveCall) callAutoNavSuppressedForId = null
         if (stack.lastOrNull() != entry) stack += entry
     }
     fun pop() {
+        // IMP-179: manually leaving the in-call page during a live call
+        // suppresses auto-navigation back to it for this call only.
+        val leaving = stack.lastOrNull()
+        if (leaving?.route == Route.ActiveCall) {
+            val liveId = CallStateHolder.current.value?.telecomId
+            if (liveId != null) callAutoNavSuppressedForId = liveId
+        }
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
             if (stack.last().route == Route.Chat && reopenDrawerOnBack) {
@@ -497,6 +514,27 @@ fun ShiinaRoot() {
         val idx = stack.indexOfLast { it.route == Route.Chat }
         if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) }
         else resetChat()
+    }
+    // IMP-179: auto-open the full-screen in-call UI while a Telecom call
+    // is live. The holder is the single source: `non-null current` means
+    // ShiinaInCallService has a live call. Declared here (after `push`)
+    // because it calls it; `callAutoNavSuppressedForId` is hoisted above
+    // `push`/`pop` which also touch it. Auto-navigation fires once per
+    // call (tracked by telecomId); if the user leaves the ActiveCall page
+    // manually during the same call, suppression keeps us from yanking
+    // them back — a later manual open (Settings, capsule) clears it.
+    // When the call ends the flag resets so the next call reopens.
+    val liveCallForNav by CallStateHolder.current.collectAsState()
+    LaunchedEffect(liveCallForNav?.telecomId) {
+        val live = liveCallForNav ?: run {
+            callAutoNavSuppressedForId = null
+            return@LaunchedEffect
+        }
+        if (live.isEnded) return@LaunchedEffect
+        if (callAutoNavSuppressedForId == live.telecomId) return@LaunchedEffect
+        if (stack.lastOrNull()?.route != Route.ActiveCall) {
+            push(Route.ActiveCall)
+        }
     }
     fun newChat() {
         // The store creates the row and the page opens it empty; this is the only

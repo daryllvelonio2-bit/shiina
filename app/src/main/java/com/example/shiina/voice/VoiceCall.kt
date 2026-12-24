@@ -182,7 +182,10 @@ object VoiceCallStore {
  * ([VoiceCallAudioRouter]) while it is up, releasing both on exit.
  * Streaming replies prefer [VoiceCallHost.respondStreaming] (spoken
  * sentence-by-sentence via [ReadAloudController.speakStreaming]) and
- * fall back to the settled reply.
+ * fall back to the settled reply, spoken through the call path
+ * ([ReadAloudController.speakCall]) so the call never waits for the
+ * whole reply before sound starts and never stays silent just because
+ * the chat-wide read-aloud preference is off.
  *
  * Host wiring is the caller's job: the app-side bridge exists in this
  * package — [ChatVoiceCallHost] drives the live `ChatState` through its
@@ -209,6 +212,14 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     val routerState by VoiceCallAudioRouter.state.collectAsState()
     val speaking by readAloud.speaking.collectAsState()
     val scope = rememberCoroutineScope()
+    // IMP-178: the call speaks its replies even when the chat-wide
+    // "Read every answer aloud" preference is off — the user is in a
+    // spoken call. Restored on dispose so chat read-aloud keeps its gate.
+    DisposableEffect(readAloud) {
+        val previous = readAloud.streamForced
+        readAloud.streamForced = true
+        onDispose { readAloud.streamForced = previous }
+    }
     DisposableEffect(controller, readAloud, vadCapture) {
         onDispose {
             controller.destroy()
@@ -224,21 +235,39 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     // IMP-073: system Back closes the inline records list instead of popping this page.
     androidx.activity.compose.BackHandler(enabled = showRecords) { showRecords = false }
     var pressing by remember { mutableStateOf(false) }
-    var lastFinal by remember { mutableStateOf("") }
     var assistantLine by remember { mutableStateOf<String?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
     var handsFree by remember { mutableStateOf(VoicePrefs.getHandsFree(appContext)) }
     var routeLabel by remember { mutableStateOf<String?>(null) }
+    // IMP-177: with an enabled offline voice pack the streaming VAD capture
+    // (Silero when a model file exists, energy detection otherwise) endpoints
+    // speech and the pack transcribes the utterance. Without a pack the
+    // system recognizer listens continuously (its own endpointing) and VAD
+    // capture stays off so only one component owns the microphone.
+    val packEnabled = remember(appContext, handsFree) {
+        runCatching { VoicePacksStore.enabledPackName(appContext) }.getOrNull() != null
+    }
+    // Turn epoch: a barge-in bumps it so an in-flight streaming reply stops
+    // speaking instead of resuming with the next delta.
+    var turnEpoch by remember { mutableStateOf(0) }
 
     fun startHandsFree() {
         VoiceCallAudioRouter.requestFocus(appContext)
-        routeLabel = VoiceCallAudioRouter.applyFallback(appContext)?.label
-            ?: VoiceCallAudioRouter.state.value.routeNote
+        routeLabel = VoiceCallAudioRouter.applyFallback(
+            appContext,
+            order = VoiceCallAudioRouter.resolveOrder(VoicePrefs.getCallRoute(appContext)),
+        )?.label ?: VoiceCallAudioRouter.state.value.routeNote
+        if (!packEnabled) {
+            vadCapture.stop()
+            statusLine = "Hands-free on (system recognizer) — just talk; pause to end a turn, talk over me to interrupt."
+            if (!controller.needsPermission() && !controller.state.value.listening) controller.start()
+            return
+        }
         val availability = SileroVadLocator.availability(appContext)
         val model = (availability as? VadAvailability.Silero)?.modelFile
         val started = vadCapture.start(appContext, sileroModel = model)
         statusLine = when {
-            !started -> vadState.note ?: "Hands-free could not start the microphone."
+            !started -> vadCapture.state.value.note ?: "Hands-free could not start the microphone."
             availability is VadAvailability.Silero -> "Hands-free on (Silero) — just talk; pause to end a turn, talk over me to interrupt."
             else -> "Hands-free on (energy detection) — just talk; pause to end a turn, talk over me to interrupt."
         }
@@ -246,66 +275,125 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
 
     fun stopHandsFree() {
         vadCapture.stop()
-        readAloud.cancelStreaming()
+        controller.cancel()
         readAloud.stop()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        statusLine = if (granted) "Microphone on. Hold the ball and talk."
-        else "Microphone permission denied — voice calls need it to listen."
         if (granted) {
-            pressing = true
-            controller.start()
+            if (handsFree) {
+                statusLine = "Microphone on."
+                startHandsFree()
+            } else {
+                statusLine = "Microphone on. Hold the ball and talk."
+                pressing = true
+                controller.start()
+            }
+        } else {
+            statusLine = "Microphone permission denied — voice calls need it to listen."
         }
     }
 
-    // Hands-free events: barge-in on SpeechStart while speaking, turn on SpeechEnd.
+    // IMP-178 duplex: entering the call grabs transient audio focus and
+    // lands on the persisted route preference (Bluetooth earbuds first
+    // when connected) with graceful fallback. The route picker below
+    // re-requests a route explicitly and persists the accepted choice.
+    DisposableEffect(Unit) {
+        VoiceCallAudioRouter.requestFocus(appContext)
+        routeLabel = VoiceCallAudioRouter.applyFallback(
+            appContext,
+            order = VoiceCallAudioRouter.resolveOrder(VoicePrefs.getCallRoute(appContext)),
+        )?.label ?: VoiceCallAudioRouter.state.value.routeNote
+        onDispose { VoiceCallAudioRouter.release(appContext) }
+    }
+
+    // IMP-177: persisted hands-free mode resumes when the call screen opens.
+    LaunchedEffect(Unit) {
+        if (handsFree) {
+            if (controller.needsPermission()) {
+                statusLine = "Allow microphone to use hands-free voice."
+            } else {
+                startHandsFree()
+            }
+        }
+    }
+
+    // System-recognizer hands-free path (no offline pack): barge-in fires on
+    // the recognizer's own speech-start event (VoiceInputController hook).
+    DisposableEffect(controller, handsFree, packEnabled) {
+        controller.onSpeechStart = {
+            if (handsFree && !packEnabled && VoicePrefs.getBargeIn(appContext) &&
+                (readAloud.speaking.value || readAloud.isStreaming())
+            ) {
+                turnEpoch++
+                readAloud.stop()
+                statusLine = "Interrupted — listening to you."
+            }
+        }
+        onDispose { controller.onSpeechStart = null }
+    }
+
+    // VAD barge-in: speech start while TTS plays stops playback at once and
+    // bumps the epoch so an in-flight streaming reply stays silent.
     val handsFreeActive = handsFree
-    LaunchedEffect(handsFreeActive, vadState.inSpeech, vadState.level) {
-        if (!handsFreeActive) return@LaunchedEffect
+    LaunchedEffect(handsFreeActive, packEnabled, vadState.inSpeech, speaking) {
+        if (!handsFreeActive || !packEnabled) return@LaunchedEffect
         if (vadState.inSpeech && speaking && VoicePrefs.getBargeIn(appContext)) {
+            turnEpoch++
             readAloud.stop()
-            readAloud.cancelStreaming()
             statusLine = "Interrupted — listening to you."
         }
     }
-    var lastVadUtterance by remember { mutableStateOf<ShortArray?>(null) }
-    LaunchedEffect(handsFreeActive, vadState.inSpeech) {
-        if (!handsFreeActive || vadState.inSpeech) return@LaunchedEffect
+    var lastVadSeq by remember { mutableStateOf(-1) }
+    LaunchedEffect(handsFreeActive, packEnabled, vadState.utteranceSeq) {
+        if (!handsFreeActive || !packEnabled) return@LaunchedEffect
+        if (vadState.utteranceSeq < 0 || vadState.utteranceSeq == lastVadSeq) return@LaunchedEffect
+        lastVadSeq = vadState.utteranceSeq
         val pcm = vadCapture.utterancePcm
-        if (pcm.isNotEmpty() && pcm.contentHashCode() != lastVadUtterance?.contentHashCode()) {
-            lastVadUtterance = pcm
-            // Utterance complete: transcribe via the enabled offline pack
-            // when one is chosen; otherwise the system recognizer path
-            // (VoiceInputController) owns transcription and its settled
-            // final below drives the turn.
-            val text = withContext(Dispatchers.IO) {
-                runCatching { transcribeEnabledPack(appContext, pcm) }.getOrNull()
-            }
-            if (!text.isNullOrBlank() && text != lastFinal) {
-                lastFinal = text
-                settleTurn(appContext, host, readAloud, text, { assistantLine = it }, { statusLine = it }, { records = VoiceCallStore.load(appContext) })
-            }
+        if (pcm.isEmpty()) return@LaunchedEffect
+        // Utterance complete: transcribe through the enabled offline pack
+        // (this path only runs when a pack is enabled).
+        val text = withContext(Dispatchers.IO) {
+            runCatching { transcribeEnabledPack(appContext, pcm) }.getOrNull()
+        }
+        if (!text.isNullOrBlank()) {
+            val epoch = turnEpoch
+            settleTurn(
+                appContext, host, readAloud, text,
+                { assistantLine = it }, { statusLine = it },
+                { records = VoiceCallStore.load(appContext) },
+                isCurrent = { turnEpoch == epoch },
+            )
         }
     }
 
     // Settle a final transcript exactly once per recognition result.
     LaunchedEffect(voiceState.finalText, voiceState.listening) {
         val text = voiceState.finalText
-        if (!voiceState.listening && text.isNotBlank() && text != lastFinal) {
-            lastFinal = text
-            settleTurn(appContext, host, readAloud, text, { assistantLine = it }, { statusLine = it }, { records = VoiceCallStore.load(appContext) }, error = voiceState.error)
+        if (!voiceState.listening && text.isNotBlank()) {
+            val epoch = turnEpoch
+            settleTurn(
+                appContext, host, readAloud, text,
+                { assistantLine = it }, { statusLine = it },
+                { records = VoiceCallStore.load(appContext) },
+                error = voiceState.error,
+                isCurrent = { turnEpoch == epoch },
+            )
         }
     }
 
-    // IMP-177: hands-free recognition runs through the system recognizer
-    // too — while hands-free is on, keep it listening so VAD segments land
-    // as recognizer finals (the offline-pack choice is transcribed from
-    // the VAD PCM above instead). Restart after each final settles.
-    LaunchedEffect(handsFree, voiceState.listening, voiceState.finalText) {
+    // IMP-177: without an offline pack hands-free listening runs through the
+    // continuous system recognizer (its finals settle above and it restarts
+    // after each). With a pack, VAD capture owns the mic instead, so cancel
+    // any recognizer session to avoid two mic owners.
+    LaunchedEffect(handsFree, packEnabled, voiceState.listening, voiceState.finalText) {
         if (!handsFree) return@LaunchedEffect
+        if (packEnabled) {
+            if (voiceState.listening) controller.cancel()
+            return@LaunchedEffect
+        }
         if (!voiceState.listening && !controller.needsPermission()) {
             controller.start()
         }
@@ -343,7 +431,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                         if (controller.needsPermission()) {
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
-                            controller.start()
+                            startHandsFree()
                         }
                     } else if (controller.needsPermission()) {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -393,9 +481,11 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                     VoicePrefs.setHandsFree(appContext, on)
                     if (on) {
                         if (controller.needsPermission()) {
+                            statusLine = "Allow microphone to use hands-free voice."
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            startHandsFree()
                         }
-                        startHandsFree()
                     } else {
                         stopHandsFree()
                     }
@@ -410,13 +500,17 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 Spacer(Modifier.height(4.dp))
                 Text(note, style = ShiinaType.Caption, color = c.ink3)
             }
-            // Route picker: only routes the device actually offers.
+            // Route picker (IMP-178): only routes the device actually
+            // offers. A tap requests the route and persists it so the
+            // next call lands there first; a refused route keeps the
+            // current one and says why, never a fake claim.
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VoiceCallAudioRouter.availableRoutes(appContext).forEach { route ->
                     TextButton(onClick = {
                         VoiceCallAudioRouter.requestFocus(appContext)
                         val ok = VoiceCallAudioRouter.requestRoute(appContext, route)
+                        if (ok) VoicePrefs.setCallRoute(appContext, VoiceCallAudioRouter.preferenceForRoute(route))
                         routeLabel = if (ok) route.label else VoiceCallAudioRouter.state.value.routeNote
                     }) {
                         Text(route.label, color = if (routerState.route == route) c.accent else c.ink2)
@@ -471,6 +565,8 @@ private suspend fun settleTurn(
     onStatus: (String?) -> Unit,
     onRecords: () -> Unit,
     error: String? = null,
+    /** False once a barge-in interrupted this turn (silences remaining TTS). */
+    isCurrent: () -> Boolean = { true },
 ) {
     if (host == null) {
         val record = VoiceCallRecord(userText = text, assistantText = null, error = error)
@@ -483,10 +579,10 @@ private suspend fun settleTurn(
     var streamed = false
     val reply = try {
         val streaming = host.respondStreaming(text) { delta ->
-            streamed = readAloud.speakStreaming(delta)
+            if (isCurrent()) streamed = readAloud.speakStreaming(delta)
         }
         if (streaming != null) {
-            readAloud.finishStreaming()
+            if (isCurrent()) readAloud.finishStreaming()
             streaming
         } else {
             host.respondAsync(text)
@@ -496,9 +592,10 @@ private suspend fun settleTurn(
     } catch (_: Exception) {
         null
     }
-    // Speak a settled (non-streamed) reply through the normal read path.
-    if (reply != null && !streamed) {
-        readAloud.speak(reply)
+    // Speak a settled (non-streamed) reply through the call path, which
+    // speaks even when the chat-wide read-aloud preference is off.
+    if (reply != null && !streamed && isCurrent()) {
+        readAloud.speakCall(reply)
     }
     val record = VoiceCallRecord(userText = text, assistantText = reply, error = error)
     VoiceCallStore.append(context, record)
@@ -506,8 +603,9 @@ private suspend fun settleTurn(
     onAssistant(reply)
     onStatus(
         when {
-            reply != null -> null
-            else -> "No spoken reply settled — the answer may still be working in chat, or the model gave none."
+            reply == null -> "No spoken reply settled — the answer may still be working in chat, or the model gave none."
+            !isCurrent() -> "Interrupted — reply shown above; listening to you."
+            else -> null
         },
     )
 }

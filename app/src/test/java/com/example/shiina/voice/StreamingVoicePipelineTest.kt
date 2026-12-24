@@ -91,6 +91,34 @@ class StreamingVoicePipelineTest {
             ),
             VoiceCallAudioRouter.preferredOrder(),
         )
+        // Route -> persisted id round-trips through the preference map.
+        VoiceCallAudioRouter.Route.entries.forEach { route ->
+            assertEquals(route, VoiceCallAudioRouter.routeForPreference(VoiceCallAudioRouter.preferenceForRoute(route)))
+        }
+    }
+
+    @Test fun resolveOrderLeadsWithPreferenceThenFallsBack() {
+        // A specific preference leads; the rest follow in spec order so an
+        // unavailable preference degrades gracefully instead of stranding.
+        val btFirst = VoiceCallAudioRouter.resolveOrder("bluetooth")
+        assertEquals(VoiceCallAudioRouter.Route.BLUETOOTH, btFirst.first())
+        assertEquals(4, btFirst.size)
+        assertEquals(btFirst.toSet(), VoiceCallAudioRouter.preferredOrder().toSet())
+        val spkFirst = VoiceCallAudioRouter.resolveOrder("speaker")
+        assertEquals(VoiceCallAudioRouter.Route.SPEAKER, spkFirst.first())
+        assertEquals(
+            listOf(
+                VoiceCallAudioRouter.Route.SPEAKER,
+                VoiceCallAudioRouter.Route.BLUETOOTH,
+                VoiceCallAudioRouter.Route.WIRED,
+                VoiceCallAudioRouter.Route.EARPIECE,
+            ),
+            spkFirst,
+        )
+        // Auto/unknown = spec order unchanged.
+        assertEquals(VoiceCallAudioRouter.preferredOrder(), VoiceCallAudioRouter.resolveOrder("auto"))
+        assertEquals(VoiceCallAudioRouter.preferredOrder(), VoiceCallAudioRouter.resolveOrder("carrier-pigeon"))
+        assertEquals(VoiceCallAudioRouter.preferredOrder(), VoiceCallAudioRouter.resolveOrder(""))
     }
 
     @Test fun routeLabelsAreHonest() {
