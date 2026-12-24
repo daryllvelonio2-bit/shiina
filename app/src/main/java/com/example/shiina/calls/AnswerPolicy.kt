@@ -66,8 +66,9 @@ object AnswerPolicyStore {
 
     /**
      * Numbers the AI must never pick up — the user always answers these
-     * themself ("always-answer-myself list", P163). Exact string match on
-     * the normalised form ([digitsOnly] with a leading '+' kept).
+     * themself ("always-answer-myself list", P163). Matched through
+     * [numbersEqualForPolicy] (IMP-142): digit-normalised, suffix/
+     * country-code tolerant, so `0917…` blocks `+63917…` too.
      */
     fun getAlwaysMine(context: Context): List<String> =
         prefs(context).getStringSet("answer_always_mine", emptySet())?.toList().orEmpty()
@@ -79,9 +80,9 @@ object AnswerPolicyStore {
     }
 
     /**
-     * Allowed number rules (P163): substrings/prefixes of the normalised
-     * number that make a caller "listed" for [AutoAnswerWho.LISTED].
-     * Empty list = nobody is listed.
+     * Allowed number rules (P163): suffix rules of the normalised number
+     * (at least 7 digits, IMP-142) that make a caller "listed" for
+     * [AutoAnswerWho.LISTED]. Empty list = nobody is listed.
      */
     fun getListedRules(context: Context): List<String> =
         prefs(context).getStringSet("answer_listed_rules", emptySet())?.toList().orEmpty()
@@ -103,19 +104,50 @@ fun normalizeNumber(raw: String?): String {
 }
 
 /**
+ * IMP-142 number identity for exact-entry lists (always-mine / listed
+ * numbers): digit-normalised forms match when exactly equal, or — when
+ * both are at least 7 digits and the shorter is a suffix of the longer
+ * (country-code tolerant: `5551234` matches `+15551234`), or they share
+ * the last-9-digits tail (trunk-prefix tolerant: local `0917…` matches
+ * `+63917…`, whose country code replaces the trunk 0). Entries shorter
+ * than 7 digits never match anything but themselves exactly, so a 1–3
+ * digit fragment can never claim every caller. Pure, JVM-testable —
+ * mirrors the suffix-9 identity in [numbersMatch].
+ */
+fun numbersEqualForPolicy(a: String?, b: String?): Boolean {
+    val x = normalizeNumber(a).removePrefix("+")
+    val y = normalizeNumber(b).removePrefix("+")
+    if (x.isEmpty() || y.isEmpty()) return false
+    if (x == y) return true
+    val shorter = minOf(x.length, y.length)
+    if (shorter < 7) return false
+    val (short, long) = if (x.length <= y.length) x to y else y to x
+    if (long.endsWith(short)) return true
+    // Trunk/country-code swap: same last-9 tail (0917… ≡ +63917…).
+    return x.length >= 9 && y.length >= 9 && x.takeLast(9) == y.takeLast(9)
+}
+
+/**
  * Pure answer decision (P163). True only when every gate passes:
  *
  * 1. policy disabled → false;
  * 2. caller on the always-mine list → false (user answers themself, always);
  * 3. no caller number (withheld/private) → false: the AI never auto-answers
  *    a call it cannot identify, whatever [who] says;
- * 4. [who] admits the caller: ALL → yes; UNKNOWN → only when NOT listed;
- *    LISTED → only when listed by [listedRules]; NONE → no.
+ * 4. [who] admits the caller: ALL → yes; UNKNOWN → only when NOT listed
+ *    and not a known saved Contact (IMP-142: the host positively confirms
+ *    [inContacts] == false, or the check is unknown so plain not-listed
+ *    behaviour stands); LISTED → only when listed by [listedRules];
+ *    NONE → no.
  *
  * A "listed" match is a normalised prefix/substring rule hit, or an exact
- * match in [listedNumbers] (e.g. contacts the host resolved). Kind/store
- * rules from the saved policy are applied by the caller building
- * [listedRules]; this function stays a pure predicate over its inputs.
+ * match in [listedNumbers] (e.g. contacts the host resolved). Exact-entry
+ * lists ([alwaysMine]/[listedNumbers]) match through
+ * [numbersEqualForPolicy] — digit-normalised, suffix/country-code
+ * tolerant (IMP-142): `0917…` matches `+63917…`; entries under 7 digits
+ * match only themselves exactly. Kind/store rules are applied by the
+ * caller building [listedRules]; this function stays a pure predicate
+ * over its inputs.
  *
  * IMP-180 group rules (all optional, off by default):
  * - [ContactGroupRule.NOT_IN_CONTACTS] in [groupRules] with [inContacts] =
@@ -139,8 +171,13 @@ fun shouldAutoAnswer(
     if (!enabled) return false
     val caller = normalizeNumber(callerNumber)
     if (caller.isBlank()) return false
-    if (alwaysMine.any { normalizeNumber(it) == caller }) return false
-    var listed = listedNumbers.any { normalizeNumber(it) == caller } ||
+    // IMP-142: identity matching through [numbersEqualForPolicy] (digit-
+    // normalised, suffix/country-code tolerant) so "0917…" blocks its
+    // "+63917…" caller and a 7-digit always-mine entry blocks its
+    // international form. Short (1–6 digit) fragments match only
+    // themselves exactly, never every caller by substring.
+    if (alwaysMine.any { numbersEqualForPolicy(it, caller) }) return false
+    var listed = listedNumbers.any { numbersEqualForPolicy(it, caller) } ||
         listedRules.any { rule ->
             val r = normalizeNumber(rule).removePrefix("+")
             // IMP-142: suffix match on digit-normalized forms (country-code
@@ -157,7 +194,13 @@ fun shouldAutoAnswer(
         inContacts == false
     return when (who) {
         AnswerPolicyStore.AutoAnswerWho.ALL -> true
-        AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> !listed || notInContactsRule
+        // IMP-142: a saved Contact is never an "unknown number" — under
+        // UNKNOWN the AI picks up only callers the host could positively
+        // confirm are NOT in Contacts (inContacts == false). Unknown
+        // (null: no READ_CONTACTS / lookup failed) keeps the plain
+        // not-listed behaviour so existing setups are unaffected.
+        AnswerPolicyStore.AutoAnswerWho.UNKNOWN ->
+            (!listed || notInContactsRule) && inContacts != true
         AnswerPolicyStore.AutoAnswerWho.LISTED -> listed || notInContactsRule
         AnswerPolicyStore.AutoAnswerWho.NONE -> false
     }
