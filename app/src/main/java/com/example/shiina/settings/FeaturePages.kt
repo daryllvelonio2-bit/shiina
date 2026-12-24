@@ -259,8 +259,8 @@ fun FeaturePage(
         // Needs you / Digest / Catch-up / Rules / Recorded in one scroll.
         // No in-page diag swap (the old showDiag -> ProactiveDiagRoot swap is
         // gone; the sections are on this page) and no orphaned second page
-        // (NotificationCenterRoot is now a thin alias to ProactiveRoot).
-        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack, onOpenHints = onOpenHints, focusKey = focusKey)
+        // (NotificationCenterRoot delegates to ProactiveRoot; mounted here).
+        Feature.NOTIFICATIONS -> com.example.shiina.notifications.NotificationCenterRoot(onBack = onBack, onOpenHints = onOpenHints, focusKey = focusKey)
         Feature.DEV -> DeveloperOptionsHostPage(context, onBack)
         Feature.DIAGNOSTICS -> DiagnosticsSheetRoot(onBack)
         Feature.RUN_RECORDS -> RunRecordsRoot(onBack)

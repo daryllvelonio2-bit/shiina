@@ -475,12 +475,6 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
                 value = if (readOn) "Armed" else "Done",
                 chevron = false,
             )
-            ListRow(
-                "Learn digests",
-                subtitle = "Daily/weekly/monthly learn digests have no producer in this build yet; counts above never claim them.",
-                value = "Not wired",
-                chevron = false,
-            )
         }
         GroupLabel("Recent inbox")
         GroupCard {
@@ -682,7 +676,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
         GroupCard(
             note = if (watermarks.known)
                 "Grouped with core CatchUp over recorded notifications posted after both watermarks. Counts are real recorded items."
-            else "Grouping uses core CatchUp over recorded items only. It needs two watermarks (when watching started and when the phone was last locked); the runtime writes them when it watches, so this stays empty until both exist — counts are never guessed.",
+            else "Grouping uses core CatchUp over recorded items only. It needs two watermarks: when Read notifications was turned on (stamped when you turn it on) and when the phone was last locked (stamped by the runtime when the screen locks). This stays empty until both exist — counts are never guessed.",
         ) {
             if (!watermarks.known || catchUp.isEmpty()) {
                 ListRow(
