@@ -168,10 +168,6 @@ class AgentLoop(
      * Null when no cost cap is set; the loop then never fetches prices.
      */
     internal val priceBook: suspend () -> Map<String, com.example.shiina.core.model.usage.PriceTable?> = { emptyMap() },
-    /** IMP-1
-
-[tool argument clipped when replayed: middle omitted]
-
     /** IMP-188: history + starting step for a resumed run; consumed once by [loop]. */
     internal var resumeFrom: AgentCheckpoint? = null,
     /** Model for planning task stages ([stages]) (lightweight model); null uses the main model. */
