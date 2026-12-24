@@ -1,6 +1,7 @@
 package com.example.shiina.exporting
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -148,7 +149,7 @@ fun ExportConversationSheet(
 
             Text("Format", style = ShiinaType.Label, color = c.ink2)
             Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 ExportFileFormat.entries.filter { it.available }.forEach { option ->
                     SelectChip(
                         text = option.label.substringBefore(" ("),

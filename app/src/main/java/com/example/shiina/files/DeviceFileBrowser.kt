@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,9 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -389,7 +392,7 @@ fun DeviceFileBrowserRoot(
     val trailLabels by produceState<Map<Uri, String>>(emptyMap(), trail) {
         value = withContext(Dispatchers.IO) { trail.associateWith { TreeBrowser.rootName(context, it) } }
     }
-    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -404,7 +407,7 @@ fun DeviceFileBrowserRoot(
             )
         }
         // Breadcrumb trail (real document ids, top = the granted root).
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
             trail.forEachIndexed { i, uri ->
                 val label = trailLabels[uri]
                     ?: treeDocumentIdOf(context, uri)

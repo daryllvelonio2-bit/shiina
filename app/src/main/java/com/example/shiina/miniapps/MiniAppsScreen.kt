@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -116,6 +120,9 @@ fun MiniAppsRoot(
     var permissionsFor by remember { mutableStateOf<String?>(null) }
     var enabledOnly by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // IMP-055: ⋯ row menu, exposed app id (null = closed). Wired to the
+    // row's existing actions instead of a decorative glyph.
+    var menuFor by remember { mutableStateOf<String?>(null) }
 
     val apps by produceState<List<com.example.shiina.core.miniapp.MiniAppEntry>?>(null, changes, resumes) {
         value = withContext(Dispatchers.IO) {
@@ -222,7 +229,61 @@ fun MiniAppsRoot(
                             else message = "Run screen is not wired by the host yet (MiniAppsRoot(onOpenRun = null))."
                         },
                         trailing = {
-                            Text("⋯", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3)
+                            // IMP-055: ⋯ opens a menu with this row's existing
+                            // actions (Open, Enable/Disable, Export, Permissions,
+                            // Delete) instead of a dead text glyph.
+                            Box {
+                                Box(
+                                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                                        .clickable { menuFor = e.id },
+                                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                                ) {
+                                    Icon(
+                                        ShiinaIcons.MoreDots,
+                                        contentDescription = "More actions for ${e.name}",
+                                        tint = LocalShiinaColors.current.ink3,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                val menuOn = enabledMap[e.id] ?: true
+                                DropdownMenu(
+                                    expanded = menuFor == e.id,
+                                    onDismissRequest = { menuFor = null },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Open") },
+                                        onClick = {
+                                            val run = onOpenRun
+                                            menuFor = null
+                                            if (run != null) run(e.id)
+                                            else message = "Run screen is not wired by the host yet (MiniAppsRoot(onOpenRun = null))."
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (menuOn) "Disable" else "Enable") },
+                                        onClick = {
+                                            val checked = !menuOn
+                                            menuFor = null
+                                            scope.launch(Dispatchers.IO) {
+                                                MiniAppEnabledStore.setEnabled(context, e.id, checked)
+                                            }
+                                            message = if (checked) "${e.name} enabled in this list." else "${e.name} hidden from the enabled filter (still installed)."
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Export") },
+                                        onClick = { menuFor = null; exportFor = e.id },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Permissions") },
+                                        onClick = { menuFor = null; permissionsFor = e.id },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete", color = LocalShiinaColors.current.bad) },
+                                        onClick = { menuFor = null; confirmDelete = e.id },
+                                    )
+                                }
+                            }
                         },
                     )
                     Row(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp, bottom = 8.dp)) {
