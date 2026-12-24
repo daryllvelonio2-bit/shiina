@@ -158,17 +158,21 @@ and are superseded where they conflict with those sources.
 - Build/test command (CI only): `./gradlew :app:assembleDebug` runs exclusively on
   GitHub Actions — push to `main` triggers
   `.github/workflows/build.yml`, which uploads `shiina-debug-apk`.
-  Unit tests are not run in CI (build time); test files remain in the repo.
+  Unit tests (`:core:test` and `:app:testDebugUnitTest`) run in CI's
+  Build and test step; test files remain in the repo.
   Local Gradle runs are forbidden (user rule + Kotlin daemon
   stack-overflow on the large ChatLoopRunner.start): push, then read
   failures from `gh run view <id> --log-failed`.
-- **Run CI in the background; never block implementation on it.** After every
-  push, start the run watcher with `background: true` (for example
-  `gh run watch <id> --exit-status --interval 30`) and keep implementing the
-  next approved task immediately. Do not end the turn or sit idle waiting for
-  CI unless there is no independent work left. Poll or read the job result
-  later; if CI fails, fix and push again in the background. Install the APK on
-  the device when the run succeeds and a device is connected.
+- **Run CI in the background; never wait for it to finish.** After every push,
+  start the run watcher with `background: true` (for example
+  `gh run watch <id> --exit-status --interval 30`) and immediately continue
+  implementing the next to-do. Never poll, sleep, or block on CI. CI is
+  background work only; do other tasks while it runs.
+- **Keep implementing to-dos with subagents; do not stop.** Spawn at most
+  2 subagents at a time on disjoint to-do items/files; when either finishes,
+  spawn the next one. Read CI results later only when needed; if a background
+  run fails, fix and push again without waiting. Install the APK on the device
+  when the run succeeds and a device is connected.
 - **Finish every to-do task before testing.** Implement all pending items in
   the to-do list/TODO state first; only once all implementation items are
   done and CI is green, run the full test pass (unit + device/a11y/E2E as
