@@ -6,6 +6,8 @@ import com.example.shiina.core.proactive.NoticeRecord
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * IMP-194 digest prefs: morning/evening times + last-delivered marks.
@@ -69,18 +71,44 @@ object ProactiveDigest {
         return best
     }
 
-    /** Which slot (if any) is due at [nowMs] and not yet delivered for its day. */
+    /** Which slot (if any) became due at [nowMs] and not yet delivered for its day. */
     fun dueSlot(nowMs: Long, morning: String, evening: String, lastMorningDay: Long, lastEveningDay: Long, zone: ZoneId = ZoneId.systemDefault()): Slot? {
         val zoned = Instant.ofEpochMilli(nowMs).atZone(zone)
         val day = zoned.toLocalDate().toEpochDay()
-        val nowT = zoned.toLocalTime()
-        val m = parseTime(morning)
-        val e = parseTime(evening)
-        // Evening wins when both are past-due (after 20:00 it is the evening briefing).
-        if (e != null && !nowT.isBefore(e) && lastEveningDay != day) return Slot.EVENING
-        if (m != null && !nowT.isBefore(m) && lastMorningDay != day) return Slot.MORNING
-        return null
+        // Qualifying slots in chronological order; deliver the MOST RECENT one
+        // that is still undelivered (09:00 with an 08:00 morning time delivers
+        // MORNING; 21:00 with 08:00+20:00 delivers EVENING, not MORNING).
+        // Delivered today = not due. A later slot still fires later today even
+        // when the earlier one was delivered: at 21:00, morning delivered does
+        // not block evening; evening delivered blocks both (it is the last slot).
+        var due: Slot? = null
+        var dueAt: LocalTime? = null
+        fun consider(slot: Slot, raw: String, lastDay: Long) {
+            val t = parseTime(raw) ?: return
+            if (lastDay == day || zoned.toLocalTime().isBefore(t)) return
+            val cur = dueAt
+            if (cur == null || !t.isBefore(cur)) { due = slot; dueAt = t }
+        }
+        consider(Slot.MORNING, morning, lastMorningDay)
+        consider(Slot.EVENING, evening, lastEveningDay)
+        return due
     }
+
+    /** Formats an epoch-ms instant as "EEE d MMM HH:mm" in [zone] for the settings row. */
+    fun formatNext(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        NEXT_FMT.format(Instant.ofEpochMilli(ms).atZone(zone))
+
+    private val NEXT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ENGLISH)
+
+    /**
+     * Honest empty briefing: posted when a slot is due but there is nothing
+     * low-priority to group. Manual "deliver now" previews stay silent (the
+     * page note says so) so tapping early never posts noise; scheduled slots
+     * always post exactly one card, empty or not.
+     */
+    fun emptyCard(slot: Slot): String =
+        "**${slot.label}** — no low-priority notifications to group.\n\n" +
+            "Nothing queued since the last digest. Flagged worth-a-look items, when any exist, still arrive on their own."
 
     /** Grouped card text: counts per package, then newest-first lines. Source links = package names (notifications carry no URLs to invent). */
     fun compose(slot: Slot, records: List<NoticeRecord>, appLabel: (String) -> String = { it }): String? {

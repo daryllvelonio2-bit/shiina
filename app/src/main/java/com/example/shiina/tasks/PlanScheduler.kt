@@ -364,12 +364,14 @@ class PlanAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * IMP-194 digest alarm: records the slot as due in the digest ledger
- * (filesDir/notifications/digest-due.json via DigestPrefs day marks are
- * set by the host drain) and re-arms. Delivery itself (grouped card in
- * chat) happens when ProactiveRuntime/host next runs — a receiver never
- * writes to the conversation store under alarm pressure. When the runtime
- * is already live in-process, its inbox snapshot is posted directly.
+ * IMP-194 digest alarm: when a slot is due, posts exactly one grouped card
+ * (honest empty card when nothing is queued) via NoticeTalks and stamps the
+ * delivered day, then re-arms. Live runtime present: its inbox snapshot,
+ * low-priority only (flagged hint keys excluded). Cold start (no runtime in
+ * this process): the listener's recorded snapshot through the persisted
+ * rules, so a due slot never silently marks the day done with nothing
+ * posted. A receiver never writes to the conversation store under alarm
+ * pressure beyond that one post.
  */
 class DigestAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -377,16 +379,42 @@ class DigestAlarmReceiver : BroadcastReceiver() {
         runCatching { PlanScheduler.rearmDigest(ctx) }
         runCatching {
             val prefs = com.example.shiina.notifications.DigestPrefs(ctx)
+            if (!prefs.enabled) return@runCatching
             val now = System.currentTimeMillis()
             val slot = com.example.shiina.notifications.ProactiveDigest.dueSlot(
                 now, prefs.morning, prefs.evening, prefs.lastMorningDay, prefs.lastEveningDay,
             ) ?: return@runCatching
+            // Cold start: the in-memory inbox is empty because the listener
+            // service never ran in this process. Fall back to the recorded
+            // snapshot (the same source the settings page reads), mapped to
+            // core records, so a due slot still delivers an honest card
+            // instead of silently marking the day done with nothing posted.
+            // Live runtime present: use its inbox (admitted + shaped) and
+            // drop flagged keys from the hint board (low-priority only).
             val runtime = com.example.shiina.notifications.ProactiveRuntime.current()
-            val records = runtime?.inbox?.snapshot()?.records.orEmpty()
-            val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, records) { it }
-            if (text != null) {
-                com.example.shiina.notifications.NoticeTalks(ctx).post(text, slot.label, now)
+            val appLabel: (String) -> String = { pkg ->
+                runCatching {
+                    val pm = ctx.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
             }
+            val records: List<com.example.shiina.core.proactive.NoticeRecord> = if (runtime != null) {
+                val flagged = runtime.hints.value.list.filter { !it.seen }.map { it.key }.toSet()
+                com.example.shiina.notifications.ProactiveDigest.lowPriority(
+                    runtime.inbox.snapshot().records, flagged,
+                )
+            } else {
+                val recorded = if (com.example.shiina.a11y.ShiinaNotificationListener.isEnabled()) {
+                    com.example.shiina.a11y.ShiinaNotificationListener.snapshot()
+                } else emptyList()
+                val rules = com.example.shiina.notifications.NotificationRulesStore.load(ctx)
+                recorded
+                    .filter { com.example.shiina.notifications.NotificationReadModel.passes(it, rules, now) }
+                    .map { com.example.shiina.notifications.NotificationReadModel.toCoreRecord(it) }
+            }
+            val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, records, appLabel)
+                ?: com.example.shiina.notifications.ProactiveDigest.emptyCard(slot)
+            com.example.shiina.notifications.NoticeTalks(ctx).post(text, slot.label, now)
             val day = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
             if (slot == com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) prefs.lastMorningDay = day else prefs.lastEveningDay = day
         }

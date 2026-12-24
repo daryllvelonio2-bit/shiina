@@ -355,6 +355,13 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             // due (the alarm receiver only re-arms; the sealed scheduling
             // passphrase is opened here, off the main thread).
             runCatching { com.example.shiina.backup.EncryptedBackupScheduler.drainDue(app) }
+            // IMP-194: (re)arm the next morning/evening digest slot when the
+            // digest is enabled, so it fires on time without the user opening
+            // Read notifications. A missed slot (device off past its time)
+            // is delivered by the receiver on the next fire using dueSlot +
+            // last-delivered marks, not by an immediate past-due alarm here,
+            // so app start after the slot time does not spam a late card.
+            runCatching { com.example.shiina.tasks.PlanScheduler.rearmDigest(app) }
 
             runCatching { phone.shellManager.start() }
             runCatching {

@@ -1,0 +1,310 @@
+package com.example.shiina.notifications
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
+import com.example.shiina.MainActivity
+import com.example.shiina.chat.ConversationStore
+import com.example.shiina.core.agent.DeskTurn
+import com.example.shiina.core.agent.Turn
+import com.example.shiina.core.proactive.NoticeHint
+import com.example.shiina.core.proactive.NoticeRecord
+import com.example.shiina.diagnostics.DiagLog
+import com.example.shiina.task.FollowUpHostGlue
+import com.example.shiina.task.TaskService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/**
+ * IMP-191: proactive poster + quick-reply receiver.
+ *
+ * Posts one grouped shade entry per source app for the hints the
+ * triage runner flagged ("worth reminding"), instead of leaving the
+ * only proactive surface as the in-app capsule count. Children share
+ * group `shiina.proactive.<package>`; a summary per package collapses
+ * them. Each child carries a RemoteInput quick-reply action ("Reply
+ * to Shiina") plus an "Open" action into the hint talk, reusing the
+ * existing [NoticeTalks] / [ProactiveRuntime.openHintTalk] path.
+ *
+ * Silence rule (goal): while Shiina itself is in the foreground
+ * ([AppForeground.appInForeground]) nothing is posted — the capsule
+ * count and hint talk already show the same items. Records are NOT
+ * dropped: posting is retried on the next sync/refresh, and the inbox
+ * remains the source of truth.
+ *
+ * Quick-reply: the receiver appends the typed text as a user turn in
+ * today's hint talk and persists it as the next task of that
+ * conversation through the existing follow-up queue
+ * ([FollowUpHostGlue.defer] over `task/follow-ups.json`, drained by
+ * TaskService on next foreground). It never calls a model itself and
+ * never claims a reply was generated — the stored turn is the pending
+ * user words, which is exactly what a chat send persists before its
+ * run starts.
+ */
+object ProactiveNotifier {
+
+    const val CHANNEL_ID = "shiina_proactive"
+    const val GROUP_PREFIX = "shiina.proactive."
+    const val EXTRA_PACKAGE = "proactive_package"
+    const val KEY_REPLY = "proactive_reply"
+    const val ACTION_REPLY = "com.example.shiina.notifications.PROACTIVE_REPLY"
+    const val ACTION_OPEN_HINTS = "com.example.shiina.notifications.PROACTIVE_OPEN"
+
+    private const val TAG = "ShiinaProactiveNotify"
+    private const val REQUEST_REPLY_BASE = 61_000
+    private const val REQUEST_OPEN_BASE = 62_000
+    private const val SUMMARY_BASE = 63_000
+    private const val CHILD_BASE = 64_000
+    private const val MOD = 8_000
+
+    /** Stable shade id for [key] (Android ids are global; keep ranges disjoint from task ids). */
+    fun childId(key: String): Int = CHILD_BASE + (key.hashCode() and (MOD - 1))
+
+    /** Stable shade id of the per-package summary for [pkg]. */
+    fun summaryId(pkg: String): Int = SUMMARY_BASE + (pkg.hashCode() and (MOD - 1))
+
+    /** Group key shared by every proactive child of [pkg]. */
+    fun groupKey(pkg: String): String = GROUP_PREFIX + pkg
+
+    /** Category bucket for [record]: messaging first, then category, then misc. Pure, testable. */
+    fun bucket(record: NoticeRecord): String = when {
+        record.conversation || record.messages.isNotEmpty() -> "message"
+        !record.category.isNullOrBlank() -> record.category!!
+        else -> "misc"
+    }
+
+    /** Group key used when a bucket summary is wanted; package group is primary. */
+    fun bucketSummaryText(pkg: String, count: Int): String =
+        if (count == 1) "1 notice" else "$count notices"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val app = context.applicationContext
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Proactive notices", NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply { description = "Flagged notifications from other apps, grouped by app." }
+            )
+        }
+    }
+
+    /**
+     * Post (or refresh) grouped banners for [hints]. Returns the number
+     * of children silenced because Shiina is foregrounded; zero when
+     * everything posted. A silenced refresh cancels nothing already in
+     * the shade — it simply does not add noise while the user watches.
+     */
+    fun postAll(context: Context, hints: List<NoticeHint>): Int {
+        if (hints.isEmpty()) return 0
+        if (AppForeground.appInForeground) {
+            DiagLog.record(TAG, "foreground: ${hints.size} proactive hint(s) kept in-app, no banner posted")
+            return hints.size
+        }
+        val app = context.applicationContext
+        ensureChannels(app)
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return hints.size
+        val pending = NotificationManagerCompat.from(app)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                app, android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            DiagLog.record(TAG, "POST_NOTIFICATIONS not granted; ${hints.size} hint(s) stay in-app only")
+            return hints.size
+        }
+        val byPkg = hints.groupBy { it.packageName }
+        for ((pkg, items) in byPkg) {
+            val label = appLabel(app, pkg)
+            for (hint in items) {
+                manager.notify(childId(hint.key), childNotification(app, pkg, label, hint))
+            }
+            runCatching { pending.notify(summaryId(pkg), summaryNotification(app, pkg, label, items.size)) }
+                .onFailure { DiagLog.warn(TAG, "proactive summary post failed for $pkg", it) }
+        }
+        return 0
+    }
+
+    /** Drop the banner children+summary of one hint key/package (hint seen or dismissed). */
+    fun cancel(context: Context, pkg: String, key: String) {
+        val manager = context.applicationContext
+            .getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(childId(key))
+        manager.cancel(summaryId(pkg))
+    }
+
+    private fun childNotification(app: Context, pkg: String, label: String, hint: NoticeHint): Notification {
+        val title = hint.title.ifBlank { label }
+        val body = hint.text.ifBlank { hint.reason }
+        val group = groupKey(pkg)
+        return NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(smallIcon(app))
+            .setContentTitle(title)
+            .setContentText(body.take(140))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setGroup(group)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(openPending(app, pkg))
+            .addAction(replyAction(app, pkg, hint.key))
+            .addAction(openAction(app, pkg))
+            .build()
+    }
+
+    private fun summaryNotification(app: Context, pkg: String, label: String, count: Int): Notification =
+        NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(smallIcon(app))
+            .setContentTitle(label)
+            .setContentText(bucketSummaryText(pkg, count))
+            .setAutoCancel(true)
+            .setGroup(groupKey(pkg))
+            .setGroupSummary(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(openPending(app, pkg))
+            .setStyle(NotificationCompat.InboxStyle()
+                .setSummaryText("Proactive notices"))
+            .build()
+
+    private fun openPending(app: Context, pkg: String): PendingIntent {
+        val intent = Intent(app, ProactiveReplyReceiver::class.java)
+            .setAction(ACTION_OPEN_HINTS)
+            .putExtra(EXTRA_PACKAGE, pkg)
+        return PendingIntent.getBroadcast(
+            app, REQUEST_OPEN_BASE + (pkg.hashCode() and (MOD - 1)), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun openAction(app: Context, pkg: String): NotificationCompat.Action =
+        NotificationCompat.Action.Builder(0, "Open", openPending(app, pkg)).build()
+
+    private fun replyAction(app: Context, pkg: String, key: String): NotificationCompat.Action {
+        // RemoteInput must write into the intent, so the PendingIntent is
+        // MUTABLE (same contract as the task reply action).
+        val input = RemoteInput.Builder(KEY_REPLY)
+            .setLabel("Reply to Shiina")
+            .build()
+        val intent = Intent(app, ProactiveReplyReceiver::class.java)
+            .setAction(ACTION_REPLY)
+            .putExtra(EXTRA_PACKAGE, pkg)
+            .setData(android.net.Uri.parse("shiina-proactive://reply/$key"))
+        val pending = PendingIntent.getBroadcast(
+            app, REQUEST_REPLY_BASE + (key.hashCode() and (MOD - 1)), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return NotificationCompat.Action.Builder(0, "Reply", pending).addRemoteInput(input).build()
+    }
+
+    private fun smallIcon(app: Context): Int =
+        app.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
+
+    private fun appLabel(app: Context, pkg: String): String = runCatching {
+        val pm = app.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().ifBlank { pkg }
+    }.getOrDefault(pkg)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Persist one quick-reply: appends the user turn to today's hint
+     * talk (creating it when needed) and defers it as the next task of
+     * that conversation, then asks TaskService to drain when able.
+     * Returns true only when both writes landed.
+     */
+    fun submitReply(app: Context, pkg: String, text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return false
+        val ctx = app.applicationContext
+        val now = System.currentTimeMillis()
+        val hintId = runCatching {
+            val talks = NoticeTalks(ctx)
+            val existing = talks.today(now)
+            val id = existing ?: ConversationStore.of(ctx).create(title = "Notices", atMs = now).id
+            val appended = ConversationStore.of(ctx).appendTurn(
+                id,
+                Turn(trimmed, "", DeskTurn.STATUS, runId = null, atMs = now),
+                now,
+            )
+            if (!appended) return@runCatching null
+            if (existing == null) {
+                runCatching {
+                    ProactivePrefs(ctx).hintTalk = id to
+                        java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+                            .toLocalDate().toEpochDay()
+                }
+            }
+            id
+        }.getOrNull() ?: return false
+        val deferred = runCatching {
+            // IMP-191: reuse the live glue TaskService built (a second
+            // queue over the same file would diverge in memory). Cold
+            // process (no glue yet): the turn above is already stored;
+            // the next resume drain picks follow-ups up once the
+            // service registers its glue, so report honestly below.
+            val glue = com.example.shiina.task.TaskService.liveGlue
+                ?: return@runCatching false
+            glue.defer(trimmed, hintId, id = UUID.randomUUID().toString())
+        }.getOrDefault(false)
+        if (!deferred) {
+            DiagLog.warn(TAG, "quick-reply turn stored but follow-up defer failed for $hintId")
+            return false
+        }
+        runCatching { TaskService.drainFollowUps(ctx, hintId) }
+        DiagLog.record(TAG, "quick-reply stored for pkg=$pkg conversation=$hintId chars=${trimmed.length}")
+        return true
+    }
+
+    internal fun submitAsync(app: Context, pkg: String, text: String) {
+        scope.launch { submitReply(app, pkg, text) }
+    }
+}
+
+/**
+ * Manifest receiver for proactive quick-replies and hint opens.
+ * OPEN: forwards to MainActivity (its PendingIntents consumer opens
+ * the hint talk). REPLY: reads the RemoteInput text and persists it
+ * through [ProactiveNotifier.submitReply]; no model call here.
+ */
+class ProactiveReplyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val app = context.applicationContext
+        when (intent?.action) {
+            ProactiveNotifier.ACTION_REPLY -> {
+                val pkg = intent.getStringExtra(ProactiveNotifier.EXTRA_PACKAGE).orEmpty()
+                val text = RemoteInput.getResultsFromIntent(intent)
+                    ?.getCharSequence(ProactiveNotifier.KEY_REPLY)?.toString().orEmpty()
+                if (text.isNotBlank()) ProactiveNotifier.submitAsync(app, pkg, text)
+                NotificationManagerCompat.from(app).cancelAllProactiveChildren(pkg)
+            }
+            ProactiveNotifier.ACTION_OPEN_HINTS -> {
+                val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    runCatching { app.startActivity(launch) }
+                        .onFailure { DiagLog.warn(ProactiveNotifier.TAG, "open-hints launch failed", it) }
+                }
+                // Hint talk itself opens from MainActivity's existing
+                // surface (ProactiveRoots / capsule), not from here.
+                val _ = MainActivity::class.java
+            }
+        }
+    }
+}
+
+private fun NotificationManagerCompat.cancelAllProactiveChildren(pkg: String) {
+    // Summary id is stable; children are cancelled by the runtime when
+    // their hints are marked seen. Cancel the summary here so the
+    // shade does not keep an empty group husk after a reply.
+    cancel(ProactiveNotifier.summaryId(pkg))
+}

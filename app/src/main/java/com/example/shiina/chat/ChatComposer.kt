@@ -1496,10 +1496,20 @@ fun PlusSheet(
     /** Fill [text] into the composer for editing (P92 baseline); ChatScreen
      *  wraps this with the replace-draft confirm and the blanks dialog. */
     onFillDraft: (String) -> Unit = {},
-    /** IMP-192: older clipboard copies (newest first); tapping one re-pastes it. */
+    /** IMP-192: older clipboard copies (newest first); tapping one appends it to the draft. */
     clipboardHistory: List<String> = emptyList(),
     /** IMP-192: quick-ask in one tap (instruction + [text] sent together). */
     onQuickAsk: (String, String) -> Unit = { _, _ -> },
+    /** IMP-192: append a history entry to the typed draft (keeps existing text). */
+    onPasteHistory: (String) -> Unit = {},
+    /** IMP-192: wipe the whole clipboard history. */
+    onClearHistory: () -> Unit = {},
+    /** IMP-192: remove one history entry by newest-first position. */
+    onRemoveHistoryEntry: (Int) -> Unit = {},
+    /** IMP-192: remember the live clipboard copy without pasting it. */
+    onSaveClipboardToHistory: (String) -> Unit = {},
+    /** IMP-192: send a ready-made prompt about the pending attachments. */
+    onAskAboutAttachments: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -1605,38 +1615,81 @@ fun PlusSheet(
                 )
             }
             // IMP-192: smart quick-ask chips + clipboard history, above the rows.
-            // The newest history entry (or the live clipboard when empty) is the
-            // text the chips act on; older entries re-paste on tap.
+            // Source priority: the live clipboard (just copied) beats the newest
+            // history entry, so chips always act on what the user just copied.
             val liveClip = remember { runCatching { ClipboardReader.text(context) }.getOrNull() }
-            val quickAskSource = clipboardHistory.firstOrNull() ?: liveClip
+            val quickAskSource = liveClip ?: clipboardHistory.firstOrNull()
             if (!quickAskSource.isNullOrBlank()) {
-                Text("Quick ask about clipboard:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Quick ask:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (chip in QuickAsk.chips(quickAskSource)) {
-                        Text(
-                            chip.label,
-                            style = ShiinaType.Caption,
-                            color = c.accent,
-                            modifier = Modifier.clip(RoundedCornerShape(50))
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        Surface(color = c.accentSoft, shape = RoundedCornerShape(50)) {
+                            Text(
+                                chip.label,
+                                style = ShiinaType.Caption,
+                                color = c.accent,
+                                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                     onDismiss()
                                     onQuickAsk(chip.instruction, quickAskSource)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                if (ClipboardHistory.isSafeToRemember(quickAskSource) && quickAskSource !in clipboardHistory) {
+                    Text(
+                        "Save this copy to clipboard history",
+                        style = ShiinaType.Caption, color = c.accent,
+                        modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            onSaveClipboardToHistory(quickAskSource)
+                        }.padding(horizontal = 4.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            if (clipboardHistory.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Clipboard history:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
+                    Text(
+                        "Clear all",
+                        style = ShiinaType.Caption, color = c.accent,
+                        modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { onClearHistory() }.padding(horizontal = 4.dp, vertical = 8.dp),
+                    )
+                }
+                clipboardHistory.take(5).forEachIndexed { index, entry ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            entry.replace("\n", " ").take(80),
+                            style = ShiinaType.Caption, color = c.ink2,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss(); onPasteHistory(entry) }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                        Icon(
+                            ShiinaIcons.Close, contentDescription = "Remove from clipboard history",
+                            tint = c.ink3, modifier = Modifier.size(16.dp)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onRemoveHistoryEntry(index) }
+                                .padding(4.dp),
                         )
                     }
                 }
             }
-            if (clipboardHistory.isNotEmpty()) {
-                Text("Clipboard history:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
-                clipboardHistory.take(5).forEach { entry ->
-                    Text(
-                        entry.replace("\n", " ").take(80),
-                        style = ShiinaType.Caption, color = c.ink2,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss(); onFillDraft(entry) }
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                    )
+            if (state.attachments.isNotEmpty()) {
+                val names = state.attachments.joinToString(", ") { it.name }
+                Text("Quick ask about attachments:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (label in listOf("Describe", "Summarize", "Extract text")) {
+                        Surface(color = c.accentSoft, shape = RoundedCornerShape(50)) {
+                            Text(
+                                label,
+                                style = ShiinaType.Caption, color = c.accent,
+                                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    onDismiss()
+                                    onAskAboutAttachments("$label these attachments: $names")
+                                }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

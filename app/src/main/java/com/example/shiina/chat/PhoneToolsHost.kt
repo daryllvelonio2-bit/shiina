@@ -367,6 +367,7 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
         const val EXTRA_SELF_FILE_NAME = "shiina.self_file_name"
 
         const val CHANNEL_ID = "shiina_self"
+        const val SELF_SUMMARY_BASE = 28_000
 
         /** Core sandbox status name for `self_status` (Shiina sandboxName parity). */
         fun sandboxStatusName(context: Context): String {
@@ -403,8 +404,17 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
         fun postNotification(context: Context, title: String, body: String, screen: SelfScreen?): Boolean {
             val ctx = context.applicationContext
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            // IMP-191 silence-when-foreground: Shiina is on screen and the
+            // target screen is already showing (null screen or the wire
+            // the user is on cannot be read here, so only the null/general
+            // case with the app foregrounded is silenced by the caller via
+            // AppForeground; a targeted screen always posts).
+            if (screen == null && com.example.shiina.notifications.AppForeground.appInForeground) {
+                return true
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(CHANNEL_ID, "Shiina", NotificationManager.IMPORTANCE_DEFAULT)
+                channel.group = "com.example.shiina.TASKS.self"
                 nm.createNotificationChannel(channel)
             }
             val contentIntent = Intent(ctx, MainActivity::class.java).apply {
@@ -422,10 +432,26 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(pending)
+                // IMP-191: self notifications group by target screen
+                // (or one shared bucket) under a summary row.
+                .setGroup("com.example.shiina.TASKS.self." + (screen?.wire ?: "general"))
                 .setAutoCancel(true)
                 .build()
             return runCatching {
-                NotificationManagerCompat.from(ctx).notify(screen?.wire.hashCode() ?: 1001, notification)
+                val mgr = NotificationManagerCompat.from(ctx)
+                mgr.notify(screen?.wire.hashCode() ?: 1001, notification)
+                // IMP-191: keep the per-bucket summary posted so
+                // children collapse under it.
+                val summary = NotificationCompat.Builder(ctx, CHANNEL_ID)
+                    .setSmallIcon(ctx.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Shiina")
+                    .setStyle(NotificationCompat.InboxStyle())
+                    .setGroup("com.example.shiina.TASKS.self." + (screen?.wire ?: "general"))
+                    .setGroupSummary(true)
+                    .setContentIntent(pending)
+                    .setAutoCancel(true)
+                    .build()
+                mgr.notify(SELF_SUMMARY_BASE + ((screen?.wire ?: "general").hashCode() and 0x3FF), summary)
                 true
             }.getOrDefault(false)
         }

@@ -1402,7 +1402,7 @@ class ChatLoopRunner(
                         .mapNotNull { p -> ProviderModelFactory.costTariffFor(p)?.let { it.id to it } }
                         .distinctBy { it.first }
                         .associate { (id, tariff) ->
-                            id to (runCatching { tariff.source(http).prices() }.getOrNull())
+                            id to (runCatching { tariff.source(http).table() }.getOrNull())
                         }
                 }
             },

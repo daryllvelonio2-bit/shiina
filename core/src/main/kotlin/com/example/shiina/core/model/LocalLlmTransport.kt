@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -132,7 +133,7 @@ class LocalLlmTransport(
         }.getOrNull() ?: return emptyList()
         return models.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val name = obj["name"]?.contentOrNull ?: obj["model"]?.contentOrNull ?: return@mapNotNull null
+            val name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: (obj["model"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
             val size = runCatching { obj["size"]?.toString()?.toLongOrNull() }.getOrNull()
             LocalModel(name.trim(), size)
         }.filter { it.id.isNotBlank() }.distinctBy { it.id }
@@ -148,7 +149,7 @@ class LocalLlmTransport(
     fun parseModelIds(body: String): List<String> = runCatching {
         val obj = ShiinaJson.lenientKeys.parseToJsonElement(body).jsonObject
         val arr = (obj["data"] ?: obj["models"]) as? JsonArray ?: return emptyList()
-        arr.mapNotNull { (it as? JsonObject)?.get("id")?.contentOrNull?.trim()?.takeIf { id -> id.isNotBlank() } }
+        arr.mapNotNull { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { id -> id.isNotBlank() } }
             .distinct()
     }.getOrDefault(emptyList())
 
@@ -224,7 +225,7 @@ class LocalLlmTransport(
             if (t.isEmpty()) continue
             val chunk = runCatching {
                 val obj = ShiinaJson.lenientKeys.parseToJsonElement(t).jsonObject
-                (obj["message"] as? JsonObject)?.get("content")?.contentOrNull
+                ((obj["message"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
             }.getOrNull().orEmpty()
             if (chunk.isNotEmpty()) {
                 acc.append(chunk)
@@ -237,7 +238,7 @@ class LocalLlmTransport(
             // odd proxy setups; accept a single-object reply shape too.
             val single = runCatching {
                 val obj = ShiinaJson.lenientKeys.parseToJsonElement(text).jsonObject
-                (obj["message"] as? JsonObject)?.get("content")?.contentOrNull
+                ((obj["message"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
             }.getOrNull()
             if (!single.isNullOrBlank()) {
                 onText(single)
@@ -276,8 +277,8 @@ class LocalLlmTransport(
                 val choices = obj["choices"] as? JsonArray
                 val first = choices?.firstOrNull() as? JsonObject
                 val delta = first?.get("delta") as? JsonObject
-                delta?.get("content")?.contentOrNull
-                    ?: (first?.get("message") as? JsonObject)?.get("content")?.contentOrNull
+                (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+                    ?: ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
             }.getOrNull().orEmpty()
             if (chunk.isNotEmpty()) {
                 acc.append(chunk)
@@ -290,8 +291,8 @@ class LocalLlmTransport(
                 val obj = ShiinaJson.lenientKeys.parseToJsonElement(text).jsonObject
                 val choices = obj["choices"] as? JsonArray
                 val first = choices?.firstOrNull() as? JsonObject
-                (first?.get("message") as? JsonObject)?.get("content")?.contentOrNull
-                    ?: (first?.get("text"))?.contentOrNull
+                ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
+                    ?: (first?.get("text") as? JsonPrimitive)?.contentOrNull
             }.getOrNull()
             if (!single.isNullOrBlank()) {
                 onText(single)

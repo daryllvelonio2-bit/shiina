@@ -157,6 +157,13 @@ class ProactiveRuntime(
             combine(inbox.state, triage.state, _enabled) { box, t, on -> Triple(box.records, t.marks, on) }
                 .collect { (records, marks, on) -> hintBoard.sync(records, marks, on) }
         }
+        // IMP-191: post flagged hints as grouped shade notifications with
+        // inline quick-reply, silenced while Shiina is foregrounded.
+        // The collector runs for the runtime lifetime; the poster itself
+        // decides silence, grouping and de-duplication by notification id.
+        scope.launch {
+            hints.collect { st -> ProactiveNotifier.postHints(app, st.list, st.unseen) }
+        }
     }
 
     // ---------------------------------------------------------------- switch
@@ -600,6 +607,39 @@ class ProactiveRuntime(
         inbox.add(r)
         lockedState.value = readLocked()
         onAdmitted?.invoke(r, admitted.newMessages)
+        checkDigestDue()
+    }
+
+    /**
+     * IMP-194 runtime due-check: when the digest is enabled and a morning/
+     * evening slot is due (passed its time, not yet delivered today), post
+     * one grouped card (honest empty card when nothing is queued) for the
+     * low-priority inbox records and stamp the delivered day. Runs on the
+     * serial ingest scope after each admitted record, so a slot missed
+     * while the process was dead is delivered at the next admitted record
+     * (or by the alarm receiver) instead of never. The alarm remains the
+     * primary trigger; this is the in-process catch-up, sharing the same
+     * dueSlot + day-mark rules so a slot fires exactly once per day.
+     * Flagged hint keys stay out (low-priority only); records stay in the
+     * inbox until the user opens/dismisses them.
+     */
+    private fun checkDigestDue() {
+        runCatching {
+            val digestPrefs = DigestPrefs(app)
+            if (!digestPrefs.enabled) return
+            val now = System.currentTimeMillis()
+            val slot = ProactiveDigest.dueSlot(
+                now, digestPrefs.morning, digestPrefs.evening,
+                digestPrefs.lastMorningDay, digestPrefs.lastEveningDay,
+            ) ?: return
+            val flagged = hintBoard.state.value.list.filter { !it.seen }.map { it.key }.toSet()
+            val records = ProactiveDigest.lowPriority(inbox.snapshot().records, flagged)
+            val text = ProactiveDigest.compose(slot, records, ::appLabel)
+                ?: ProactiveDigest.emptyCard(slot)
+            NoticeTalks(app).post(text, slot.label, now)
+            val day = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            if (slot == ProactiveDigest.Slot.MORNING) digestPrefs.lastMorningDay = day else digestPrefs.lastEveningDay = day
+        }
     }
 
     /** Test/host seam: feed an already-mapped record (unit tests, share-in). Runs on the serial scope. */

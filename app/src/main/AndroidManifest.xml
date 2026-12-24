@@ -225,7 +225,18 @@
             </intent-filter>
         </service>
 
-        <!-- Scheduled plans (P186/P187): the alarm receiver only records due
+        <!-- IMP-191 proactive quick-reply receiver: handles RemoteInput
+         replies from grouped proactive notifications. -->
+    <receiver
+        android:name=".notifications.ProactiveReplyReceiver"
+        android:exported="false">
+        <intent-filter>
+            <action android:name="com.example.shiina.notifications.PROACTIVE_REPLY" />
+            <action android:name="com.example.shiina.notifications.PROACTIVE_OPEN" />
+        </intent-filter>
+    </receiver>
+
+    <!-- Scheduled plans (P186/P187): the alarm receiver only records due
              plans and re-arms; the boot receiver catches up what came due
              while the device was off. Neither executes a plan itself. -->
         <receiver

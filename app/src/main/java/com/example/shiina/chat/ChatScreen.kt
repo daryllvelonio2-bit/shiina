@@ -130,6 +130,9 @@ fun ChatScreen(
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
+    // IMP-192: bumped whenever clipboard history changes so the + sheet,
+    // already composed with a stale remember{} snapshot, re-reads the store.
+    var clipboardHistoryVersion by rememberSaveable { mutableStateOf(0) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
     // IMP-081: saveable so an Activity recreation ("Don't keep activities")
     // cannot lose the camera capture target mid-flight.
@@ -162,12 +165,15 @@ fun ChatScreen(
         }
     }
 
-    // IMP-191: silence task notifications for the conversation on screen.
+    // IMP-191: silence notifications for the conversation on screen.
+    // AppForeground is the single process truth read by
+    // TaskNotifications and ProactiveNotifier; the TaskNotifications
+    // companion re-export is kept for older callers.
     androidx.compose.runtime.DisposableEffect(conversationId) {
-        com.example.shiina.task.TaskNotifications.foregroundConversationId = conversationId
+        com.example.shiina.notifications.AppForeground.conversationId = conversationId
         onDispose {
-            if (com.example.shiina.task.TaskNotifications.foregroundConversationId == conversationId) {
-                com.example.shiina.task.TaskNotifications.foregroundConversationId = null
+            if (com.example.shiina.notifications.AppForeground.conversationId == conversationId) {
+                com.example.shiina.notifications.AppForeground.conversationId = null
             }
         }
     }
@@ -294,18 +300,48 @@ fun ChatScreen(
         if (text == null) { composerNote = "The clipboard has nothing to paste."; return }
         // IMP-192: remember each pasted text in the clipboard history.
         ClipboardHistory.remember(context, text)
+        clipboardHistoryVersion++
         state.draft = if (state.draft.isBlank()) text else state.draft.trimEnd() + "\n" + text
     }
 
-     // IMP-192: re-paste an older history entry into the draft.
+    // IMP-192: append an older history entry to the draft (never replaces typed text without asking).
     fun pasteHistory(text: String) {
         state.draft = if (state.draft.isBlank()) text else state.draft.trimEnd() + "\n" + text
     }
 
+    /** IMP-192: save the live clipboard copy into history without pasting it. */
+    fun saveClipboardToHistory(text: String) {
+        ClipboardHistory.remember(context, text)
+        clipboardHistoryVersion++
+        composerNote = "Saved to clipboard history."
+    }
+
+    /** IMP-192: user-clearable clipboard history (sheet "Clear all"). */
+    fun clearClipboardHistory() {
+        ClipboardHistory.clear(context)
+        clipboardHistoryVersion++
+        composerNote = "Clipboard history cleared."
+    }
+
+    /** IMP-192: remove one entry from clipboard history (sheet per-row ×). */
+    fun removeClipboardHistoryEntry(index: Int) {
+        ClipboardHistory.removeAt(context, index)
+        clipboardHistoryVersion++
+    }
+
     /** IMP-192: quick-ask — combine an instruction with clipboard/history text and send in one tap. */
     fun quickAskSend(instruction: String, text: String) {
-        if (text.isBlank()) { composerNote = "Nothing to ask about yet — copy something first."; return }
+        if (text.isBlank()) { composerNote = "Clipboard is empty — nothing to ask. Copy something first."; return }
+        ClipboardHistory.remember(context, text)
+        clipboardHistoryVersion++
         state.draft = "$instruction\n\n$text"
+        state.send()
+    }
+
+    /** IMP-192: quick-ask about the attachments already pending on the draft. */
+    fun quickAskAttachments(prompt: String) {
+        if (state.attachments.isEmpty()) { composerNote = "Attach something first, then ask about it."; return }
+        state.draft = prompt
         state.send()
     }
 
@@ -1022,8 +1058,13 @@ fun ChatScreen(
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
             // IMP-192: clipboard history + quick-ask chips in the + sheet.
-            clipboardHistory = remember { ClipboardHistory.items(context) },
+            clipboardHistory = remember(clipboardHistoryVersion, showPlus) { ClipboardHistory.items(context) },
             onQuickAsk = { instruction, text -> quickAskSend(instruction, text) },
+            onPasteHistory = { pasteHistory(it) },
+            onClearHistory = { clearClipboardHistory() },
+            onRemoveHistoryEntry = { removeClipboardHistoryEntry(it) },
+            onSaveClipboardToHistory = { saveClipboardToHistory(it) },
+            onAskAboutAttachments = { quickAskAttachments(it) },
             onFillDraft = { text -> fillDraftGuarded(text) },
         )
     }

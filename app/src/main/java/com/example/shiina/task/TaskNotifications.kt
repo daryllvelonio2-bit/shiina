@@ -18,6 +18,7 @@ import com.example.shiina.core.run.RunOrigin
 import com.example.shiina.core.run.TaskChip
 import com.example.shiina.core.safety.gate.ConfirmationCopy
 import com.example.shiina.core.safety.gate.IrrevAction
+import com.example.shiina.notifications.AppForeground
 
 /**
  * P24/P31 — real task notifications for [TaskService].
@@ -39,15 +40,15 @@ class TaskNotifications(private val context: Context) {
     private val nm: NotificationManager? =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 
-    // IMP-191: conversations the user is actively viewing (foreground chat).
-    // Set by the app while a chat screen is open; posting for one of these
-    // conversations is silenced (no banner, no sound) — the chat itself
-    // already shows the live state. Cleared when the chat closes.
-    @Volatile var foregroundConversationId: String? = null
-
+    // IMP-191: the conversation the user is actively viewing, and
+    // whether Shiina is on screen at all, live in
+    // [com.example.shiina.notifications.AppForeground] (single process
+    // truth). This instance delegates there; the old instance field
+    // shadowed the companion copy ChatScreen sets, so silence never
+    // fired for TaskService's notifier.
     /** Whether a notification for [conversationId] should stay silent (user is viewing that chat). */
     fun isSilenced(conversationId: String?): Boolean =
-        conversationId != null && conversationId == foregroundConversationId
+        AppForeground.taskSilenced(conversationId, AppForeground.conversationId)
 
     /** IMP-191: group key shared by every task notification of this build. */
     fun groupKey(): String = GROUP_KEY
@@ -110,6 +111,7 @@ class TaskNotifications(private val context: Context) {
         val chip = if (queued) null else state?.let {
             TaskChip.chip(if (run.channelPeer != null) RunOrigin.Channel else RunOrigin.Ui, it)
         }
+        val category = categoryOf(state, queued)
         val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(smallIcon())
             .setContentTitle(run.goal.take(MAX_TITLE_CHARS))
@@ -118,7 +120,7 @@ class TaskNotifications(private val context: Context) {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setGroup(GROUP_KEY)
+            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run.conversationId))
         if (activeCount >= 2) builder.setSubText("$activeCount tasks running")
         if (state is TaskState.WaitingInput) {
@@ -147,7 +149,39 @@ class TaskNotifications(private val context: Context) {
             .setContentIntent(contentIntent())
             .build()
 
+    /** IMP-191: per-category summary ("N tasks need you" / "N tasks running"). */
+    fun categorySummaryNotification(category: String, count: Int): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(smallIcon())
+            .setContentTitle(categorySummaryTitle(category, count))
+            .setContentText(categorySummaryBody(category, count))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(groupKeyFor(category))
+            .setGroupSummary(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(contentIntent())
+            .build()
+
     fun summaryId(): Int = ID_SUMMARY
+    fun categorySummaryId(category: String): Int = ID_CATEGORY_SUMMARY_BASE + (category.hashCode() and 0x3FF)
+
+    /**
+     * IMP-191 per-category group summary: collapses one bucket
+     * (running / needs-you / queued / result / channel) under one row.
+     * Uses the same InboxStyle line shape as the overall summary.
+     */
+    fun categorySummaryNotification(category: String, count: Int): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(smallIcon())
+            .setContentTitle(categorySummaryTitle(category, count))
+            .setContentText(categorySummaryBody(category, count))
+            .setStyle(NotificationCompat.InboxStyle())
+            .setGroup(groupKeyFor(category))
+            .setGroupSummary(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(contentIntent())
+            .build()
 
     /**
      * The "needs you" notification for states that wait on the user, or
@@ -157,6 +191,7 @@ class TaskNotifications(private val context: Context) {
      * notification carries no PendingIntent into it, so none is faked here.
      */
     fun attentionNotification(run: TaskRun, state: TaskState): Notification? {
+        val category = categoryOf(state, queued = false)
         val (title, text) = when (state) {
             is TaskState.WaitingInput -> "Answer needed" to state.prompt
             is TaskState.WaitingConfirmation -> ConfirmationCopy.title(state.request) to confirmText(state)
@@ -173,7 +208,7 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setGroup(GROUP_KEY)
+            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run.conversationId))
         when (state) {
             is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
@@ -205,6 +240,7 @@ class TaskNotifications(private val context: Context) {
         // IMP-191: silence-when-foreground — the user is looking at this
         // exact chat, so no result banner (the chat card already shows it).
         if (isSilenced(run.conversationId)) return true
+        val category = categoryOf(state, queued = false)
         val text = describeText(state)
         val notification = NotificationCompat.Builder(context, CHANNEL_RESULT)
             .setSmallIcon(smallIcon())
@@ -212,7 +248,7 @@ class TaskNotifications(private val context: Context) {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setGroup(GROUP_KEY)
+            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run.conversationId))
             .build()
         manager.notify(resultId(run), notification)
@@ -227,7 +263,13 @@ class TaskNotifications(private val context: Context) {
         }
         nm?.notify(progressId(run), notification)
         // Keep the group summary posted so children collapse under it.
+        // IMP-191 per-category: also refresh the matching category
+        // summary so "needs you" vs "running" collapse separately.
         nm?.notify(summaryId(), summaryNotification(activeCount))
+        val category = categoryOf(run.lastState, queued = false)
+        runCatching {
+            nm?.notify(categorySummaryId(category), categorySummaryNotification(category, activeCount))
+        }
     }
 
     fun postAttention(run: TaskRun, notification: Notification?) {
@@ -248,6 +290,7 @@ class TaskNotifications(private val context: Context) {
         // IMP-191: with no runs left the summary goes too (callers that
         // still have runs re-post it on the next progress refresh).
         manager.cancel(summaryId())
+        for (c in CATEGORIES) runCatching { manager.cancel(categorySummaryId(c)) }
     }
 
     /** Delivery id ResultDelivery would use for this run's result (core RunDeliveryIds). */
@@ -390,6 +433,46 @@ class TaskNotifications(private val context: Context) {
         const val ID_ATTENTION_FIRST = 25_000
         const val ID_RESULT_FIRST = 26_000
         const val ID_SUMMARY = 27_000
+        const val ID_CATEGORY_SUMMARY_BASE = 27_100
+
+        /** IMP-191 task categories (grouping buckets). */
+        val CATEGORIES: List<String> = listOf(
+            CATEGORY_RUNNING, CATEGORY_NEEDS_YOU, CATEGORY_QUEUED, CATEGORY_RESULT, CATEGORY_CHANNEL,
+        )
+        const val CATEGORY_RUNNING = "running"
+        const val CATEGORY_NEEDS_YOU = "needs_you"
+        const val CATEGORY_QUEUED = "queued"
+        const val CATEGORY_RESULT = "result"
+        const val CATEGORY_CHANNEL = "channel"
+
+        /** IMP-191: pure category of a run state (unit-testable without Android). */
+        fun categoryOf(state: TaskState?, queued: Boolean): String = when {
+            queued -> CATEGORY_QUEUED
+            state is TaskState.WaitingInput || state is TaskState.WaitingConfirmation ||
+                state is TaskState.WaitingTakeover || state is TaskState.Held -> CATEGORY_NEEDS_YOU
+            state is TaskState.Succeeded || state is TaskState.Failed || state is TaskState.Cancelled ->
+                CATEGORY_RESULT
+            else -> CATEGORY_RUNNING
+        }
+
+        fun groupKeyFor(category: String, channel: Boolean = false): String =
+            if (channel) GROUP_KEY + "." + CATEGORY_CHANNEL else GROUP_KEY + "." + category
+
+        fun categorySummaryTitle(category: String, count: Int): String = when (category) {
+            CATEGORY_NEEDS_YOU -> if (count == 1) "Answer needed" else "$count tasks need you"
+            CATEGORY_QUEUED -> if (count == 1) "1 task queued" else "$count tasks queued"
+            CATEGORY_RESULT -> if (count == 1) "1 task result" else "$count task results"
+            CATEGORY_CHANNEL -> "Channel tasks"
+            else -> "Shiina tasks"
+        }
+
+        fun categorySummaryBody(category: String, count: Int): String =
+            if (count == 1) "1 task" else "$count tasks"
+
+        /** Re-export for callers that already read this (ChatScreen set it). */
+        @Volatile var foregroundConversationId: String?
+            get() = AppForeground.conversationId
+            set(v) { AppForeground.conversationId = v }
 
         private const val REQUEST_STRIDE = 10
         private const val REQUEST_CANCEL = 2
@@ -399,15 +482,12 @@ class TaskNotifications(private val context: Context) {
         private const val REQUEST_CONFIRM_TASK = 9
         private const val MAX_TITLE_CHARS = 60
 
-        /** IMP-191: conversation currently on screen; its task notifications are silenced. */
-        @Volatile var foregroundConversationId: String? = null
-
-        /** IMP-191 pure helpers (unit-testable without Android). */
+        /** IMP-191 pure helpers (unit-testable without Android). Delegates to AppForeground. */
         fun isSilenced(conversationId: String?, foregroundId: String?): Boolean =
-            conversationId != null && conversationId == foregroundId
+            AppForeground.taskSilenced(conversationId, foregroundId)
 
         fun shouldPost(conversationId: String?, foregroundId: String?, posted: Boolean): Boolean =
-            posted && !isSilenced(conversationId, foregroundId)
+            AppForeground.shouldPostTask(conversationId, foregroundId, posted)
 
         fun describeTitle(state: TaskState): String = when (state) {
             TaskState.Idle -> "Task"

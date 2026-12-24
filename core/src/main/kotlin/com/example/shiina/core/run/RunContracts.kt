@@ -33,6 +33,8 @@ data class RunSpec(
     val costBudget: String? = null,
     /** IMP-187: monthly token cap (all purposes) enforced before calls; null = no monthly cap. */
     val monthlyTokenBudget: Long? = null,
+    /** IMP-187: monthly tokens already booked before this run (seeded into the run tally). */
+    val monthlyTokensBefore: Long = 0,
     /** Child tasks dispatched in parallel by the same batch; the host allocates separate stateful resources for them. */
     val parallelChild: Boolean = false,
     val preauthorizedCallNumber: String? = null,

@@ -13,8 +13,60 @@ class QuickAsk192Test {
         assertTrue(chips.first().instruction.contains("error"))
     }
 
+    @Test fun pythonTracebackGetsExplainError() {
+        val text = "Traceback (most recent call last):\n  File \"app.py\", line 10, in main\nValueError: bad input"
+        assertTrue(QuickAsk.chips(text).any { it.label == "Explain error" })
+    }
+
     @Test fun plainTextGetsSummarizeAndUrlGetsOpenLink() {
-   assertTrue(QuickAsk.chips("hello world").any { it.label == "Summarize" })
+        assertTrue(QuickAsk.chips("hello world").any { it.label == "Summarize" })
         assertTrue(QuickAsk.chips("see https://example.com/page").any { it.label == "Open link" })
+    }
+
+    @Test fun blankTextGetsNoChips() {
+        assertTrue(QuickAsk.chips("   ").isEmpty())
+        assertTrue(QuickAsk.chips("").isEmpty())
+    }
+
+    @Test fun todoGetsDoTodo() {
+        assertTrue(QuickAsk.chips("// TODO: wire this up").any { it.label == "Do TODO" })
+        assertTrue(QuickAsk.chips("// todo: wire this up").any { it.label == "Do TODO" })
+    }
+
+    @Test fun longMultilineGetsContinueWriting() {
+        val text = (1..8).joinToString("\n") { "Line $it with some real content here" }
+        val labels = QuickAsk.chips(text).map { it.label }
+        assertTrue(labels.contains("Continue writing"))
+        assertTrue(QuickAsk.chips("please translate this now").any { it.label == "Translate" })
+    }
+
+    @Test fun chipCountIsCapped() {
+        val text = "java.lang.Exception: boom\n\tat com.X.y(X.kt:1)\nsee https://example.com\n" +
+            "TODO fix\n" + (1..8).joinToString("\n") { "extra line $it" }
+        assertTrue(QuickAsk.chips(text).size <= 4)
+    }
+
+    @Test fun looksLikeSecretsIgnoresPlainText() {
+        // Guard the filter itself: ordinary text and URLs must stay storable.
+        assertEquals(false, ClipboardHistory.looksLikeSecret("Meeting notes for Tuesday"))
+        assertEquals(false, ClipboardHistory.looksLikeSecret("see https://example.com/page?id=42"))
+    }
+
+    @Test fun looksLikeSecretsCatchesCommonCredentials() {
+        assertEquals(true, ClipboardHistory.looksLikeSecret("AKIAIOSFODNN7EXAMPLE"))
+        assertEquals(true, ClipboardHistory.looksLikeSecret("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        assertEquals(true, ClipboardHistory.looksLikeSecret("my password is hunter2-long"))
+        assertEquals(true, ClipboardHistory.looksLikeSecret("Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payloadpart"))
+    }
+
+    @Test fun mergeCapsDedupesAndDropsSecrets() {
+        val merged = ClipboardHistory.merge(
+            newest = "fresh copy",
+            existing = listOf("fresh copy", "old one", "AKIAIOSFODNN7EXAMPLE", "  "),
+        )
+        assertEquals(listOf("fresh copy", "old one"), merged)
+        val capped = ClipboardHistory.merge("n1", (1..12).map { "old $it" })
+        assertEquals(8, capped.size)
+        assertEquals("n1", capped.first())
     }
 }

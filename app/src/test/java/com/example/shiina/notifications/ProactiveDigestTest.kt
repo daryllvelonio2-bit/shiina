@@ -51,6 +51,30 @@ class ProactiveDigestTest {
     }
 
     @Test
+    fun emptyCardIsHonestPerSlot() {
+        assertTrue(ProactiveDigest.emptyCard(ProactiveDigest.Slot.MORNING).contains("Morning digest"))
+        assertTrue(ProactiveDigest.emptyCard(ProactiveDigest.Slot.EVENING).contains("no low-priority notifications"))
+    }
+
+    @Test
+    fun dueSlotLaterSlotStillFiresWhenEarlierDelivered() {
+        // Morning already delivered today; evening still due tonight.
+        val day = Instant.parse("2026-12-23T08:30:00Z").atZone(zone).toLocalDate().toEpochDay()
+        assertEquals(
+            ProactiveDigest.Slot.EVENING,
+            ProactiveDigest.dueSlot(at("2026-12-23T20:30:00Z"), "08:00", "20:00", day, Long.MIN_VALUE, zone),
+        )
+        // Evening delivered today blocks both slots (evening is checked last
+        // and is the most recent due slot).
+        assertNull(ProactiveDigest.dueSlot(at("2026-12-23T20:30:00Z"), "08:00", "20:00", Long.MIN_VALUE, day, zone))
+    }
+
+    @Test
+    fun dueSlotNotYetDueIsNull() {
+        assertNull(ProactiveDigest.dueSlot(at("2026-12-23T06:00:00Z"), "08:00", "20:00", Long.MIN_VALUE, Long.MIN_VALUE, zone))
+    }
+
+    @Test
     fun lowPriorityDropsFlaggedKeys() {
         val a = rec("com.a", "a", "x", 1L)
         val b = rec("com.b", "b", "y", 2L)

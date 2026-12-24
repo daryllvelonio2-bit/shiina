@@ -251,19 +251,41 @@ object TriggerRuntime {
 
     private fun postReminder(app: Context, def: TriggerDefinition, reminder: String): Boolean = runCatching {
         TaskNotifications(app).ensureChannels()
+        // IMP-191 silence-when-foreground: viewing this reminder's chat
+        // skips the banner (the chat already shows the plan result).
+        if (com.example.shiina.notifications.AppForeground.taskSilenced(
+                def.threadId, com.example.shiina.notifications.AppForeground.conversationId,
+            )
+        ) return true
         val notification = NotificationCompat.Builder(app, TaskNotifications.CHANNEL_RESULT)
             .setSmallIcon(app.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
             .setContentTitle("Reminder")
             .setContentText(reminder)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder))
             .setAutoCancel(true)
+            // IMP-191: reminders join the task result group so multiple
+            // reminders collapse under one summary row.
+            .setGroup(TaskNotifications.GROUP_KEY + "." + TaskNotifications.CATEGORY_RESULT)
             .build()
-        NotificationManagerCompat.from(app).notify(REMINDER_ID_BASE + (def.id.hashCode() and 0x3FF), notification)
+        val nm = NotificationManagerCompat.from(app)
+        nm.notify(REMINDER_ID_BASE + (def.id.hashCode() and 0x3FF), notification)
+        runCatching { nm.notify(REMINDER_SUMMARY_ID, reminderSummary(app)) }
         true
     }.getOrElse {
         DiagLog.warn(TAG, "reminder post failed for ${def.id}", it)
         false
     }
+
+    /** IMP-191: shared reminder group summary (collapsed row). */
+    private fun reminderSummary(app: Context): android.app.Notification =
+        NotificationCompat.Builder(app, TaskNotifications.CHANNEL_RESULT)
+            .setSmallIcon(app.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
+            .setContentTitle("Reminders")
+            .setStyle(NotificationCompat.InboxStyle())
+            .setGroup(TaskNotifications.GROUP_KEY + "." + TaskNotifications.CATEGORY_RESULT)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .build()
 
     /**
      * Arm (or cancel, when [atMs] is null) the single shared plan alarm.
@@ -303,6 +325,7 @@ object TriggerRuntime {
     private val NOOP_HANDLER: (Context, TriggerDefinition, TriggerWindow) -> Boolean = { _, _, _ -> false }
 
     private const val REMINDER_ID_BASE = 27_000
+    private const val REMINDER_SUMMARY_ID = 27_500
 }
 
 /**

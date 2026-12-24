@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // IMP-191: Shiina is on screen — proactive banners silence.
+        com.example.shiina.notifications.AppForeground.appInForeground = true
         // Foreground again: full-rate frames, and re-check browser media so
         // its foreground service can (re)start while starts are allowed.
         runCatching { VirtualDisplayHost.of(this).setForeground(true) }
@@ -139,6 +141,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // IMP-191: leaving the screen ends foreground silence.
+        com.example.shiina.notifications.AppForeground.appInForeground = false
         // Background: throttle the virtual-display frame pump (and switch it
         // to JPEG) so Shiina costs little CPU/RAM, and make sure audible
         // browser media holds its foreground service before we leave.
