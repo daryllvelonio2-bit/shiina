@@ -13,7 +13,7 @@ package com.example.shiina.core.remote
  * Data comes from the routes already mounted by the endpoints:
  * conversations/running/turns from [CompanionApi], the detailed
  * history (runs, span bodies) from the top-level history routes
- * (`/history/*`, the alias in [RemoteEndpoints]), and task files
+ * (`/history`, the alias in [RemoteEndpoints]), and task files
  * from the task files route (`limit`+`offset` chunk download).
  * History paths are same-origin top-level, not under [API] — a
  * `/api/v1/history/...` fetch would only resolve while the page is
