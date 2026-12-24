@@ -64,7 +64,29 @@ class MemorySaver(private val model: ChatModel) {
         validated.forEach { p ->
             val rec = p.proposed
             if (rec != null) {
-                val stored = db.put(p.scope, rec.copy(pending = true))
+                // IMP-184: a pending proposal must never overwrite the row it
+                // targets. Update/Merge proposals reuse the incumbent id, and
+                // put() updates same-id rows in place — so writing the pending
+                // copy under that id would convert (and lose) the active value
+                // and no conflict could ever surface. When the id is taken by
+                // an active row, or by a pending row with a different value,
+                // mint a deterministic pending id instead: the incumbent stays
+                // active and findConflicts shows both values side by side,
+                // while a repeat of the same proposal updates its own pending
+                // row in place.
+                val clash = db.readRecord(p.scope, rec.id)
+                val pendingRec = if (
+                    clash != null && !(clash.pending &&
+                        MemoryConsolidation.normalizedValue(clash.obj) == MemoryConsolidation.normalizedValue(rec.obj))
+                ) {
+                    val stamp = sha256Hex16(
+                        "${p.scope.wire}|${rec.subject}|${rec.predicate}|${MemoryConsolidation.normalizedValue(rec.obj)}",
+                    )
+                    rec.copy(id = "${rec.id}-pending-$stamp")
+                } else {
+                    rec
+                }
+                val stored = db.put(p.scope, pendingRec.copy(pending = true))
                 out += p.copy(proposed = stored)
             } else out += p
         }

@@ -929,8 +929,13 @@ fun TeachCaptureSection(
         if (!recording && liveSteps.isNotEmpty()) {
             val declared = remember(liveSteps, varNames) {
                 val typed = liveSteps.mapNotNull { s ->
-                    varNames[s.id]?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
-                        ?: s.varName
+                    // An explicit field entry (even blank/invalid) overrides the persisted marker,
+                    // so clearing a name removes {{name}} from the dry-run preview immediately.
+                    if (s.id in varNames) {
+                        varNames[s.id]?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
+                    } else {
+                        s.varName?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
+                    }
                 }
                 val fromText = liveSteps.flatMap { teachExtractVars(teachStepLine(it)) }
                 (typed + fromText).distinct()

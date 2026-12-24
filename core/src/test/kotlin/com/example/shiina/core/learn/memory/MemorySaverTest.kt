@@ -87,6 +87,25 @@ class MemorySaverTest {
         d.close()
     }
 
+    @Test fun updateLeavesIncumbentActiveSoConflictSurfaces() = runBlocking {
+        // IMP-184 verify: the update proposal reuses the incumbent id, so
+        // the pending write must land under a distinct id — otherwise
+        // put() converts the active row in place, the old value is lost,
+        // and findConflicts can never show keep-existing vs keep-new.
+        val d = db()
+        d.put(RecordScope.Global, MemoryRecord(id = "user.color", subject = "user", predicate = "color", obj = "blue", body = "user color blue"))
+        val saver = MemorySaver(fakeModel("saver") {
+            answer("""{"operations":[{"op":"update_memory","target_id":"user.color","object":"green","evidence":"actually green now","confidence":0.9}]}""")
+        })
+        saver.run(d, "t", listOf("user" to "actually green now"))
+        assertEquals("blue", d.bySubjectPredicate(RecordScope.Global, "user", "color")?.obj)
+        val conflicts = MemoryConsolidation.findConflicts(d, RecordScope.Global)
+        assertEquals(1, conflicts.size)
+        assertEquals("blue", conflicts[0].existing.obj)
+        assertEquals("green", conflicts[0].incoming.obj)
+        d.close()
+    }
+
     @Test fun saverStateDebounceAndSingleFlight() {
         val s = SaverState()
         assertFalse(s.noteTurn())
@@ -99,5 +118,30 @@ class MemorySaverTest {
         assertFalse(s.noteTurn()) // turn 2
         assertTrue(s.noteTurn()) // turn 3 due again
         assertTrue(s.idleDue(20_000L))
+    }
+
+    // IMP-137: the goal is the user's instruction ("user"), never the
+    // assistant's reply; end.answer carries the "assistant" role.
+    @Test fun buildRunTailLabelsGoalUserAndAnswerAssistant() {
+        assertEquals(
+            listOf("user" to "book a flight", "user" to "for Friday", "assistant" to "Booked."),
+            MemorySaver.buildRunTail(listOf("book a flight"), "for Friday", "Booked."),
+        )
+        // Goal already in said (the common case) is not duplicated.
+        assertEquals(
+            listOf("user" to "book a flight", "assistant" to "Booked."),
+            MemorySaver.buildRunTail(listOf("book a flight"), "book a flight", "Booked."),
+        )
+        // Blank goal/answer are omitted; blank said with only an answer
+        // still yields the assistant line (saver runs on the reply too).
+        assertEquals(
+            listOf("assistant" to "Booked."),
+            MemorySaver.buildRunTail(emptyList(), "", "Booked."),
+        )
+        assertEquals(
+            listOf("user" to "hi"),
+            MemorySaver.buildRunTail(listOf("hi"), "", " "),
+        )
+        assertTrue(MemorySaver.buildRunTail(emptyList(), "", "").isEmpty())
     }
 }

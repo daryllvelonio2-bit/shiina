@@ -106,6 +106,13 @@ data class MemoryImportResult(
  *   record, preserving tags, pin, quote, timestamps and the
  *   provenance chain; losers are soft-deleted (audit trail kept),
  *   pending losers are hard-denied away.
+ * - [shouldAutoConsolidate] / [autoConsolidateIfNeeded]: the
+ *   no-tap path. Only near-identical pairs whose values ALSO clear
+ *   [AUTO_CONSOLIDATE_SIMILARITY] (stricter than the surfacing
+ *   threshold) merge without asking; metrically weaker pairs still
+ *   wait for the confirm dialog, and real conflicts (different
+ *   values) never auto-merge. Call in the Inbox load (see app) or
+ *   from any save/import path; returns how many pairs merged away.
  */
 object MemoryConsolidation {
 
@@ -116,6 +123,15 @@ object MemoryConsolidation {
 
     /** Token-overlap at or above which two values count as near-duplicates. */
     const val NEAR_DUPLICATE_SIMILARITY: Double = 0.8
+
+    /**
+     * Token-overlap at or above which a near-duplicate pair merges
+     * WITHOUT asking (normalized-equal and containment pairs always
+     * qualify; see [shouldAutoConsolidate]). Deliberately stricter
+     * than [NEAR_DUPLICATE_SIMILARITY]: pairs that only just clear
+     * the surfacing threshold still wait for the Inbox confirm.
+     */
+    const val AUTO_CONSOLIDATE_SIMILARITY: Double = 0.9
 
     /**
      * Conflicts in [scope], newest incoming first. Each pending row
@@ -156,7 +172,9 @@ object MemoryConsolidation {
 
     /**
      * Resolve one conflict. [MemoryConflictResolution.KEEP_EXISTING]
-     * denies the incoming proposal; [MemoryConflictResolution.KEEP_INCOMING]
+     * denies the incoming proposal (and, for a two-pending conflict,
+     * approves the kept proposal so "keep" leaves an active value);
+     * [MemoryConflictResolution.KEEP_INCOMING]
      * approves it (superseding the active incumbent, if any);
      * [MemoryConflictResolution.MERGE] carries the incumbent tags,
      * pin, folder, quote and body onto the incoming record before
@@ -173,6 +191,12 @@ object MemoryConsolidation {
             MemoryConflictResolution.KEEP_EXISTING -> {
                 store.deny(scope, conflict.incoming.subject, conflict.incoming.predicate, conflict.incoming.obj)
                 denyOrDelete(store, scope, conflict.incoming)
+                // Two-pending: the kept side is still only a proposal, so
+                // approve it — "keep existing" must leave an active value,
+                // not a row still waiting for a second decision.
+                if (conflict.existingIsPending) {
+                    store.approvePending(scope, conflict.existing.id)
+                }
             }
 
             MemoryConflictResolution.KEEP_INCOMING -> {
@@ -327,6 +351,25 @@ object MemoryConsolidation {
      */
     fun importJson(store: MemoryStoreDb, scope: RecordScope, jsonText: String): MemoryImportResult {
         val rows = decodeRows(jsonText) ?: return MemoryImportResult(0, 1, 0)
+        return writeImportedRows(store, scope, rows)
+    }
+
+    /**
+     * Import a Markdown export (the [exportRows] shape: one `## subject ·
+     * predicate` section per row, the value on the first line after the
+     * heading, an optional body paragraph, then `- key: value` bullets
+     * for id/scope/folder/tags/pinned/pending/quote). Row rules are the
+     * same as [importJson] via [writeImportedRows]; sections without a
+     * parseable heading count as one skipped row. An undecodable
+     * document (no sections at all) counts as one skipped row.
+     */
+    fun importMarkdown(store: MemoryStoreDb, scope: RecordScope, markdownText: String): MemoryImportResult {
+        val rows = decodeMarkdownRows(markdownText) ?: return MemoryImportResult(0, 1, 0)
+        return writeImportedRows(store, scope, rows)
+    }
+
+    /** Shared row-write loop for [importJson]/[importMarkdown]: secret scan, blank and denied checks, then put ACTIVE in the row scope. */
+    private fun writeImportedRows(store: MemoryStoreDb, scope: RecordScope, rows: List<MemoryExportRow>): MemoryImportResult {
         var imported = 0
         var skipped = 0
         var secretSkipped = 0
@@ -403,6 +446,65 @@ object MemoryConsolidation {
     }
 
     /**
+     * Parse the [exportRows] Markdown shape back into rows. Sections are
+     * split on `## ` headings ("subject · predicate"); the first
+     * non-blank line after a heading is the value and a second paragraph
+     * line before the bullets is the body (only when it differs from the
+     * value, matching the exporter's suppression). Bullets are
+     * "- id: `x`", "- scope: `x`", "- folder: `x`", "- tags: a, b",
+     * "- pinned: yes", "- pending: yes", "- quote: ...". Returns null
+     * when the document has no `## ` sections at all.
+     */
+    private fun decodeMarkdownRows(markdownText: String): List<MemoryExportRow>? {
+        val sections = mutableListOf<List<String>>()
+        var current: MutableList<String>? = null
+        for (line in markdownText.lineSequence()) {
+            if (line.startsWith("## ")) {
+                val section = mutableListOf(line.removePrefix("## ").trim())
+                sections += section
+                current = section
+            } else {
+                current?.add(line)
+            }
+        }
+        if (sections.isEmpty()) return null
+        return sections.map { lines ->
+            val heading = lines.first()
+            val subject = heading.substringBefore(" \u00b7 ").trim()
+            val predicate = heading.substringAfter(" \u00b7 ", "").trim()
+            var obj = ""
+            var body = ""
+            var id = ""
+            var rowScope = ""
+            var folder = ""
+            var tags: List<String> = emptyList()
+            var pinned = false
+            var pending = false
+            var quote: String? = null
+            for (line in lines.drop(1)) {
+                val trimmed = line.trim()
+                when {
+                    trimmed.startsWith("- id:") -> id = trimmed.removePrefix("- id:").trim().trim('`')
+                    trimmed.startsWith("- scope:") -> rowScope = trimmed.removePrefix("- scope:").trim().trim('`')
+                    trimmed.startsWith("- folder:") -> folder = trimmed.removePrefix("- folder:").trim().trim('`')
+                    trimmed.startsWith("- tags:") -> tags = trimmed.removePrefix("- tags:")
+                        .trim().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    trimmed.startsWith("- pinned:") -> pinned = trimmed.removePrefix("- pinned:").trim() == "yes"
+                    trimmed.startsWith("- pending:") -> pending = trimmed.removePrefix("- pending:").trim() == "yes"
+                    trimmed.startsWith("- quote:") -> quote = trimmed.removePrefix("- quote:").trim().ifBlank { null }
+                    obj.isBlank() && trimmed.isNotBlank() -> obj = trimmed
+                    body.isBlank() && obj.isNotBlank() && trimmed.isNotBlank() && trimmed != obj -> body = trimmed
+                }
+            }
+            MemoryExportRow(
+                id = id, scope = rowScope, subject = subject, predicate = predicate,
+                obj = obj, folder = folder, pinned = pinned, tags = tags,
+                body = body, pending = pending, quote = quote,
+            )
+        }
+    }
+
+    /**
      * Same-scope, same-key near-duplicate pairs among active and
      * pending rows: values normalized-equal, one contained in the
      * other, or token overlap at or above [NEAR_DUPLICATE_SIMILARITY].
@@ -449,6 +551,63 @@ object MemoryConsolidation {
     /** Lowercase alphanumeric word tokens of a value. */
     fun valueTokens(value: String): Set<String> =
         value.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
+
+    /**
+     * Merge each near-duplicate pair in [scope] whose values clear
+     * [shouldAutoConsolidate]; the rest stay for the Inbox confirm.
+     * Runs the same [consolidateNearDuplicates] merge (newer wins,
+     * provenance unions, loser soft-deleted or hard-denied), so an
+     * auto-merge is invisible except for the vanished duplicate.
+     * Returns how many records were consolidated away.
+     */
+    fun autoConsolidateIfNeeded(store: MemoryStoreDb, scope: RecordScope): Int {
+        val pairs = nearDuplicatePairs(store, scope)
+            .filter { (a, b) -> shouldAutoConsolidate(a.obj, b.obj) }
+        if (pairs.isEmpty()) return 0
+        var merged = 0
+        for ((a, b) in pairs) {
+            val fullA = store.readRecord(scope, a.id) ?: continue
+            val fullB = store.readRecord(scope, b.id) ?: continue
+            if (!fullA.isActive || !fullB.isActive) continue
+            if (!shouldAutoConsolidate(fullA.obj, fullB.obj)) continue
+            val winner = pickWinner(fullA, fullB)
+            val loser = if (winner.id == fullA.id) fullB else fullA
+            val winnerPending = winner.pending && loser.pending
+            store.put(scope, mergedRecord(winner, loser, appendLoserBody = false).copy(pending = winnerPending))
+            if (loser.pending) {
+                store.denyPending(scope, loser.id)
+            } else {
+                store.deleteRecord(scope, loser.id)
+            }
+            val loserAfter = store.readRecord(scope, loser.id)
+            if (loserAfter == null || !loserAfter.isActive) merged++
+        }
+        return merged
+    }
+
+    /**
+     * Auto-consolidate several scopes; returns the total merged away.
+     * Pairs below [AUTO_CONSOLIDATE_SIMILARITY] (and not
+     * normalized-equal/contained) are left for the confirm dialog.
+     */
+    fun autoConsolidateAllScopes(store: MemoryStoreDb, scopes: List<RecordScope>): Int =
+        scopes.distinct().sumOf { autoConsolidateIfNeeded(store, it) }
+
+    /**
+     * True when two values are near-identical enough to merge
+     * without asking: normalized-equal, containment, or token
+     * overlap at or above [AUTO_CONSOLIDATE_SIMILARITY].
+     */
+    fun shouldAutoConsolidate(a: String, b: String): Boolean {
+        if (!isNearDuplicateValue(a, b)) return false
+        val na = normalizedValue(a)
+        val nb = normalizedValue(b)
+        if (na == nb) return true
+        val shorter = if (na.length <= nb.length) na else nb
+        val longer = if (na.length <= nb.length) nb else na
+        if (shorter.length >= 3 && shorter in longer) return true
+        return valueSimilarity(a, b) >= AUTO_CONSOLIDATE_SIMILARITY
+    }
 
     /**
      * Merge each near-duplicate pair in [scope]. The newer record

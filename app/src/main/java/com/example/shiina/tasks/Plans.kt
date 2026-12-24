@@ -167,6 +167,12 @@ fun PlanEditorDialog(
     var windowStart by remember(initial) { mutableStateOf(initial.windowStart) }
     var windowEnd by remember(initial) { mutableStateOf(initial.windowEnd) }
     var preauthorizedCall by remember(initial) { mutableStateOf(initial.preauthorizedCallNumber) }
+    // IMP-183: missed-run catch-up policy, seeded from the plan itself
+    // (toPlanDraft carries it) so edits preserve it; shown in "Show all
+    // fields" so a new plan can pick it before first saving.
+    var catchUpPolicy by remember(initial) {
+        mutableStateOf(CatchUpPolicy.fromId(initial.catchUpPolicyId))
+    }
     var error by remember { mutableStateOf<String?>(null) }
     // IMP-099 pickers. The text fields above/below stay editable so manual
     // typing (including "24:00" window ends) remains a fallback.
@@ -190,6 +196,7 @@ fun PlanEditorDialog(
             initial.condition.isNotBlank() || initial.cooldownMinutes.isNotBlank() ||
                 initial.executionWindow != PlanExecutionWindow.Anytime || initial.whenIdle ||
                 initial.preauthorizedCallNumber.isNotBlank() ||
+                CatchUpPolicy.fromId(initial.catchUpPolicyId) != CatchUpPolicy.CATCH_UP_ONCE ||
                 initial.zone != ZoneId.systemDefault().id,
         )
     }
@@ -213,6 +220,7 @@ fun PlanEditorDialog(
         windowStart = windowStart,
         windowEnd = windowEnd,
         preauthorizedCallNumber = if (reminder) "" else preauthorizedCall,
+        catchUpPolicyId = catchUpPolicy.id,
         copiedFirstAt = initial.copiedFirstAt,
     )
 
@@ -443,6 +451,29 @@ fun PlanEditorDialog(
                             }
                             ShiinaSwitch(checked = whenIdle, onCheckedChange = { whenIdle = it })
                         }
+
+                        // IMP-183: what happens on wake when slots were
+                        // missed while the device was off. One-shot
+                        // "Skip missed" drops the run (plan disables);
+                        // repeating plans advance or replay per choice.
+                        Spacer(Modifier.height(14.dp))
+                        Text("Missed runs (device off)", style = ShiinaType.Label, color = c.ink2)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "If runs are missed while the device is off: ${catchUpPolicy.detail}",
+                            style = ShiinaType.Caption, color = c.ink3,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        CatchUpPolicy.entries.forEachIndexed { i, option ->
+                            RadioRow(
+                                title = option.label,
+                                subtitle = option.detail,
+                                selected = catchUpPolicy == option,
+                                plain = true,
+                                first = i == 0,
+                                onClick = { catchUpPolicy = option },
+                            )
+                        }
                     } // showMore
 
                     Spacer(Modifier.height(12.dp))
@@ -640,8 +671,8 @@ fun PlansRoot(
 
         // IMP-183 timeline: next 5 honest fire times per plan, soonest
         // first, with overdue counts and each plan's catch-up policy.
-        // Shown in default List mode as a compact upcoming strip, and in
-        // Timeline mode as the full calendar ordering.
+        // Timeline mode shows this strip INSTEAD of the grouped rows
+        // below; List mode shows the rows (plus this compact strip).
         if (plans.isNotEmpty()) {
             val timeline = remember(plans, tick) {
                 plansTimeline(plans.map { it.definition }, nowMs, count = 5)
@@ -660,7 +691,7 @@ fun PlansRoot(
                     Text(if (timelineMode) "List" else "Timeline", color = c.accent)
                 }
             }
-            GroupLabel("Timeline")
+            GroupLabel("Run history & upcoming")
             GroupCard {
                 timeline.forEachIndexed { index, entry ->
                     val def = entry.definition
@@ -668,8 +699,14 @@ fun PlansRoot(
                     val missedState = planDueState(
                         Plan(def, emptyList()), nowMs,
                     )
+                    // IMP-183: tapping a timeline entry opens its Run
+                    // history, so history stays reachable in Timeline
+                    // mode (where the grouped rows are hidden below).
+                    val entryPlan = plans.firstOrNull { it.id == def.id }
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth()
+                            .clickable(enabled = entryPlan != null) { entryPlan?.let { historyFor = it } }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Text(
                             def.reminderText ?: def.goal.take(80),
@@ -677,7 +714,11 @@ fun PlansRoot(
                         )
                         if (entry.overdueSlots > 0 || missedState.overdue) {
                             Text(
-                                missedState.label + " · ${entry.overdueSlots} missed slot(s)",
+                                if (entry.overdueSlots > 0) {
+                                    missedState.label + " · ${entry.overdueSlots} missed slot(s)"
+                                } else {
+                                    missedState.label
+                                },
                                 style = ShiinaType.Caption, color = c.warn,
                             )
                         } else if (!def.enabled) {
@@ -709,6 +750,11 @@ fun PlansRoot(
             Spacer(Modifier.height(8.dp))
         }
 
+        // IMP-183: List mode shows the grouped plan rows below; Timeline
+        // mode shows only the next-5 calendar strip above (the rows are
+        // hidden so the upcoming fire times read as one calendar). The
+        // empty card ignores the mode: with no plans there is no strip
+        // (and no toggle), so it must still render.
         if (plans.isEmpty()) {
             GroupCard {
                 Column(Modifier.padding(16.dp)) {
@@ -718,7 +764,7 @@ fun PlansRoot(
                         style = ShiinaType.Caption, color = c.ink3)
                 }
             }
-        } else {
+        } else if (!timelineMode) {
             val groups = listOf(
                 PlanGroup.Enabled to "Enabled",
                 PlanGroup.OneTime to "One-time",

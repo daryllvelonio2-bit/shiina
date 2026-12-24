@@ -252,8 +252,14 @@ internal class UserExchange(
             return ToolExecution(Refusals.unavailable())
         }
         val pending = CompletableDeferred<ConfirmChoice>().also { confirmationReply = it }
+        // IMP-182: the published ask must carry the same taskWide offer as
+        // the in-app card (WaitingConfirmation below, from o.taskWide), or
+        // channel adapters can never render the task-wide button (their
+        // buttons key off Delivery.Ask.taskWide) even though the gate would
+        // honour a Task choice. Payment asks never reach here with
+        // taskWide (declare() refuses pay; Risk.taskWide is non-money only).
         val ask = ask(Delivery.Ask.Kind.Confirm, listOfNotNull(r.target.takeIf { it.isNotBlank() && it !in r.content }, r.content, r.amount)
-            .joinToString(" "))
+            .joinToString(" ")).copy(taskWide = o.taskWide)
         activeAsk = ask
         setState(TaskState.WaitingConfirmation(r, o.taskWide))
         emit(event(null))

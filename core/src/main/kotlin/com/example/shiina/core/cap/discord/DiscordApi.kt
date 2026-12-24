@@ -25,6 +25,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
+/** IMP-182: ephemeral (flags 64) interaction-callback payload (type 4): a button-press acknowledgement must be seen only by the presser, never as a public channel message. */
+fun discordInteractionAckPayload(content: String): String = buildJsonObject {
+    put("type", 4)
+    put("data", buildJsonObject { put("content", content.take(DiscordApi.MAX_MESSAGE_CHARS)); put("flags", 64) })
+}.toString()
+
 /** IMP-182: Discord action-row (type 1) with approval buttons (type 2); the task-wide button appears only when [allowTaskPayload] is given (non-money asks only). */
 fun discordApprovalComponents(allowPayload: String, refusePayload: String, allowTaskPayload: String? = null): JsonArray = buildJsonArray {
     add(buildJsonObject {
@@ -317,7 +323,7 @@ class DiscordApi(
         content: String,
     ): Unit = withContext(Dispatchers.IO) {
         val token = sanitizeToken(rawToken)
-        val payload = buildJsonObject { put("type", 4); put("data", buildJsonObject { put("content", content.take(MAX_MESSAGE_CHARS)) }) }.toString()
+        val payload = discordInteractionAckPayload(content)
         executeJsonWithRateLimit(
             Request.Builder()
                 .url("$baseUrl/interactions/$interactionId/$interactionToken/callback")

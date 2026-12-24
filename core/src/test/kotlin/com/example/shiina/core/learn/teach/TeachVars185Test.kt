@@ -31,6 +31,13 @@ class TeachVars185Test {
         assertEquals(listOf("1. [observed] typed {{query}} in \"Box\" (Search - com.x)"), TeachReplay.dryRun(route, emptyMap()))
         assertTrue(TeachReplay.dryRun(route, mapOf("query" to "cats")).single().contains("typed cats in"))
         assertEquals("cats and {{missing}}", teachSubstituteVars("{{query}} and {{missing}}", mapOf("query" to "cats")))
+        // IMP-185: dryRun normalizes like verify/verifyText — padded and
+        // mixed-case keys fill, a blank value never masquerades as filled.
+        assertTrue(TeachReplay.dryRun(route, mapOf(" Query " to " cats ")).single().contains("typed cats in"))
+        assertEquals(
+            listOf("1. [observed] typed {{query}} in \"Box\" (Search - com.x)"),
+            TeachReplay.dryRun(route, mapOf("query" to "   ")),
+        )
     }
 
     @Test fun variablesListedInFirstUseOrder() {
@@ -53,11 +60,11 @@ class TeachVars185Test {
     }
 
     @Test fun extractVarsFindsPlaceholdersInFirstUseOrder() {
-        assertEquals(
-            listOf("query", "city"),
-            teachExtractVars("Search {{query}} near {{City}} then {{query}} again"),
-        )
-        assertEquals(listOf("baseDir"), TeachReplay.variablesIn("cd {{baseDir}}"))
+        assertEquals(listOf("query", "city"), teachExtractVars("Search {{query}} near {{City}} then {{query}} again"))
+        // IMP-185: variablesIn lowercases like teachExtractVars so a saved
+        // skill declaring {{Query}} and {{QUERY}} prompts one field, not two.
+        assertEquals(listOf("query"), TeachReplay.variablesIn("Search {{Query}} then {{QUERY}}"))
+        assertEquals(listOf("basedir"), TeachReplay.variablesIn("cd {{baseDir}}"))
         assertEquals(emptyList<String>(), teachExtractVars("no placeholders {query} here"))
         assertEquals(emptyList<String>(), teachExtractVars(""))
     }
@@ -101,5 +108,27 @@ class TeachVars185Test {
         val full = TeachReplay.verifyText(text, mapOf("query" to "cats", "topic" to "dogs"))
         assertTrue(full.ok)
         assertEquals(listOf("Search cats for news about dogs."), full.lines)
+    }
+
+    @Test fun verify185GuardsUndeclaredAndSubstituteNormalizes() {
+        // teachSubstituteVars normalizes keys/values like verify/verifyText.
+        assertEquals("cats", teachSubstituteVars("{{Query}}", mapOf(" QUERY " to " cats ")))
+        assertEquals("{{query}}", teachSubstituteVars("{{query}}", mapOf("query" to "   ")))
+
+        val s = session(
+            listOf(TeachStep(1, 1, "com.x", "Search", TeachKind.Type, "Box", null, false, false, false, varName = "Query")),
+        )
+        // Persisted mixed-case varName prompts one lowercase field.
+        assertEquals(listOf("query"), TeachReplay.variables(s))
+
+        val route = TeachRoute.fold(s.steps, setOf("com.android.launcher"), emptySet()) { it }
+        // verify() must not pass while a step still holds an undeclared placeholder.
+        val undeclared = TeachReplay.verify(route, emptyList(), mapOf("query" to "cats"))
+        assertEquals(emptyList<String>(), undeclared.missing)
+        assertTrue(!undeclared.ok)
+        // With the declared value supplied the dry-run passes and fills.
+        val filled = TeachReplay.verify(route, TeachReplay.variables(s), mapOf("query" to "cats"))
+        assertTrue(filled.ok)
+        assertTrue(filled.lines.joinToString("\n").contains("typed cats in"))
     }
 }

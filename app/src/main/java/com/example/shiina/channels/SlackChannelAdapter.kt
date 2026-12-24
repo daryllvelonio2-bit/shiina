@@ -126,6 +126,7 @@ class SlackChannelAdapter(
         if (!state.accepts(peer)) return
         val choice = when (interaction.value) {
             ApprovalButtons.ALLOW -> com.example.shiina.core.action.ConfirmChoice.Once
+            ApprovalButtons.ALLOW_TASK -> com.example.shiina.core.action.ConfirmChoice.Task
             ApprovalButtons.REFUSE -> com.example.shiina.core.action.ConfirmChoice.Deny
             else -> ApprovalButtons.parseChoice(interaction.actionId)
         } ?: return

@@ -98,10 +98,14 @@ val TEACH_VAR_NAME = Regex("[a-z][a-z0-9_]{0,23}")
  * IMP-185: replace every {{name}} placeholder in [text] from [values];
  * unknown names stay literal so a missing test value is visible, never guessed.
  */
-fun teachSubstituteVars(text: String, values: Map<String, String>): String =
-    TEACH_VAR_REGEX.replace(text) { m ->
-        values[m.groupValues[1].lowercase()] ?: m.value
+fun teachSubstituteVars(text: String, values: Map<String, String>): String {
+    val clean = values.mapKeys { it.key.trim().lowercase() }
+        .mapValues { it.value.trim() }
+        .filterValues { it.isNotEmpty() }
+    return TEACH_VAR_REGEX.replace(text) { m ->
+        clean[m.groupValues[1].lowercase()] ?: m.value
     }
+}
 
 /**
  * IMP-185: distinct {{name}} placeholders in [text], in first-use order,
@@ -320,12 +324,20 @@ object TeachReplay {
      * holding an unsubstituted placeholder.
      */
     data class Report(val lines: List<String>, val missing: List<String>) {
-        val ok: Boolean get() = missing.isEmpty()
+        val ok: Boolean get() = missing.isEmpty() && lines.none { TEACH_VAR_REGEX.containsMatchIn(it) }
     }
 
+    /** Normalize test [values]: trimmed lowercase keys, trimmed values, blanks dropped. */
+    private fun cleanValues(values: Map<String, String>): Map<String, String> =
+        values.mapKeys { it.key.trim().lowercase() }
+            .mapValues { it.value.trim() }
+            .filterValues { it.isNotEmpty() }
+
     /** Dry-run lines for [route]: parameter placeholders substituted from [values]; no step executes. */
-    fun dryRun(route: TeachRoute, values: Map<String, String>): List<String> =
-        route.steps.mapIndexed { i, step -> "${i + 1}. ${teachSubstituteVars(step.text, values)}" }
+    fun dryRun(route: TeachRoute, values: Map<String, String>): List<String> {
+        val clean = cleanValues(values)
+        return route.steps.mapIndexed { i, step -> "${i + 1}. ${teachSubstituteVars(step.text, clean)}" }
+    }
 
     /**
      * Dry-run [route] and report which declared variables are still
@@ -333,20 +345,24 @@ object TeachReplay {
      * test value of spaces never masquerades as filled.
      */
     fun verify(route: TeachRoute, declared: List<String>, values: Map<String, String>): Report {
-        val clean = values.mapKeys { it.key.trim().lowercase() }
-            .mapValues { it.value.trim() }
-            .filterValues { it.isNotEmpty() }
-        val missing = declared.map { it.trim().lowercase() }.distinct()
+        val clean = cleanValues(values)
+        val lines = dryRun(route, clean)
+        val inSteps = lines.flatMap { teachExtractVars(it) }
+        val missing = (declared.map { it.trim().lowercase() }.distinct() + inSteps).distinct()
             .filter { clean[it].isNullOrEmpty() }
-        return Report(dryRun(route, clean), missing)
+        return Report(lines, missing)
     }
 
-    /** Variable names in first-use order across the session steps. */
+    /** Variable names in first-use order across the session steps, lowercased like [variablesIn]. */
     fun variables(session: TeachSession): List<String> =
-        session.steps.mapNotNull { it.varName }.distinct()
+        session.steps.mapNotNull { it.varName?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) } }.distinct()
 
-    /** Placeholder names in [text] (e.g. a saved skill body), first-use order. */
-    fun variablesIn(text: String): List<String> = TEACH_VAR_REGEX.findAll(text).map { it.groupValues[1] }.distinct().toList()
+    /**
+     * Placeholder names in [text] (e.g. a saved skill body), first-use order.
+     * Lowercased, matching [teachExtractVars]/[teachSubstituteVars], so a
+     * saved skill's {{Query}} and {{QUERY}} prompt one field, not two.
+     */
+    fun variablesIn(text: String): List<String> = teachExtractVars(text)
 
     /**
      * Dry-run a saved skill text: extract its {{name}} placeholders, prompt
@@ -355,9 +371,7 @@ object TeachReplay {
      */
     fun verifyText(text: String, values: Map<String, String>): Report {
         val declared = teachExtractVars(text)
-        val clean = values.mapKeys { it.key.trim().lowercase() }
-            .mapValues { it.value.trim() }
-            .filterValues { it.isNotEmpty() }
+        val clean = cleanValues(values)
         val missing = declared.filter { clean[it].isNullOrEmpty() }
         val filled = text.lineSequence().map { teachSubstituteVars(it, clean) }.toList()
         return Report(filled, missing)

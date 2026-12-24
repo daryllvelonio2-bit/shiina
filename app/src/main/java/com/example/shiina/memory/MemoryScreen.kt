@@ -97,6 +97,93 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
             MemoryKind.procedure -> MemoryCategory.HowTos
         }
 
+// ---- IMP-103: cross-session FTS5 search + auto-save toggle (pure logic) ----
+
+/**
+ * Scopes an FTS5 memory search runs over (IMP-103): the selected scope
+ * when one is picked, else Global plus every session scope — so a
+ * session memory appears in search from the unfiltered Memory page.
+ * Pure + testable; the UI supplies the session ids it can see.
+ */
+internal fun memorySearchScopes(
+    selected: RecordScope?,
+    sessionIds: Collection<String>,
+): List<RecordScope> = when (selected) {
+    null -> listOf(RecordScope.Global) + sessionIds.map { RecordScope.Session(it) }
+    else -> listOf(selected)
+}
+
+/** Folder display for a search hit: the record's folder path, or "Root". */
+internal fun memoryHitFolderLabel(folder: String): String =
+    folder.trim().trim('/').ifBlank { "Root" }
+
+/**
+ * `subject.predicate = obj` line for a search hit row — the same shape
+ * the scoped browser and inbox rows use, so search hits read alike.
+ */
+internal fun memoryHitLine(hit: SearchHit): String =
+    if (hit.obj.isBlank()) "${hit.subject}.${hit.predicate}"
+    else "${hit.subject}.${hit.predicate} = ${hit.obj}"
+
+/**
+ * Category for a session-scope search hit, mapped from its FTS category
+ * onto the five Memories-tab categories (same kind mapping as
+ * [categoryOf], so a hit lands in the section its Global twin would).
+ */
+internal fun memoryHitCategory(hit: SearchHit): MemoryCategory = when (hit.category) {
+    "user_profile", "preference" -> MemoryCategory.Preferences
+    "procedure" -> MemoryCategory.HowTos
+    else -> MemoryCategory.AboutYou
+}
+
+/**
+ * Whether the timed-out (15 s, no tap) auto-park counts as enabled
+ * (IMP-103 toggle). [stored] is the persisted pref value, null when
+ * never set — unset keeps today's behavior (park on timeout), so the
+ * switch defaults ON and only an explicit OFF disables parking.
+ */
+internal fun memoryAutoSaveEnabled(stored: Boolean?): Boolean = stored ?: true
+
+// ---- IMP-184: Memories-tab conflict banner subtitle (pure logic) ----
+
+/**
+ * Banner subtitle for the Memories-tab conflict row; null hides the row.
+ * Takes the count (the Memories tab reads it off the store; the full
+ * conflict list stays in the Inbox where resolution happens).
+ */
+internal fun memoryConflictBannerSubtitle(count: Int): String? =
+    if (count <= 0) null
+    else "$count conflicting ${if (count == 1) "fact needs" else "facts need"} a decision in the Inbox tab"
+
+/** Banner subtitle for the Inbox auto-consolidation outcome; null hides the note. */
+internal fun memoryAutoConsolidatedSubtitle(merged: Int): String? =
+    if (merged <= 0) null else "Merged $merged near-duplicate(s) automatically."
+
+/**
+ * Auto-save toggle storage (IMP-103): one boolean in
+ * `shiina_memory_prefs`, defaulting ON (null = never touched) so
+ * existing installs keep parking timed-out remembers until the user
+ * turns it off. Read fresh by the park path in ChatModels, so a flip
+ * here takes effect on the very next timed-out remember.
+ */
+object MemoryAutoSavePrefs {
+    private const val FILE = "shiina_memory_prefs"
+    private const val KEY = "auto_save_enabled"
+
+    fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /** Persisted value, or null when never set (see [memoryAutoSaveEnabled]). */
+    fun stored(context: Context): Boolean? =
+        prefs(context).let { if (it.contains(KEY)) it.getBoolean(KEY, true) else null }
+
+    fun enabled(context: Context): Boolean = memoryAutoSaveEnabled(stored(context))
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY, enabled).apply()
+    }
+}
+
 /**
  * The three jobs on the one Memory page (checklist #45): recall, triage, scope moves.
  * `internal` (not private) so Knowledge's "open Memory inbox" link can
@@ -223,11 +310,60 @@ fun MemoryScreen(
     var tab by remember { mutableStateOf(initialTab) }
     var scopeFilter by remember { mutableStateOf<RecordScope?>(initialScope) }
     var folderFilter by remember { mutableStateOf("") }
+    // IMP-103: FTS5 cross-session search. The Global MemoryItem list is
+    // filtered in memory as before, but a non-blank query ALSO runs the
+    // store's FTS5 BM25 search over Global + every session scope (or the
+    // single selected scope), so session memories appear in search.
+    // Hits render in their own section below the scoped browser; tick
+    // re-runs the search after pin writes (same pattern as the
+    // scoped records).
+    var searchHits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
+    var searchTick by remember { mutableStateOf(0) }
+    val trimmedQuery = query.trim()
+    LaunchedEffect(trimmedQuery, scopeFilter, searchTick) {
+        if (trimmedQuery.isEmpty()) {
+            searchHits = emptyList()
+        } else {
+            withContext(Dispatchers.IO) {
+                val sessionIds = sessionsOf(context).map { it.id }
+                val scopes = memorySearchScopes(scopeFilter, sessionIds)
+                searchHits = runCatching {
+                    runtime.storeDb().search(trimmedQuery, scopes, limit = 50)
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
+    // IMP-103: auto-save (15 s no-tap park) toggle. Persisted in
+    // MemoryAutoSavePrefs; the park path in ChatModels reads the same
+    // pref fresh, so flipping this switch gates the very next park.
+    var autoSaveOn by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        autoSaveOn = withContext(Dispatchers.IO) { MemoryAutoSavePrefs.enabled(context) }
+    }
     // Scoped record views (folder reads) come from the same MemoryStoreDb
     // the folder page used; the Memories tab filters its MemoryItems by
     // matching each item to its record row. Tick re-reads after scoped writes.
     var scopedTick by remember { mutableStateOf(0) }
     var scopedRecords by remember { mutableStateOf<List<MetaView>>(emptyList()) }
+    // IMP-184: conflicts counted on the landing Memories tab so the
+    // resolution cards (Inbox) are discoverable without opening the
+    // Inbox first — the item's Test opens Memory, not the Inbox tab.
+    // Read-only here (findConflicts never writes); the banner tap
+    // lands on the Inbox tab. Re-reads with scopedTick.
+    var conflictCount by remember { mutableStateOf(0) }
+    // Keyed on tab too: resolving a conflict in the Inbox bumps only the
+    // Inbox-local tick, so returning to Memories must re-read or the
+    // banner would keep claiming a conflict that is already settled.
+    LaunchedEffect(scopedTick, tab) {
+        conflictCount = withContext(Dispatchers.IO) {
+            runCatching {
+                val db = runtime.storeDb()
+                memoryScopesOf(context).sumOf { scope ->
+                    MemoryConsolidation.findConflicts(db, scope).size
+                }
+            }.getOrDefault(0)
+        }
+    }
     LaunchedEffect(scopedTick, scopeFilter) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
@@ -380,6 +516,17 @@ fun MemoryScreen(
                                         "${counts.pending} procedures waiting for your approval in the Inbox tab"
                                     },
                                     chevron = false, first = pendingImports == 0,
+                                    onClick = { tab = MemoryTab.Inbox },
+                                )
+                            }
+                            // IMP-184: conflicts surface on the landing tab;
+                            // resolution cards live in the Inbox.
+                            if (conflictCount > 0) {
+                                ListRow(
+                                    "Memory conflicts",
+                                    subtitle = memoryConflictBannerSubtitle(conflictCount),
+                                    chevron = false,
+                                    first = pendingImports == 0 && counts.pending == 0,
                                     onClick = { tab = MemoryTab.Inbox },
                                 )
                             }
@@ -937,6 +1084,15 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                 com.example.shiina.chat.ConversationStore.of(context).list()
                     .map { RecordScope.Session(it.id) }
             }.getOrDefault(emptyList())
+            // IMP-184 auto-consolidation: fold near-identical values
+            // (>= MemoryConsolidation.AUTO_CONSOLIDATE_SIMILARITY) away
+            // before reading, so the Inbox surfaced below only shows
+            // what still needs a decision. Weaker pairs stay for the
+            // confirm dialog; real conflicts never auto-merge.
+            val merged = runCatching {
+                MemoryConsolidation.autoConsolidateAllScopes(db, scopes)
+            }.getOrDefault(0)
+            if (merged > 0) consolidationNote = memoryAutoConsolidatedSubtitle(merged)
             pending = scopes.flatMap { db.pendingFor(it) }.distinctBy { "${it.scope.wire}:${it.id}" }
             conflicts = scopes.flatMap { scope ->
                 MemoryConsolidation.findConflicts(db, scope)
@@ -1125,6 +1281,41 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
             }
         }
     }
+    // IMP-184 verify: Markdown is importable too, not only JSON — the
+    // export above writes the "# Shiina memories" shape importMarkdown
+    // parses, so an exported .md round-trips back through this picker.
+    val openMdLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) {
+            if (!busy) importNote = "Import cancelled — nothing was imported."
+            return@rememberLauncherForActivityResult
+        }
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val outcome = runCatching {
+                val dest = File(context.cacheDir, "memory-import.md")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                } ?: error("no input stream for picked file")
+                if (!dest.isFile || dest.length() == 0L) error("picked file is empty")
+                val text = dest.readText()
+                val db = runtime.storeDb()
+                val result = MemoryConsolidation.importMarkdown(db, RecordScope.Global, text)
+                result to memoryScopesOf(context)
+            }
+            withContext(Dispatchers.Main) {
+                busy = false
+                val failure = outcome.exceptionOrNull()
+                importNote = if (failure != null) {
+                    "Import failed: the picked file could not be read (${failure.message})."
+                } else {
+                    importSummary(outcome.getOrThrow().first)
+                }
+                tick++
+            }
+        }
+    }
     GroupCard(note = "Export / import") {
         Column(Modifier.padding(16.dp)) {
             Text(
@@ -1169,6 +1360,14 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                         }.onFailure { importNote = "Import picker unavailable: ${it.message}" }
                     },
                 ) { Text("Open JSON…") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        runCatching {
+                            openMdLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                        }.onFailure { importNote = "Import picker unavailable: ${it.message}" }
+                    },
+                ) { Text("Open Markdown…") }
             }
             if (busy) {
                 Spacer(Modifier.height(4.dp))
@@ -1196,9 +1395,18 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                     onClick = {
                         busy = true
                         scope.launch(Dispatchers.IO) {
-                            val result = MemoryConsolidation.importJson(
-                                runtime.storeDb(), RecordScope.Global, importText,
-                            )
+                            // Paste accepts either export: JSON by shape,
+                            // anything else is tried as the Markdown shape.
+                            val trimmed = importText.trimStart()
+                            val result = if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+                                MemoryConsolidation.importJson(
+                                    runtime.storeDb(), RecordScope.Global, importText,
+                                )
+                            } else {
+                                MemoryConsolidation.importMarkdown(
+                                    runtime.storeDb(), RecordScope.Global, importText,
+                                )
+                            }
                             withContext(Dispatchers.Main) {
                                 busy = false
                                 importNote = importSummary(result)
@@ -1496,7 +1704,7 @@ private fun ConflictCard(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onResolve(MemoryConflictResolution.KEEP_EXISTING) }) {
                 Text("Keep kept")
             }

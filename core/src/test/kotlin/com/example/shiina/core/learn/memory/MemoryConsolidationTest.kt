@@ -259,4 +259,121 @@ class MemoryConsolidationTest {
             MemoryConsolidation.normalizedValue(" manila "),
         )
     }
+
+    @Test fun nearDuplicatePendingPairConsolidatesIntoNewer() {
+        // put() stamps updatedAt from its clock; a shared advancing cell
+        // keeps the ordering meaningful across both writes.
+        val cell = longArrayOf(1_000L)
+        val db = MemoryStoreDb(JdbcMemoryDb(), clock = { cell[0] })
+        cell[0] = 1_000L
+        db.put(RecordScope.Global, record("p1", obj = "Manila", pending = true, tags = listOf("old")))
+        cell[0] = 2_000L
+        db.put(
+            RecordScope.Global,
+            record("p2", obj = "Manila.", pending = true, tags = listOf("new"), quote = "I live in Manila"),
+        )
+        assertEquals(2, db.pendingFor(RecordScope.Global).size)
+        assertEquals(1, MemoryConsolidation.nearDuplicatePairs(db, RecordScope.Global).size)
+        val merged = MemoryConsolidation.consolidateNearDuplicates(db, RecordScope.Global)
+        assertEquals(1, merged)
+        // Both pending: winner stays pending, loser is hard-denied away.
+        assertEquals(1, db.pendingFor(RecordScope.Global).size)
+        val kept = db.readRecord(RecordScope.Global, "p2")
+        assertEquals(true, kept?.pending)
+        assertTrue(kept?.tags?.containsAll(listOf("old", "new")) == true)
+        assertEquals("I live in Manila", kept?.quote)
+        assertEquals(null, db.readRecord(RecordScope.Global, "p1"))
+        // Never leaves an active row behind for a pending-only pair.
+        assertEquals(null, db.bySubjectPredicate(RecordScope.Global, "user", "city"))
+    }
+
+    @Test fun nearDuplicatePendingOverActivePromotesAndMerges() {
+        val cell = longArrayOf(1_000L)
+        val db = MemoryStoreDb(JdbcMemoryDb(), clock = { cell[0] })
+        db.put(
+            RecordScope.Global,
+            record("a1", obj = "Manila", tags = listOf("home"), pinned = true, quote = "I live in Manila"),
+        )
+        cell[0] = 2_000L
+        db.put(
+            RecordScope.Global,
+            record("p2", obj = "manila", pending = true, tags = listOf("work")),
+        )
+        assertEquals(1, MemoryConsolidation.nearDuplicatePairs(db, RecordScope.Global).size)
+        val merged = MemoryConsolidation.consolidateNearDuplicates(db, RecordScope.Global)
+        assertEquals(1, merged)
+        // Pending winner facing an active loser is put ACTIVE.
+        val kept = db.bySubjectPredicate(RecordScope.Global, "user", "city")
+        assertEquals("p2", kept?.id)
+        val full = db.readRecord(RecordScope.Global, "p2")
+        assertEquals(false, full?.pending)
+        assertEquals(true, full?.pinned)
+        assertTrue(full?.tags?.containsAll(listOf("home", "work")) == true)
+        assertEquals("I live in Manila", full?.quote)
+        assertTrue(db.pendingFor(RecordScope.Global).isEmpty())
+        // Active loser kept in history (soft-deleted), not hard-deleted.
+        assertEquals(false, db.readRecord(RecordScope.Global, "a1")?.isActive)
+    }
+
+    @Test fun autoConsolidateMergesIdenticalPendingPairWithoutAsking() {
+        val cell = longArrayOf(1_000L)
+        val db = MemoryStoreDb(JdbcMemoryDb(), clock = { cell[0] })
+        db.put(RecordScope.Global, record("p1", obj = "Manila", pending = true))
+        cell[0] = 2_000L
+        db.put(RecordScope.Global, record("p2", obj = "manila.", pending = true))
+        assertTrue(MemoryConsolidation.shouldAutoConsolidate("Manila", "manila."))
+        assertEquals(1, MemoryConsolidation.autoConsolidateIfNeeded(db, RecordScope.Global))
+        assertEquals(1, db.pendingFor(RecordScope.Global).size)
+        assertEquals("p2", db.pendingFor(RecordScope.Global).single().id)
+    }
+
+    @Test fun autoConsolidateLeavesWeakerPairsForConfirm() {
+        assertTrue(MemoryConsolidation.isNearDuplicateValue("alpha bravo charlie delta echo", "alpha bravo charlie delta"))
+        assertFalse(MemoryConsolidation.shouldAutoConsolidate("alpha bravo charlie delta echo", "alpha bravo charlie delta"))
+        assertFalse(MemoryConsolidation.shouldAutoConsolidate("Manila", "Quezon City"))
+        val cell = longArrayOf(1_000L)
+        val db = MemoryStoreDb(JdbcMemoryDb(), clock = { cell[0] })
+        db.put(RecordScope.Global, record("p1", obj = "alpha bravo charlie delta echo", pending = true))
+        cell[0] = 2_000L
+        db.put(RecordScope.Global, record("p2", obj = "alpha bravo charlie delta", pending = true))
+        assertEquals(1, MemoryConsolidation.nearDuplicatePairs(db, RecordScope.Global).size)
+        assertEquals(0, MemoryConsolidation.autoConsolidateIfNeeded(db, RecordScope.Global))
+        assertEquals(2, db.pendingFor(RecordScope.Global).size)
+        // The explicit (confirm-backed) path still merges it.
+        assertEquals(1, MemoryConsolidation.consolidateNearDuplicates(db, RecordScope.Global))
+        assertEquals(1, db.pendingFor(RecordScope.Global).size)
+    }
+
+    @Test fun keepExistingOnTwoPendingApprovesTheKeptOne() {
+        val s = store()
+        s.put(RecordScope.Global, record("p1", obj = "Manila", pending = true))
+        s.put(RecordScope.Global, record("p2", obj = "Quezon City", pending = true))
+        val conflict = MemoryConsolidation.findConflicts(s, RecordScope.Global).single()
+        MemoryConsolidation.resolveConflict(s, conflict, MemoryConflictResolution.KEEP_EXISTING)
+        // "Keep" leaves an active value, not a still-waiting proposal.
+        assertEquals("Manila", s.bySubjectPredicate(RecordScope.Global, "user", "city")?.obj)
+        assertTrue(s.pendingFor(RecordScope.Global).isEmpty())
+        assertTrue(s.isDenied(RecordScope.Global, "user", "city", "Quezon City"))
+    }
+
+    @Test fun markdownExportImportRoundTrips() {
+        val s = store()
+        s.put(
+            RecordScope.Global,
+            record("a1", obj = "Manila", tags = listOf("home"), pinned = true, quote = "I live in Manila"),
+        )
+        val exported = MemoryConsolidation.exportStore(s, RecordScope.Global)
+        val other = store()
+        val result = MemoryConsolidation.importMarkdown(other, RecordScope.Global, exported.markdownText)
+        assertEquals(1, result.imported)
+        assertEquals(0, result.skipped)
+        val kept = other.bySubjectPredicate(RecordScope.Global, "user", "city")
+        assertEquals("Manila", kept?.obj)
+        assertEquals(true, kept?.pinned)
+        assertTrue(other.readRecord(RecordScope.Global, "a1")?.quote == "I live in Manila")
+        // Garbage in: zero imported, one skipped, no crash.
+        val bad = MemoryConsolidation.importMarkdown(other, RecordScope.Global, "no sections here")
+        assertEquals(0, bad.imported)
+        assertEquals(1, bad.skipped)
+    }
 }
