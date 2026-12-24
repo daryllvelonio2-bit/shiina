@@ -721,6 +721,8 @@ fun RolePickerPage(
 ) {
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
+    // IMP-073: system Back clears the picker search instead of popping the role page.
+    BackHandler(enabled = query.isNotEmpty()) { query = "" }
     val intro = when (role) {
         "Main model" -> "Pick a model with tool calling so tasks go reliably."
         "Vision model" -> "Optional: without it Shiina reads the screen as text."
@@ -910,6 +912,8 @@ fun VendorDirectoryPage(
 ) {
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
+    // IMP-073: system Back clears the catalogue search instead of popping Add provider.
+    BackHandler(enabled = query.isNotEmpty()) { query = "" }
     // Pages about one ability (image/video model pages) hand over the filter they
     // want through [VendorDirectoryRequest]; it is consumed once, here.
     val asked = remember { VendorDirectoryRequest.take() }

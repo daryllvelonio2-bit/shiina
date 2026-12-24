@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -476,7 +477,7 @@ fun ShiinaButton(
 ) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = modifier.height(if (large) 52.dp else 42.dp)
+        modifier = modifier.heightIn(min = if (large) 52.dp else 48.dp)
             .testTag("settings/button/${testTagSlug(text)}")
             // Non-merged: role lives on the clickable below; merging here
             // would fold the label text into a description instead of
@@ -552,7 +553,7 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
 fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(17.dp))
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(17.dp))
             .testTag("settings/chip/${testTagSlug(text)}")
             // IMP-071: selectable(Role.RadioButton); non-merged keeps label text.
             .selectable(
@@ -645,7 +646,7 @@ fun ShiinaTextField(
     secret: Boolean = false,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    minHeight: Dp = 42.dp,
+    minHeight: Dp = 48.dp,
     cornerRadius: Dp = 10.dp,
     horizontalPadding: Dp = ShiinaSpacing.base,
     verticalPadding: Dp = ShiinaSpacing.base,
@@ -705,7 +706,7 @@ fun ShiinaTextField(
     monospace: Boolean = false,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    minHeight: Dp = 42.dp,
+    minHeight: Dp = 48.dp,
     cornerRadius: Dp = 10.dp,
     horizontalPadding: Dp = ShiinaSpacing.base,
     verticalPadding: Dp = ShiinaSpacing.base,
@@ -822,7 +823,7 @@ fun LabeledField(
             modifier = Modifier.fillMaxWidth()
                 .testTag("settings/field/${testTagSlug(label)}")
                 .semantics { stateDescription = label },
-            minHeight = 42.dp, cornerRadius = 10.dp,
+            minHeight = 48.dp, cornerRadius = 10.dp,
             horizontalPadding = ShiinaSpacing.base, verticalPadding = ShiinaSpacing.base,
         )
     }
@@ -857,7 +858,9 @@ fun SecretField(
                         role = Role.Button
                         stateDescription = if (showValue) "Shown" else "Hidden"
                     }
-                    .clickable(role = Role.Button) { showValue = !showValue }.padding(ShiinaSpacing.xs),
+                    .clickable(role = Role.Button) { showValue = !showValue }
+                    // IMP-072: 48dp-min hit area; the Show/Hide glyph is unchanged.
+                    .heightIn(min = 48.dp).padding(horizontal = ShiinaSpacing.xs, vertical = ShiinaSpacing.xs),
             )
         }
         ShiinaTextField(
@@ -866,7 +869,7 @@ fun SecretField(
             modifier = Modifier.fillMaxWidth()
                 .testTag("settings/secret-field/${testTagSlug(label)}")
                 .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" },
-            minHeight = 42.dp, cornerRadius = 10.dp,
+            minHeight = 48.dp, cornerRadius = 10.dp,
             horizontalPadding = ShiinaSpacing.base, verticalPadding = ShiinaSpacing.base,
         )
     }
@@ -894,7 +897,7 @@ fun AlertCard(title: String, detail: String, buttonText: String, onButton: () ->
                 Text(detail, style = ShiinaType.Caption, color = c.ink3)
             }
             Box(
-                modifier = Modifier.height(34.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
+                modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
                     .testTag("settings/button/${testTagSlug(buttonText)}")
                     .semantics { role = Role.Button }
                     .clickable(role = Role.Button) { onButton() }.padding(horizontal = 14.dp),

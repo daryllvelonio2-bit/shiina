@@ -546,6 +546,8 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
     var workspaceBytes by remember(context) { mutableStateOf<Long?>(null) }
     var clearedMsg by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    // IMP-073: system Back cancels the inline clear-confirm instead of popping Runtime.
+    androidx.activity.compose.BackHandler(enabled = confirmClear) { confirmClear = false }
     androidx.compose.runtime.LaunchedEffect(context) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val root = java.io.File(context.filesDir, "workspaces")
@@ -1048,6 +1050,8 @@ private fun PrefTextField(label: String, value: String, singleLine: Boolean = tr
 @Composable
 private fun VoiceHubPage(onBack: () -> Unit) {
     var section by remember { mutableStateOf<String?>(null) }
+    // IMP-073: system Back closes the inline voice section instead of popping Voice hub.
+    androidx.activity.compose.BackHandler(enabled = section != null) { section = null }
     when (section) {
         Feature.SPEECH_MODELS -> { com.example.shiina.voice.SpeechInputScreen { section = null }; return }
         Feature.VOICE_MODEL -> { com.example.shiina.voice.ReadAloudScreen { section = null }; return }

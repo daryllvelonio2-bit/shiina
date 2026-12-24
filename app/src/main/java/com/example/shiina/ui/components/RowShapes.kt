@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,7 +52,8 @@ fun RowPill(
 ) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(15.dp))
             .background(c.fill)
             .testTag("settings/pill/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
@@ -71,10 +74,12 @@ fun RowPill(
 fun RowDangerText(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalShiinaColors.current
     Text(
-        text, modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        text, modifier.heightIn(min = 48.dp)
             .testTag("settings/danger/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
             .semantics { role = Role.Button }
-            .clickable(role = Role.Button) { onClick() },
+            .clickable(role = Role.Button) { onClick() }
+            // IMP-072: 48dp-min hit area (text glyph + 4/6dp padding unchanged).
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.bad, maxLines = 1,
     )
 }

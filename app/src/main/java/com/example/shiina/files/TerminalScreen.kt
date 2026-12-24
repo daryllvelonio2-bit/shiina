@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -165,7 +164,7 @@ fun TerminalRoot(
     }
 
     val c = LocalShiinaColors.current
-    Column(modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TerminalTabBar(
             tabs = tabs,
             activeTabId = activeTabId,
@@ -232,7 +231,7 @@ private fun TerminalTabBar(
     val active = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
     Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -242,10 +241,10 @@ private fun TerminalTabBar(
                 Text("‹", style = ShiinaType.Title, color = c.ink)
             }
             Spacer(Modifier.width(2.dp))
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(0.4f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { switcherOpen = true }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -293,7 +292,7 @@ private fun TerminalTabBar(
         Row(
             modifier = Modifier.fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .padding(horizontal = 8.dp, vertical = 1.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             tabs.forEach { tab ->
@@ -305,7 +304,7 @@ private fun TerminalTabBar(
                             androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
                         )
                         .clickable { onSelect(tab.id) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -491,7 +490,7 @@ private fun TerminalTabSession(
             if (ten.size.height > 0) ten.size.height / 10f else 0f
         }
     }
-    val padPx = with(density) { 12.dp.toPx() }
+    val padPx = with(density) { 6.dp.toPx() }
     val measuredCols = terminalColsForWidth(surfaceWidthPx, cellWidthPx, padPx, shellCols)
     val measuredRows = terminalRowsForHeight(surfaceHeightPx, cellHeightPx, padPx, shellRows)
     LaunchedEffect(measuredCols, measuredRows, liveShell, active) {
@@ -903,7 +902,7 @@ private fun TerminalTabSession(
                                 onLongPress = { offset -> onTerminalTap(offset, 2) },
                             )
                         }
-                        .padding(12.dp)
+                        .padding(6.dp)
                         // Alt-screen frames are pinned: the column's minimum
                         // height is the full PTY grid height, so the clip box
                         // below shows all of it. (A shorter minimum sized the
@@ -1072,10 +1071,10 @@ private fun TerminalTabSession(
             // keys. CTRL/ALT are latches (inverted while armed); every
             // other key sends its terminal sequence immediately. The fixed
             // bottom clearance keeps the keys clear of the gesture bar:
-            // the root consumes navigation-bar insets (and a virtual
-            // display reports none), so navigationBarsPadding alone
-            // reserves nothing there.
-            Column(modifier = Modifier.fillMaxWidth().background(c.surface).padding(bottom = 20.dp)) {
+            // the session root already applies navigationBarsPadding +
+            // imePadding, so the bar sits directly above the gesture
+            // area / keyboard with no fixed clearance band.
+            Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     ExtraKey("ESC", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(27)) }
                     ExtraKey("/", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('/'.code.toByte())) }
@@ -1111,7 +1110,7 @@ private fun TerminalTabSession(
                     .verticalScroll(scroll)
                     // Tap the log surface to open the shell, same as "Open shell".
                     .clickable(enabled = supported && !openingShell) { openLiveShell() }
-                    .padding(12.dp),
+                    .padding(6.dp),
             ) {
                 if (logText.isEmpty()) {
                     Text(
@@ -2364,7 +2363,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
 private fun ExtraKey(label: String, modifier: Modifier = Modifier, armed: Boolean = false, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = modifier.height(40.dp)
+        modifier = modifier.height(36.dp)
             .background(if (armed) c.ink else c.fill)
             .border(0.5.dp, c.hair)
             .clickable(onClick = onClick),
@@ -2435,7 +2434,7 @@ internal fun terminalMouseSequence(
  */
 internal fun terminalColsForWidth(surfaceWidthPx: Int, cellWidthPx: Float, padPx: Float, fallback: Int): Int =
     if (surfaceWidthPx > 0 && cellWidthPx > 0f) {
-        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt() - 1).coerceIn(32, 200)
+        ((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt().coerceIn(32, 200)
     } else {
         fallback
     }
@@ -2447,7 +2446,7 @@ internal fun terminalColsForWidth(surfaceWidthPx: Int, cellWidthPx: Float, padPx
  */
 internal fun terminalRowsForHeight(surfaceHeightPx: Int, cellHeightPx: Float, padPx: Float, fallback: Int): Int =
     if (surfaceHeightPx > 0 && cellHeightPx > 0f) {
-        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt() - 1).coerceIn(8, 200)
+        ((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt().coerceIn(8, 200)
     } else {
         fallback
     }
