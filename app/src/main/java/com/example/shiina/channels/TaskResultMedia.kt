@@ -74,7 +74,7 @@ object TaskResultMedia {
             val size = sizeOf(rel)
             if (size <= 0L) continue
             out += ExportedImage(
-                uri = "/workspace/$rel",
+                uri = rel,
                 name = rel.substringAfterLast('/'),
                 size = size,
                 sha256 = null,
