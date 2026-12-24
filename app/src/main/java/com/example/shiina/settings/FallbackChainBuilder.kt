@@ -185,6 +185,77 @@ object FallbackChainBuilder {
         return priced.associate { (it.provider.name to it.model) to distinctCosts.indexOf(it.costEstimate) }
     }
 
+    /**
+     * Probe picks for a saved [group]: its resolvable members in stored
+     * priority order, including disabled members (a disabled member can
+     * still be measured; applying a result re-enables only members that
+     * answered). Unresolvable members are skipped, never invented.
+     */
+    fun picksForGroup(
+        group: ModelGroup,
+        providers: List<StoredProvider>,
+    ): List<Pair<StoredProvider, String>> =
+        group.members
+            .sortedBy { it.priority }
+            .mapNotNull { member -> resolveMemberKey(member.configId, providers) }
+
+    /**
+     * [group] reordered by its measurements under [mode]: answered
+     * members first in suggested order (enabled, priorities renumbered
+     * 0..n), failed members after them (disabled, priorities continuing),
+     * and members with no measurement kept last in their stored order,
+     * disabled state unchanged. Member fields other than priority,
+     * enabled and costRank are preserved; cost ranks come from
+     * [costRanksOf] over the reordered members. A member whose key
+     * cannot be resolved to a measurement keeps its stored cost rank.
+     */
+    fun reorderGroup(
+        group: ModelGroup,
+        measured: List<Measured>,
+        mode: ChainMode = ChainMode.Balanced,
+    ): ModelGroup {
+        val byKey = measured.associateBy { it.provider.name to it.model }
+        val orderedMeasured = suggestOrder(measured, mode)
+            .filter { m -> group.members.any { memberKey(it.configId) == (m.provider.name to m.model) } }
+        // Take members in suggested order; duplicates of one key drain in
+        // stored order, and whatever remains was never measured.
+        val remaining = group.members.toMutableList()
+        val reordered = orderedMeasured.mapNotNull { m ->
+            val idx = remaining.indexOfFirst { memberKey(it.configId) == (m.provider.name to m.model) }
+            if (idx >= 0) remaining.removeAt(idx) else null
+        }
+        val all = reordered + remaining
+        val costRanks = costRanksOf(orderedMeasured)
+        return group.copy(
+            members = all.mapIndexed { index, member ->
+                val key = memberKey(member.configId)
+                val m = key?.let { byKey[it] }
+                member.copy(
+                    priority = index,
+                    enabled = m?.ok ?: member.enabled,
+                    costRank = if (m != null) costRanks[key] else member.costRank,
+                )
+            },
+        )
+    }
+
+    private fun memberKey(configId: String): Pair<String, String>? {
+        val id = configId.trim()
+        if (id.isBlank()) return null
+        val slash = id.indexOf('/')
+        return if (slash > 0) id.substring(0, slash) to id.substring(slash + 1) else null
+    }
+
+    private fun resolveMemberKey(
+        configId: String,
+        providers: List<StoredProvider>,
+    ): Pair<StoredProvider, String>? {
+        val (providerName, model) = memberKey(configId) ?: return null
+        val provider = providers.firstOrNull { it.name == providerName } ?: return null
+        if (model !in provider.models) return null
+        return provider to model
+    }
+
     fun summaryLine(m: Measured): String {
         val provider = FreeProvider.displayName(m.provider.name)
         val cost = costText(m)

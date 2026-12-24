@@ -1114,7 +1114,7 @@ class ChatLoopRunner(
                     // IMP-187 verify: children share the parent cost cap AND
                     // the parent's price book. (Was { emptyMap() }, so child
                     // runs could never trip the cost cap at all.)
-                    priceBook = { runCostPriceBook(appCtx.applicationContext) },
+                    priceBook = { runCostPriceBook(context.applicationContext) },
                     sink = childMediaSink,
                     contextWindowOverride = sessionContextWindow,
                 )

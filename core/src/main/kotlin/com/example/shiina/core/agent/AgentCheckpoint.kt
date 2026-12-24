@@ -92,10 +92,15 @@ fun agentCheckpoint(
  * dispatches the user's words, which may ride inside a quoted earlier
  * result ([QuoteMessage]) and/or the words plus a `note` suffix, so any
  * of those textual shapes counts — but a different conversation never does. */
-fun AgentCheckpoint.matchesResumeSend(conversationId: String?, goal: String): Boolean =
-    conversationId != null && conversationId == this.conversationId &&
-        (goal == this.goal || goal.startsWith("${this.goal}\n\n") ||
-            UserWords.saidToDesk(goal) == this.goal || UserWords.saidToDesk(goal).startsWith("${this.goal}\n\n"))
+fun AgentCheckpoint.matchesResumeSend(conversationId: String?, goal: String): Boolean {
+    if (conversationId == null || conversationId != this.conversationId) return false
+    fun matches(text: String): Boolean =
+        text == this.goal || text.startsWith("${this.goal}\n")
+    // saidToDesk joins a quoted-own-message with the typed remainder by a
+    // single newline ("goal\nmore"), while a plain note suffix uses a
+    // blank line — accept both shapes (IMP-188).
+    return matches(goal) || matches(UserWords.saidToDesk(goal))
+}
 
 /** Seed history for a resumed run: the stored history plus a system note saying this is a resume. */
 fun resumedHistory(cp: AgentCheckpoint): List<Message> =

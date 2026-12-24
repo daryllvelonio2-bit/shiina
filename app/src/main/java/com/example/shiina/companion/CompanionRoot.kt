@@ -433,14 +433,16 @@ private fun CommandBlock(
 private fun formatProbeTime(ms: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
 
-/** IMP-102: first non-loopback IPv4 on a private LAN interface, or null. */
-private fun lanIpv4(context: android.content.Context): String? {
+/** IMP-102: non-loopback IPv4 addresses on the active LAN interface (usually Wi-Fi), or empty. */
+private fun lanIpv4s(context: android.content.Context): List<String> {
     val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
-        as? android.net.ConnectivityManager ?: return null
-    val network = cm.activeNetwork ?: return null
-    val props = cm.getLinkProperties(network) ?: return null
-    return props.linkAddresses.firstOrNull { addr ->
+        as? android.net.ConnectivityManager ?: return emptyList()
+    val network = cm.activeNetwork ?: return emptyList()
+    val props = cm.getLinkProperties(network) ?: return emptyList()
+    return props.linkAddresses.mapNotNull { addr ->
         val a = addr.address
-        a is java.net.Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress
-    }?.address?.hostAddress
+        if (a is java.net.Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress
+            && a.hostAddress != null
+        ) a.hostAddress else null
+    }.distinct()
 }

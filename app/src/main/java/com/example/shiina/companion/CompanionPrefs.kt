@@ -1,6 +1,7 @@
 package com.example.shiina.companion
 
 import android.content.Context
+import com.example.shiina.BuildConfig
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.settings.KeyCipher
 import com.example.shiina.settings.KeystoreKeyCipher
@@ -180,6 +181,17 @@ object CompanionPrefs {
         return save(context, cur.copy(allowCgnat = allowed))
     }
 
+    /**
+     * IMP-186: persists the history-viewing switch. Unlike the bind/port
+     * prefs it needs no server restart: RemoteHostHolder reads it per
+     * request ([RemoteHistory.enabled][com.example.shiina.core.remote.RemoteHistory.enabled]),
+     * so the next /history request after this returns already sees it.
+     */
+    fun setHistoryEnabled(context: Context, enabled: Boolean): Boolean {
+        val cur = load(context)
+        return save(context, cur.copy(historyEnabled = enabled))
+    }
+
     /** IMP-102: persists the companion port (validated 1024..65535). */
     fun setPort(context: Context, port: Int): Boolean {
         if (port !in 1024..65535) return false
@@ -256,7 +268,8 @@ object CompanionProbe {
  */
 object CompanionInstall {
     const val PIPX_PACKAGE = "shiina-phone-cli"
-    const val REPO_URL = "https://github.com/daryllvelonio2-bit/shiina"
+    /** IMP-102: repo URL comes from the build config, not a source constant. */
+    val REPO_URL: String get() = BuildConfig.REPO_URL
     const val SUBDIR = "companions/shiina"
 
     fun cliInstall(tag: String): String =
@@ -280,6 +293,16 @@ object CompanionInstall {
             "shiina doctor$device --json",
         )
     }
+
+    /** IMP-102: one-tap connect command for a live LAN address + optional token. */
+    fun connectCommand(host: String, port: Int, token: String?): String =
+        "shiina connect http://$host:$port --token ${token.orEmpty()}"
+
+    /** IMP-102: scannable QR payload carrying the LAN URL + token. */
+    fun qrPayload(host: String, port: Int, token: String?): String =
+        "shiina://connect?url=" +
+            java.net.URLEncoder.encode("http://$host:$port", "UTF-8") +
+            "&token=" + java.net.URLEncoder.encode(token.orEmpty(), "UTF-8")
 
     /** Skill folder layout the agent must end up with (no nested shiina/shiina). */
     fun skillLayout(skillsDir: String): String =
