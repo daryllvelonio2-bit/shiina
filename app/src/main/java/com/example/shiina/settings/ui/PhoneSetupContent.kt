@@ -84,6 +84,8 @@ internal fun PhoneSetupContent(
     onAskUsb: () -> Unit = {},
     onCopyUsbCommand: () -> Unit = {},
     onClose: () -> Unit,
+    /** IMP-076: onboarding Step 3 reads "Next"; Settings reads "Done". */
+    onboarding: Boolean = false,
 ) {
     val canRevisit = view.phase == SetupPhase.Guide || view.phase == SetupPhase.Failed
     fun revisitable(step: SetupStep) = canRevisit && step != view.current && step in PhoneSetupFlow.REVISITABLE &&
@@ -170,7 +172,8 @@ internal fun PhoneSetupContent(
         FooterNote(if (view.phase == SetupPhase.Success) PhoneSetupCopy.successNote(view.restart) else PhoneSetupCopy.intro(progress.computer))
         Spacer(Modifier.height(ShiinaSpacing.xl))
         when (view.phase) {
-            SetupPhase.Success -> ShiinaButton(PhoneSetupCopy.SUCCESS_DONE, onClose)
+            // IMP-076: onboarding Step 3 advances to Step 4 ("Next"); Settings is terminal ("Done").
+            SetupPhase.Success -> ShiinaButton(if (onboarding) "Next" else PhoneSetupCopy.SUCCESS_DONE, onClose)
             SetupPhase.Unavailable -> ShiinaButton("Got it", onClose)
             SetupPhase.Guide, SetupPhase.Working, SetupPhase.Failed -> {
                 when (screen) {

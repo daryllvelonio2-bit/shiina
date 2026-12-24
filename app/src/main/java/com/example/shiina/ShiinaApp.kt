@@ -1155,6 +1155,8 @@ fun ShiinaRoot() {
                         // onPair/onConnect defaulted to null, so pairing
                         // could never run from this route.
                         com.example.shiina.settings.ui.PhoneSetupScreen(
+                            // IMP-076: onboarding Step 3 terminal button reads "Next" (advance to Step 4).
+                            onboarding = fromOnboarding,
                             onClose = {
                                 if (fromOnboarding) push(Route.PermissionsSetup, "onboarding") else pop()
                             },
@@ -1748,7 +1750,6 @@ fun ShiinaRoot() {
                                 onOpenDirectory = { push(Route.Files, it) },
                                 remoteHost = remoteHost,
                                 onOpenTaskLog = { push(Route.McpTaskLog) },
-                                focusKey = featureFocus,
                             )
                         }
                     }

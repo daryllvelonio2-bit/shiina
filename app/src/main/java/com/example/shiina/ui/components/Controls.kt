@@ -53,7 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.foundation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.bringIntoViewRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -213,8 +213,8 @@ private fun testTagSlug(text: String): String =
 fun Modifier.settingsFocus(
     key: String,
     focusKey: String?,
-    onPosition: (Float) -> Unit,
     requester: BringIntoViewRequester? = null,
+    onPosition: (Float) -> Unit,
 ): Modifier {
     if (focusKey != key) return this
     var modifier = this

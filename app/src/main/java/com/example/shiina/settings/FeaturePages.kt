@@ -559,7 +559,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? 
         }
     }
     var runtimeFocusY by remember { mutableStateOf<Float?>(null) }
-    val runtimeFocusRequester = remember { androidx.compose.foundation.BringIntoViewRequester() }
+    val runtimeFocusRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     PlainPage(title = Feature.RUNTIME, onBack = onBack, focusKey = focusKey, focusTargetY = runtimeFocusY, focusRequester = runtimeFocusRequester) {
         GroupCard(
             modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
@@ -665,7 +665,7 @@ private fun ShizukuPage(context: Context, onBack: () -> Unit, focusKey: String? 
         else -> PhoneSetupCopyShizukuReady
     }
     var shizukuFocusY by remember { mutableStateOf<Float?>(null) }
-    val shizukuFocusRequester = remember { androidx.compose.foundation.BringIntoViewRequester() }
+    val shizukuFocusRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     PlainPage(title = Feature.SHIZUKU, onBack = onBack, focusKey = focusKey, focusTargetY = shizukuFocusY, focusRequester = shizukuFocusRequester) {
         GroupCard(
             modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SHIZUKU, focusKey, { shizukuFocusY = it }, shizukuFocusRequester),

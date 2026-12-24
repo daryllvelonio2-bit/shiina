@@ -35,7 +35,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.settings2.SettingsFocusKey
-import androidx.compose.foundation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors

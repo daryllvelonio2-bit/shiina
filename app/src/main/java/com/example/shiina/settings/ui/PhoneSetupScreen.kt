@@ -65,6 +65,8 @@ fun PhoneSetupScreen(
     onAllowNotifications: () -> Unit = {},
     onOpenSettingsPage: (Intent) -> Unit = {},
     onClose: () -> Unit,
+    /** IMP-076: true when mounted as onboarding Step 3 (terminal button reads "Next"). */
+    onboarding: Boolean = false,
 ) {
     val context = LocalContext.current
     val phone = remember { PhoneServices.of(context) }
@@ -215,6 +217,7 @@ fun PhoneSetupScreen(
     )
 
     PhoneSetupContent(
+        onboarding = onboarding,
         view = view,
         discovery = discovery,
         scanning = scanning,

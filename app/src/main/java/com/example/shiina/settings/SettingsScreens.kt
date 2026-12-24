@@ -1193,12 +1193,15 @@ fun VendorFormPage(
     var typedModel by remember { mutableStateOf("") }
     var trial by remember { mutableStateOf<String?>(null) }
     var tried by remember { mutableStateOf(false) }
+    // IMP-077: save-without-test origin, so the saved screen says so honestly
+    // (no fetch happened) instead of claiming models were read / first in list.
+    var savedWithoutTest by remember { mutableStateOf(false) }
 
     /**
-     * The only save path: ask the provider for its real model list, keep the
-     * usable chat ids, and hand them to the caller (which persists them through
-     * ProviderStore). Both buttons use it — "Don't test, save anyway" cannot
-     * invent a model list. A failure shows the reason and saves nothing.
+     * Tested save path ("Test and save"): ask the provider for its real model
+     * list, keep the usable chat ids, and hand them to the caller (which persists
+     * them through ProviderStore). A failure shows the reason and saves nothing.
+     * The untested path is [saveWithoutTesting] below.
      */
     fun fetchAndSave() {
         if (testing || (!isLocal && apiKey.isBlank())) return
@@ -1224,6 +1227,7 @@ fun VendorFormPage(
                         }
                         tried = true
                     } else {
+                        savedWithoutTest = false
                         savedModels = fetched
                         saved = true
                         onSaved(
@@ -1254,15 +1258,15 @@ fun VendorFormPage(
         if (testing || (!isLocal && apiKey.isBlank())) return
         saveError = null
         val kind = vendorKind(vendor, preset)
-        val model = typedModel.trim().takeIf { it.isNotBlank() }
-            ?: ProviderModelFactory.defaultModelsForKind(kind).firstOrNull()
-            ?: vendor
-        savedModels = listOf(model)
+        val models = typedModel.trim().takeIf { it.isNotBlank() }?.let { listOf(it) }
+            ?: ProviderModelFactory.defaultModelsForKind(kind).ifEmpty { listOf(vendor) }
+        savedWithoutTest = true
+        savedModels = models
         saved = true
         onSaved(
             ProviderInfo(
                 name = nickname.ifBlank { vendor },
-                models = listOf(model),
+                models = models,
                 baseUrl = baseUrl,
                 apiKey = if (isLocal) "" else apiKey,
                 kind = kind,
@@ -1288,6 +1292,7 @@ fun VendorFormPage(
             testing = false
             when (outcome) {
                 is ProviderModelFactory.ProbeResult.Ok -> {
+                    savedWithoutTest = false
                     val model = typedModel.trim()
                     savedModels = listOf(model)
                     trial = "Trial call answered; saved with $model as the main model."
@@ -1313,11 +1318,18 @@ fun VendorFormPage(
     PlainPage(title = vendor, onBack = onBack) {
         if (saved) {
             GroupCard {
-                ListRow("Saved · models read: ${savedModels.size}", first = true, chevron = false)
                 ListRow(
-                    "Tried as main model",
+                    if (savedWithoutTest) "Saved without testing · ${savedModels.size} model(s)" else "Saved · models read: ${savedModels.size}",
+                    first = true, chevron = false,
+                )
+                ListRow(
+                    if (savedWithoutTest) "Saved as main model" else "Tried as main model",
                     subtitle = savedModels.firstOrNull() ?: "",
-                    value = if (trial != null) "Trial call" else "First in list",
+                    value = when {
+                        savedWithoutTest -> "Not tested"
+                        trial != null -> "Trial call"
+                        else -> "First in list"
+                    },
                     chevron = false,
                 )
                 ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
@@ -1416,7 +1428,10 @@ fun VendorFormPage(
                     modifier = Modifier.padding(vertical = ShiinaSpacing.md)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) { openBrowserUrl(context, site) },
                 )
-            } ?: Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
+            }
+            // No keyUrl in the catalogue (Free / Custom endpoint): no link is
+            // rendered — a non-clickable "Get an API key" row would look wired
+            // but do nothing.
         }
         if (saveError != null) {
             Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = ShiinaSpacing.sm))
