@@ -2,6 +2,7 @@ package com.example.shiina.browser
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.webkit.WebView
 import com.example.shiina.core.net.UrlHost
 import org.json.JSONObject
 
@@ -33,6 +34,12 @@ data class SitePrefs(
     val desktopMode: Boolean? = null,
     /** IMP-171: false = ad/tracker blocking off for this site; null = on (default). */
     val blockAds: Boolean? = null,
+    /**
+     * IMP-052: per-site page-darkening override — true = always darken this
+     * site's pages, false = never darken, null = follow the app theme
+     * (dark theme darkens, light theme does not).
+     */
+    val darkenPages: Boolean? = null,
 )
 
 object BrowserSitePrefs {
@@ -63,26 +70,48 @@ object BrowserSitePrefs {
         hostOf(url)?.let { site(context, it) }
 
     /** Persists one host's pace/mode/blocking; blank pace or null mode clears that half. */
-    fun saveSite(context: Context, host: String, pace: String?, desktopMode: Boolean?, blockAds: Boolean? = null) {
+    fun saveSite(context: Context, host: String, pace: String?, desktopMode: Boolean?, blockAds: Boolean? = null, darkenPages: Boolean? = null) {
         val normalized = pace?.let { normalizePaceLabel(it) }
-        val json = siteJson(SitePrefs(host, normalized, desktopMode, blockAds))
+        val json = siteJson(SitePrefs(host, normalized, desktopMode, blockAds, darkenPages))
         prefs(context).edit().putString(key(host), json).apply()
     }
 
     fun setPace(context: Context, host: String, pace: String?) {
         val current = site(context, host)
-        saveSite(context, host, pace, current.desktopMode, current.blockAds)
+        saveSite(context, host, pace, current.desktopMode, current.blockAds, current.darkenPages)
     }
 
     fun setDesktopMode(context: Context, host: String, desktop: Boolean?) {
         val current = site(context, host)
-        saveSite(context, host, current.pace, desktop, current.blockAds)
+        saveSite(context, host, current.pace, desktop, current.blockAds, current.darkenPages)
     }
 
     /** IMP-171: per-site ad/tracker blocking; null restores the default-on. */
     fun setBlockAds(context: Context, host: String, blockAds: Boolean?) {
         val current = site(context, host)
-        saveSite(context, host, current.pace, current.desktopMode, blockAds)
+        saveSite(context, host, current.pace, current.desktopMode, blockAds, current.darkenPages)
+    }
+
+    /**
+     * IMP-052: per-site page-darkening override; null restores follow-theme.
+     * Applies to the live view ([view]) immediately — the caller reloads so
+     * the new polarity takes effect (settings changes alone don't re-render
+     * the loaded page).
+     */
+    fun setDarkenPages(context: Context, host: String, darkenPages: Boolean?, view: WebView? = null, isDark: Boolean = false) {
+        val current = site(context, host)
+        saveSite(context, host, current.pace, current.desktopMode, current.blockAds, darkenPages)
+        if (view != null) WebViewDarkening.apply(view, WebViewDarkening.resolve(darkenPages, isDark))
+    }
+
+    /** IMP-052: resolved darkening for [host]: explicit choice, else [isDark] (app theme). */
+    fun isPageDarkeningAllowed(context: Context, host: String, isDark: Boolean): Boolean =
+        site(context, host).darkenPages ?: isDark
+
+    /** IMP-052: resolved darkening for the page at [url]; unparseable host follows [isDark]. */
+    fun isPageDarkeningAllowedForUrl(context: Context, url: String?, isDark: Boolean): Boolean {
+        val host = url?.let { hostOf(it) } ?: return isDark
+        return isPageDarkeningAllowed(context, host, isDark)
     }
 
     /** IMP-171: resolved blocking for [host] — explicit false = off, else on. */
@@ -139,6 +168,7 @@ object BrowserSitePrefs {
         prefs.pace?.let { o.put("pace", it) }
         prefs.desktopMode?.let { o.put("desktop", it) }
         prefs.blockAds?.let { o.put("blockAds", it) }
+        prefs.darkenPages?.let { o.put("darken", it) }
         return o.toString()
     }
 
@@ -152,6 +182,7 @@ object BrowserSitePrefs {
                 pace = normalizePaceLabel(o.optString("pace").takeIf { it.isNotBlank() }),
                 desktopMode = if (o.has("desktop") && !o.isNull("desktop")) o.optBoolean("desktop") else null,
                 blockAds = if (o.has("blockAds") && !o.isNull("blockAds")) o.optBoolean("blockAds") else null,
+                darkenPages = if (o.has("darken") && !o.isNull("darken")) o.optBoolean("darken") else null,
             )
         }.getOrDefault(SitePrefs(host))
     }

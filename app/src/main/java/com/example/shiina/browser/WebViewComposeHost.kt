@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -37,9 +40,41 @@ fun WebViewHost(
     tab: BrowserTab,
     modifier: Modifier = Modifier,
     onCreated: ((android.webkit.WebView) -> Unit)? = null,
+    /**
+     * IMP-052: app-theme polarity (`colors.darkEffective` at the caller).
+     * Default false = light. The per-site override in [BrowserSitePrefs]
+     * (Site settings sheet) always wins over this default.
+     */
+    isDark: Boolean = false,
 ) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
+    // IMP-052: resolved once per (tab, theme) — per-site override beats theme.
+    val tabUrl by tab.url.collectAsState()
+    val host = remember(tabUrl) { BrowserSitePrefs.hostOf(tabUrl) }
+    val darkenOverride = remember(host) {
+        host?.let { BrowserSitePrefs.site(context, it).darkenPages }
+    }
+    val darkenAllowed = WebViewDarkening.resolve(darkenOverride, isDark)
+
+    // IMP-052: API 33+ algorithmic darkening only engages when the hosting
+    // view's theme is dark (platform isLightTheme). Shiina's XML theme
+    // follows the *system* night mode while the in-app theme follows the
+    // user's preference, so an in-app-dark + system-light session would
+    // still render light pages white. WebViewFactory builds each view on
+    // its own ContextThemeWrapper; flip THAT wrapper's theme (never the
+    // Activity's — that would re-theme the whole browser chrome).
+    // View.getContext() returns that wrapper, so setTheme on it is the
+    // correct, view-local lever.
+    fun syncViewTheme(wv: android.webkit.WebView) {
+        val owner = generateSequence(wv.context as android.content.Context) {
+            (it as? android.content.ContextWrapper)?.baseContext
+        }.firstOrNull { it is android.view.ContextThemeWrapper }
+        (owner as? android.view.ContextThemeWrapper)?.setTheme(
+            if (darkenAllowed) android.R.style.Theme_Material_NoActionBar
+            else android.R.style.Theme_Material_Light_NoActionBar,
+        )
+    }
 
     DisposableEffect(tab) {
         onDispose {
@@ -73,6 +108,15 @@ fun WebViewHost(
                 },
                 update = { wv ->
                     if (tab.webView == null) tab.webView = wv
+                    // IMP-052: keep the live view synced to theme + per-site
+                    // override. Settings changes alone don't re-render the
+                    // loaded page, so reload only when the polarity actually
+                    // flips (recomposition alone must not reload the page).
+                    if (WebViewDarkening.isAllowed(wv) != darkenAllowed) {
+                        syncViewTheme(wv)
+                        WebViewDarkening.apply(wv, darkenAllowed)
+                        if (wv.url != null) wv.reload()
+                    }
                 },
             )
         }

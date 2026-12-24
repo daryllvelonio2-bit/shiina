@@ -74,6 +74,33 @@ class BrowserSitePrefsTest {
     }
 
     @Test
+    fun siteJsonRoundTripsDarkenPages() {
+        // IMP-052: explicit darken choice survives the round trip; absent
+        // stays null (resolved: follow the app theme). Unknown keys ignored.
+        val on = SitePrefs("example.com", darkenPages = true)
+        assertEquals(on, BrowserSitePrefs.parseSiteJson("example.com", BrowserSitePrefs.siteJson(on)))
+        val off = SitePrefs("example.com", darkenPages = false)
+        assertEquals(off, BrowserSitePrefs.parseSiteJson("example.com", BrowserSitePrefs.siteJson(off)))
+        val absent = BrowserSitePrefs.parseSiteJson("example.com", """{"pace":"Fast"}""")
+        assertNull(absent.darkenPages)
+        assertEquals("Fast", absent.pace)
+        val parsed = BrowserSitePrefs.parseSiteJson("example.com", """{"darken":true,"pace":"Careful"}""")
+        assertEquals(true, parsed.darkenPages)
+        assertEquals("Careful", parsed.pace)
+    }
+
+    @Test
+    fun darkenResolutionPrefersOverrideOverTheme() {
+        // IMP-052 pure resolution: explicit per-site choice beats the theme.
+        assertTrue(WebViewDarkening.resolve(override = true, isDark = false))
+        assertTrue(WebViewDarkening.resolve(override = true, isDark = true))
+        assertFalse(WebViewDarkening.resolve(override = false, isDark = true))
+        assertFalse(WebViewDarkening.resolve(override = false, isDark = false))
+        assertTrue(WebViewDarkening.resolve(override = null, isDark = true))
+        assertFalse(WebViewDarkening.resolve(override = null, isDark = false))
+    }
+
+    @Test
     fun labelsNameTheResolution() {
         assertEquals("Careful", BrowserSitePrefs.paceLabel(SitePrefs("h", "Careful"), "Standard"))
         assertEquals(

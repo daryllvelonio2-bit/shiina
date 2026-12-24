@@ -66,11 +66,73 @@ interface BrowserFileChooser {
  * only), mixed content blocked, Safe Browsing on. One WebView per tab,
  * capped by [BrowserStore.maxTabs].
  */
+object WebViewDarkening {
+
+    /**
+     * IMP-052: pure resolution — explicit per-site choice wins, otherwise
+     * follow the app theme ([isDark]). Kept pure for JVM tests.
+     */
+    fun resolve(override: Boolean?, isDark: Boolean): Boolean = override ?: isDark
+
+    /**
+     * Applies the dark/light polarity to [view]'s settings. Both knobs are
+     * platform APIs in `android.webkit.WebSettings` itself (no androidx.webkit
+     * dependency needed at compileSdk 36; guarded by SDK_INT at runtime):
+     *
+     * - API 33+: [WebSettings.isAlgorithmicDarkeningAllowed] — the platform
+     *   darkens light-only pages algorithmically, but only when the hosting
+     *   view is in a dark theme (its `isLightTheme` is false). Shiina's XML
+     *   theme follows the *system* night mode, not the in-app preference, so
+     *   an in-app-dark-but-system-light session would still render light
+     *   pages white. [WebViewHost] therefore also flips the view's own
+     *   theme to a dark platform theme while darkening is allowed.
+     * - API 29-32: [WebSettings.setForceDark] with FORCE_DARK_ON/OFF
+     *   (deprecated in 33, hence the version branch). FORCE_DARK_ON always
+     *   darkens regardless of the hosting theme, so API 29-32 needs no
+     *   view-theme flip.
+     *
+     * One-way only: disabling restores light polarity but does not re-render
+     * an already-loaded page — callers reload after a change (see
+     * [BrowserSitePrefs.setDarkenPages] / WebViewHost update block).
+     */
+    fun apply(view: WebView, allowed: Boolean) {
+        runCatching {
+            val s = view.settings
+            if (Build.VERSION.SDK_INT >= 33) {
+                s.isAlgorithmicDarkeningAllowed = allowed
+            } else {
+                @Suppress("DEPRECATION")
+                s.forceDark = if (allowed) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            }
+        }
+    }
+
+    /**
+     * Read-only inspection for tests/diagnostics; never throws.
+     * API 33+: the algorithmic flag. API 29-32: true iff FORCE_DARK_ON.
+     */
+    fun isAllowed(view: WebView): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) {
+            view.settings.isAlgorithmicDarkeningAllowed
+        } else {
+            @Suppress("DEPRECATION")
+            view.settings.forceDark == WebSettings.FORCE_DARK_ON
+        }
+    }.getOrDefault(false)
+}
+
 object WebViewFactory {
 
     fun create(context: Context, tab: BrowserTab, store: BrowserStore): WebView {
+        // IMP-052: build on a view-local ContextThemeWrapper (never the
+        // Activity's, never the bare applicationContext). API 33+
+        // algorithmic darkening gates on the hosting view's theme being
+        // dark, and a bare applicationContext carries the light/system
+        // theme — WebViewHost flips this wrapper's theme with the app
+        // theme so in-app-dark renders dark even in system-light.
         val app = context.applicationContext
-        return WebView(app).apply {
+        val themed = android.view.ContextThemeWrapper(app, android.R.style.Theme_Material_Light_NoActionBar)
+        return WebView(themed).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
             )
@@ -91,14 +153,17 @@ object WebViewFactory {
             s.displayZoomControls = false
             s.mediaPlaybackRequiresUserGesture = false
             s.cacheMode = WebSettings.LOAD_DEFAULT
-            // IMP-052: algorithmic darkening (API 33+) / force-dark (29-32)
-            // so light-only pages stay readable in the app dark theme.
-            // API 33+ exposes isAlgorithmicDarkeningAllowed on WebSettings;
-            // below that the reflective force-dark path is unavailable in
-            // this build, so only the 33+ flag is set (graceful fallback).
-            if (Build.VERSION.SDK_INT >= 33) {
-                runCatching { s.isAlgorithmicDarkeningAllowed = true }
-            }
+            // IMP-052: page darkening synced to the app theme (see
+            // WebViewDarkening). The factory is theme-blind (headless tabs
+            // have no Compose composition), so it resolves purely from the
+            // stored per-site override: an explicit "always darken" opts in
+            // even headlessly, null respects the app theme once hosted.
+            // WebViewHost (Compose) re-applies with the live theme on every
+            // recomposition, including existing views, and flips the
+            // wrapper theme created above.
+            val darkHost = BrowserSitePrefs.hostOf(tab.url.value)
+            val darkOverride = darkHost?.let { BrowserSitePrefs.site(app, it).darkenPages }
+            WebViewDarkening.apply(this, WebViewDarkening.resolve(darkOverride, isDark = false))
             // P134 desktop default: new hosts load with the desktop UA
             // unless the user picked mobile for that host (persisted).
             val host = BrowserSitePrefs.hostOf(tab.url.value)

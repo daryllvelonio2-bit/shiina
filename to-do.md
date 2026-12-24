@@ -371,7 +371,7 @@
   - **Improvement:** Enable `isAlgorithmicDarkeningAllowed` (API 33+) / `FORCE_DARK_ON` (API 29–32) or `androidx.webkit` synced to `ShiinaTheme`, plus a per-site override in `SiteSettingsSheet`.  
   - **Test (`IMP-052`):** Switch Shiina to Dark mode and open `example.com` in the built-in browser. **Expected:** Page renders in dark polarity without white flash. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-053** — **Make Browser sheets scrollable, remove dead `"Panel"` button in `AskPagePanel`, & fix Downloads icons/units**  
+- [x] **IMP-053** — **Make Browser sheets scrollable, remove dead `"Panel"` button in `AskPagePanel`, & fix Downloads icons/units**  
   - **Where:** `browser/BrowserStart.kt:454,563,674,755,820,881-891`, `browser/BrowserAskPage.kt:216`  
   - **Problem:** None of the 5 browser `ModalBottomSheet`s scroll; `AskPagePanel` shows a dead `"Panel"` button; `DownloadsSheet` uses `Share` icon for both Share and Export and prints raw byte integers.  
   - **Improvement:** Wrap sheet lists in `LazyColumn`/`verticalScroll`, hide `"Panel"` when `onOpenPanel == null`, use `ShiinaIcons.Download` for Export, and format sizes in KB/MB.  

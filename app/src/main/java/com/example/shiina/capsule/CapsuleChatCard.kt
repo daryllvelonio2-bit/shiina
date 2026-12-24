@@ -1,5 +1,4 @@
 package com.example.shiina.capsule
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +91,7 @@ import com.example.shiina.voice.CapsuleVoiceCallbacks
  * (`CapsuleTileService` + manifest entry; see CapsuleService KDoc).
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun CapsuleChatCard(
     voice: CapsuleVoiceCallbacks? = null,
     cardScale: Float = 1f,

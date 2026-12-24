@@ -66,7 +66,7 @@ fun AskBar(
     draft: String,
     onDraftChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onOpenPanel: () -> Unit,
+    onOpenPanel: (() -> Unit)?,
 ) {
     val colors = LocalShiinaColors.current
     Row(
@@ -79,7 +79,7 @@ fun AskBar(
                 .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp)
                 // Checklist #23: tapping the field area opens the panel
                 // (page identity + pause) — no separate "Panel" hop needed.
-                .clickable { onOpenPanel() },
+                .clickable(enabled = onOpenPanel != null) { onOpenPanel?.invoke() },
         ) {
             BasicTextField(
                 value = draft,
@@ -103,8 +103,10 @@ fun AskBar(
                 tint = if (draft.isNotBlank()) colors.accent else colors.ink3,
             )
         }
-        TextButton(onClick = onOpenPanel) {
-            Text("Panel", color = colors.accent, style = ShiinaType.Caption)
+        if (onOpenPanel != null) {
+            TextButton(onClick = onOpenPanel) {
+                Text("Panel", color = colors.accent, style = ShiinaType.Caption)
+            }
         }
     }
 }
@@ -214,7 +216,7 @@ fun AskPagePanel(
                 Icon(ShiinaIcons.Close, contentDescription = "Close ask panel", tint = colors.ink3)
             }
         }
-        AskBar(draft = draft, onDraftChange = onDraftChange, onSubmit = onSubmit, onOpenPanel = {})
+        AskBar(draft = draft, onDraftChange = onDraftChange, onSubmit = onSubmit, onOpenPanel = null)
         Text(
             "Your question opens in Shiina chat with this page attached. Shiina reads the page itself; nothing is typed into the site.",
             style = ShiinaType.Caption, color = colors.ink3,

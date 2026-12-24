@@ -71,6 +71,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.files.ShareFileExporter
+import com.example.shiina.settings.AppFacts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -447,7 +448,9 @@ private fun EnginePickerSheet(currentId: String, onPick: (String) -> Unit, onDis
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text("Search engine", style = ShiinaType.Title, color = colors.ink)
             Spacer(Modifier.height(8.dp))
             SEARCH_ENGINES.forEach { engine ->
@@ -494,7 +497,9 @@ fun MoreMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(title.ifBlank { "Page" }, style = ShiinaType.Title, color = colors.ink, maxLines = 1)
             if (url.isNotBlank()) {
                 Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 2)
@@ -675,6 +680,13 @@ private fun BookmarksContent(store: BrowserStore, onDismiss: () -> Unit) {
     var renameTarget by remember { mutableStateOf<Bookmark?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<Bookmark?>(null) }
+    // IMP-052: headless creation respects an explicit per-site "always
+    // darken"; follow-theme defaults to off until WebViewHost syncs the
+    // live theme at mount.
+    fun darkAllowedFor(url: String): Boolean =
+        BrowserSitePrefs.hostOf(url)?.let {
+            BrowserSitePrefs.site(context, it).darkenPages
+        } ?: false
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -689,8 +701,9 @@ private fun BookmarksContent(store: BrowserStore, onDismiss: () -> Unit) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         val t = store.currentTab ?: store.newTab()
-                        t.webView?.loadUrl(b.url)
-                            ?: ensureWebView(context, store, t).loadUrl(b.url)
+                        val wv = t.webView ?: ensureWebView(context, store, t)
+                        WebViewDarkening.apply(wv, darkAllowedFor(b.url))
+                        wv.loadUrl(b.url)
                         onDismiss()
                     }.padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -861,6 +874,13 @@ private fun HistoryContent(store: BrowserStore, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val history by store.history.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
+    // IMP-052: headless creation respects an explicit per-site "always
+    // darken"; follow-theme defaults to off until WebViewHost syncs the
+    // live theme at mount.
+    fun darkAllowedFor(url: String): Boolean =
+        BrowserSitePrefs.hostOf(url)?.let {
+            BrowserSitePrefs.site(context, it).darkenPages
+        } ?: false
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -876,8 +896,9 @@ private fun HistoryContent(store: BrowserStore, onDismiss: () -> Unit) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         val t = store.currentTab ?: store.newTab()
-                        t.webView?.loadUrl(e.url)
-                            ?: ensureWebView(context, store, t).loadUrl(e.url)
+                        val wv = t.webView ?: ensureWebView(context, store, t)
+                        WebViewDarkening.apply(wv, darkAllowedFor(e.url))
+                        wv.loadUrl(e.url)
                         onDismiss()
                     }.padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -929,11 +950,11 @@ private fun DownloadsContent(store: BrowserStore) {
                             Text(d.fileName, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
                             Text(
                                 when (d.status) {
-                                    "done" -> "${d.bytes} bytes · ${d.path}"
+                                    "done" -> "${AppFacts.formatBytes(d.bytes)} · ${d.path}"
                                     "failed" -> "Failed${d.error?.let { ": $it" }.orEmpty()}"
-                                    "cancelled" -> "Cancelled · ${d.bytes} bytes kept"
-                                    else -> "Downloading · ${d.bytes} bytes" +
-                                        if (d.totalBytes > 0L) " of ${d.totalBytes} bytes" else ""
+                                    "cancelled" -> "Cancelled · ${AppFacts.formatBytes(d.bytes)} kept"
+                                    else -> "Downloading · ${AppFacts.formatBytes(d.bytes)}" +
+                                        if (d.totalBytes > 0L) " of ${AppFacts.formatBytes(d.totalBytes)}" else ""
                                 },
                                 style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
                             )
@@ -986,7 +1007,7 @@ private fun DownloadsContent(store: BrowserStore) {
                                     }
                                 }
                             }) {
-                                Icon(ShiinaIcons.Copy, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
+                                Icon(ShiinaIcons.Download, contentDescription = "Export to downloads", tint = colors.ink3)
                             }
                         }
                     }
@@ -1051,7 +1072,9 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text("Site settings", style = ShiinaType.Title, color = colors.ink)
             if (host != null) {
                 Text(host, style = ShiinaType.Caption, color = colors.ink3)
@@ -1131,6 +1154,43 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                         tab?.webView?.reload()
                     },
                 )
+            }
+            Spacer(Modifier.height(10.dp))
+            // IMP-052: per-site page-darkening override. "Follow theme"
+            // (default) is null: the sheet's initial state mirrors the
+            // current app theme so the switch reads correctly; touching it
+            // pins an explicit choice for this host.
+            val themeDark = colors.darkEffective
+            var darken by remember(host, themeDark) {
+                mutableStateOf(
+                    host?.let { BrowserSitePrefs.isPageDarkeningAllowed(context, it, themeDark) } ?: themeDark,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Darken pages", style = ShiinaType.Body, color = colors.ink)
+                    Text(
+                        "Darken this site's pages to match Shiina's Dark theme; sites that already ship a dark theme keep theirs. Switching reloads this tab.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = darken,
+                    onCheckedChange = { value ->
+                        darken = value
+                        if (host != null) {
+                            BrowserSitePrefs.setDarkenPages(context, host, value, tab?.webView, themeDark)
+                        }
+                        tab?.webView?.reload()
+                    },
+                )
+            }
+            if (host != null) {
+                TextButton(onClick = {
+                    BrowserSitePrefs.setDarkenPages(context, host, null, tab?.webView, themeDark)
+                    darken = themeDark
+                    tab?.webView?.reload()
+                }) { Text("Follow Shiina theme", color = colors.ink2) }
             }
             Spacer(Modifier.height(10.dp))
             Text(

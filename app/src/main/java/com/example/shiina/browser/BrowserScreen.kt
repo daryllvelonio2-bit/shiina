@@ -293,7 +293,12 @@ fun BrowserSurface(
                         )
                     }
                     else -> {
-                        WebViewHost(store = store, tab = tab, modifier = Modifier.fillMaxSize())
+                        WebViewHost(
+                            store = store,
+                            tab = tab,
+                            modifier = Modifier.fillMaxSize(),
+                            isDark = colors.darkEffective,
+                        )
                     }
                 }
             }
