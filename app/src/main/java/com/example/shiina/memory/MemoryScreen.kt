@@ -1646,17 +1646,20 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
     var autoSaved by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
     var quotes by remember(tick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var moveMenuFor by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(tick) {
-        withContext(Dispatchers.IO) {
+        val (loaded, loadedQuotes) = withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
             val scopes = mutableListOf<RecordScope>(RecordScope.Global)
             runCatching {
                 com.example.shiina.chat.ConversationStore.of(context).list()
                     .forEach { scopes += RecordScope.Session(it.id) }
             }
-            autoSaved = db.activeTagged(scopes, "auto-parked")
-            quotes = autoSaved.associate { meta -> "${meta.scope.wire}:${meta.id}" to db.readRecord(meta.scope, meta.id)?.quote }
+            val rows = db.activeTagged(scopes, "auto-parked")
+            rows to rows.associate { meta -> "${meta.scope.wire}:${meta.id}" to db.readRecord(meta.scope, meta.id)?.quote }
         }
+        autoSaved = loaded
+        quotes = loadedQuotes
     }
     if (autoSaved.isEmpty()) {
         GroupCard {
@@ -1696,9 +1699,12 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.moveRecord(meta.scope, meta.id, RecordScope.Global, meta.folder)
-                            tick++
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runtime.storeDb().moveRecord(meta.scope, meta.id, RecordScope.Global, meta.folder)
+                                }
+                                tick++
+                            }
                         }) { Text("Move to Global") }
                         Box {
                             TextButton(onClick = { moveMenuFor = meta.id }) { Text("Move…") }
@@ -1710,24 +1716,34 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
                                     currentScope = meta.scope,
                                     currentFolder = meta.folder,
                                     onMove = { dest, destFolder ->
-                                        val db = runtime.storeDb()
-                                        db.moveRecord(meta.scope, meta.id, dest, destFolder)
-                                        tick++
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.storeDb().moveRecord(meta.scope, meta.id, dest, destFolder)
+                                            }
+                                            tick++
+                                        }
                                     },
                                     onDismiss = { moveMenuFor = null },
                                 )
                             }
                         }
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.setTags(meta.scope, meta.id, meta.tags.filter { it != "auto-parked" })
-                            tick++
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runtime.storeDb().setTags(meta.scope, meta.id, meta.tags.filter { it != "auto-parked" })
+                                }
+                                tick++
+                            }
                         }) { Text("Keep") }
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
-                            db.deleteRecord(meta.scope, meta.id)
-                            tick++
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    val db = runtime.storeDb()
+                                    db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
+                                    db.deleteRecord(meta.scope, meta.id)
+                                }
+                                tick++
+                            }
                         }) { Text("Deny", color = colors.bad) }
                     }
                 }

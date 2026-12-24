@@ -29,13 +29,13 @@
 
 ## Part 1A: Performance Improvements (`IMP-001` – `IMP-035`)
 
-- [ ] **IMP-001** — **Cache `SettingsPrefs` snapshot & move bootstrap flags out of Keystore**  
+- [x] **IMP-001** — **Cache `SettingsPrefs` snapshot & move bootstrap flags out of Keystore**  
   - **Where:** `settings/SettingsPrefs.kt` (`load`, `getDefaultHeader`), `settings/KeyCipher.kt`, `ui/components/Controls.kt` (`TopBar`), `MainActivity.kt` (`wrapLanguage`)  
   - **Problem:** Every `SettingsPrefs.get*()` call parses JSON and invokes AndroidKeyStore AES-GCM decryption synchronously on the Main thread (including on every `TopBar` recomposition and cold start).  
   - **Improvement:** Cache the decrypted `SettingsSnapshot` in memory (invalidated on `save()`), move non-secret bootstrap flags (`languageTag`, `defaultHeader`, `animations`) to plaintext prefs, and expose `defaultHeader` via a `StateFlow`.  
   - **Test (`IMP-001`):** Enable StrictMode disk/slow-call detection and navigate across 10 settings screens. **Expected:** Zero KeyStore/SharedPreferences reads on `TopBar` recomposition and faster cold launch. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-002** — **Replace 500ms–2000ms Main-thread permission polling with `ON_RESUME` refresh**  
+- [x] **IMP-002** — **Replace 500ms–2000ms Main-thread permission polling with `ON_RESUME` refresh**  
   - **Where:** `permissions2/PermissionExplainerRoot.kt:58-66`, `settings/SettingsScreens.kt` (`PermissionsPage`), `setup/PermissionsSetupPage.kt:92-111`, `setup/PhoneSetupFlow.kt:135-152`  
   - **Problem:** Tight `LaunchedEffect` loops query `PackageManager`, `AppOpsManager`, and `Settings.canDrawOverlays` every 500ms on the Main thread even when backgrounded.  
   - **Improvement:** Refresh on `Lifecycle.Event.ON_RESUME` and `ActivityResultLauncher` callbacks, or gate with `repeatOnLifecycle(RESUMED)` on `Dispatchers.IO`.  
@@ -184,7 +184,7 @@
   - **Improvement:** Use `ScreenAccessibility.takeMainScreenshot()` (safe `ARGB_8888` copy + `recycle()`), compress on `Dispatchers.Default`, and always recycle in `finally`.  
   - **Test (`IMP-025`):** Run 10 consecutive agent vision steps while profiling FrameMetrics. **Expected:** Zero main-thread jank spikes and flat native heap. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-026** — **Cap Accessibility tree walk depth/nodes & eliminate per-touch `snapshot()` in `A11yScreenControl`**  
+- [x] **IMP-026** — **Cap Accessibility tree walk depth/nodes & eliminate per-touch `snapshot()` in `A11yScreenControl`**  
   - **Where:** `a11y/AnyAppScreenPort.kt:96-118,167-267`, `a11y/AnyAppAccessibilityService.kt:31-42`, `keepalive/ScreenControlHost.kt:69`  
   - **Problem:** Unbounded `walk()`/`treeNode()` on Main can ANR on deep WebViews; `A11yScreenControl.touchScreen()` runs a full `port.snapshot()` on every single user touch just to read screen width/height.  
   - **Improvement:** Cap tree depth/nodes (`maxDepth = 50`, `maxNodes = 1500`), read dimensions from `WindowManager.currentWindowMetrics`, and coalesce `onUiEvent()` bursts (30–50ms).  
@@ -208,7 +208,7 @@
   - **Improvement:** Cancel scopes in `stop`/`release`, cap offline recording (120s auto-stop), stream WAV playback in 4 KB chunks, and reuse `OutputCollector` in `ShellExecOps.sh`.  
   - **Test (`IMP-029`):** Start/stop 20 audio check recordings and inspect heap/coroutines. **Expected:** Zero retained pipeline scopes and constant RAM during long WAV playback. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-030** — **Consolidate 4 Channel `dataSync` FGS into one multiplexed service & handle API 35 `onTimeout()`**  
+- [x] **IMP-030** — **Consolidate 4 Channel `dataSync` FGS into one multiplexed service & handle API 35 `onTimeout()`**  
   - **Where:** `channels/ChannelKeepAliveService.kt:23-97`, `AndroidManifest.xml:344-359`  
   - **Problem:** Four separate `dataSync` services share `NOTIF_ID = 7910` (overwriting/cancelling each other's notifications), exhaust API 35 `dataSync` quotas 4× faster, and lack `onTimeout()`.  
   - **Improvement:** Unify into one `MessagingKeepAliveService` (or assign distinct notification IDs) and override `onTimeout()` to pause runtimes gracefully instead of crashing.  
