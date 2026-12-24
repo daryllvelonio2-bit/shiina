@@ -12,14 +12,15 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -53,7 +54,7 @@ enum class CallAudioMode(val id: String, val label: String) {
  */
 class StandardAudioPipeline(context: Context) {
     private val appContext: Context = context.applicationContext
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class State(
         val mode: CallAudioMode = CallAudioMode.STANDARD,
@@ -181,6 +182,10 @@ class StandardAudioPipeline(context: Context) {
             return
         }
         stopPlayback()
+        if (file.length() <= 44L) {
+            _state.update { it.copy(error = "Recording has no readable PCM data.") }
+            return
+        }
         playJob = scope.launch {
             val track = try {
                 val minBuffer = AudioTrack.getMinBufferSize(
@@ -210,17 +215,25 @@ class StandardAudioPipeline(context: Context) {
             audioTrack = track
             _state.update { it.copy(playing = true, error = null) }
             try {
-                val bytes = withContext(Dispatchers.IO) { readPcmFromWav(file) }
-                if (bytes.isEmpty()) {
-                    _state.update { it.copy(error = "Recording has no readable PCM data.") }
-                    return@launch
-                }
                 track.play()
                 val chunk = 4096
-                var offset = 0
-                while (offset < bytes.size && isActive) {
-                    val n = track.write(bytes, offset, minOf(chunk, bytes.size - offset))
-                    if (n > 0) offset += n else break
+                val buf = ByteArray(chunk)
+                FileInputStream(file).use { input ->
+                    var toSkip = 44L
+                    while (toSkip > 0) {
+                        val skipped = input.skip(toSkip)
+                        if (skipped <= 0) break
+                        toSkip -= skipped
+                    }
+                    while (isActive) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        var offset = 0
+                        while (offset < read && isActive) {
+                            val n = track.write(buf, offset, read - offset)
+                            if (n > 0) offset += n else break
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Playback failed: ${e.message ?: e.javaClass.simpleName}") }
@@ -274,6 +287,7 @@ class StandardAudioPipeline(context: Context) {
         stopPlayback()
         toneGenerator?.let { runCatching { it.release() } }
         toneGenerator = null
+        scope.cancel()
     }
 
     companion object {
@@ -320,11 +334,4 @@ private fun patchWavLengths(file: File, sampleRate: Int) {
         raf.seek(4); buf.putInt(36 + dataLength.toInt()).rewind(); raf.write(buf.array())
         raf.seek(40); buf.putInt(dataLength.toInt()).rewind(); raf.write(buf.array())
     }
-}
-
-/** PCM bytes of a WAV file with a canonical 44-byte header (recordings this pipeline wrote). */
-private fun readPcmFromWav(file: File): ByteArray {
-    val all = file.readBytes()
-    if (all.size <= 44) return ByteArray(0)
-    return all.copyOfRange(44, all.size)
 }

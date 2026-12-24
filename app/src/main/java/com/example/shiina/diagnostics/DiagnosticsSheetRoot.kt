@@ -71,9 +71,13 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             AgentScreenLog.recent(SCREEN_RECENT_LIMIT)
         }
     }
-    val (diagStored, screenStored) = DiagnosticsFacts.counts()
     val facts by produceState(initialValue = emptyList(), context, tick) {
         value = withContext(Dispatchers.IO) { DiagnosticsFacts.lines(context) }
+    }
+    // IMP-028: stored counts may complete the log file load inline
+    // (ensureLoadedLocked) — read them off Main with the other sheet data.
+    val (diagStored, screenStored) by produceState(initialValue = 0 to 0, tick) {
+        value = withContext(Dispatchers.IO) { DiagnosticsFacts.counts() }
     }
     var confirmClear by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
@@ -129,7 +133,13 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         ShiinaButton(
             text = if (copied) "Copied diagnostics" else "Copy diagnostics",
-            onClick = { copied = copyDiagnosticsToClipboard(context) },
+            // IMP-028: payload build (facts file walk + full log export)
+            // runs on IO; only setPrimaryClip returns to Main.
+            onClick = {
+                scope.launch {
+                    copied = withContext(Dispatchers.IO) { copyDiagnosticsToClipboard(context) }
+                }
+            },
         )
         Spacer(Modifier.height(8.dp))
         ShiinaButton(
@@ -179,10 +189,15 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    DiagLog.clear()
-                    AgentScreenLog.clear()
+                    // IMP-028: clear() flushes to disk synchronously — IO.
                     confirmClear = false
-                    tick++
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            DiagLog.clear()
+                            AgentScreenLog.clear()
+                        }
+                        tick++
+                    }
                 }) { Text("Clear log", color = c.bad) }
             },
             dismissButton = {

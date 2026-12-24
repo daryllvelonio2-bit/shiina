@@ -5,7 +5,6 @@ import com.example.shiina.diagnostics.DiagLog
 import android.os.Bundle
 import com.example.shiina.cap.OutputCollector
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import com.example.shiina.cap.phone.shell.ShellService.Companion.TAG
 import com.example.shiina.cap.phone.shell.ShellService.Companion.CMD_TIMEOUT_S
 import com.example.shiina.cap.phone.shell.ShellService.Companion.COMMAND_OUTPUT_MAX
@@ -48,8 +47,8 @@ internal fun ShellService.sh(vararg cmd: String): Pair<Int, String> {
         DiagLog.warn(TAG, "exec ${cmd.joinToString(" ")} failed", t)
         return -1 to ""
     }
-    val output = AtomicReference("")
-    val reader = Thread { output.set(runCatching { p.inputStream.bufferedReader().readText() }.getOrDefault("")) }
+    val collector = OutputCollector(COMMAND_OUTPUT_MAX)
+    val reader = Thread { runCatching { p.inputStream.use(collector::drain) } }
         .apply { isDaemon = true; start() }
     if (!p.waitFor(CMD_TIMEOUT_S, TimeUnit.SECONDS)) {
         p.destroyForcibly()
@@ -57,5 +56,5 @@ internal fun ShellService.sh(vararg cmd: String): Pair<Int, String> {
         return -1 to ""
     }
     reader.join(READER_JOIN_MS)
-    return p.exitValue() to output.get()
+    return p.exitValue() to String(collector.snapshot().first, Charsets.UTF_8)
 }

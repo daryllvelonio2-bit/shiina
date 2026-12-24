@@ -76,6 +76,11 @@ import java.util.TimeZone
  */
 class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
 
+    private companion object {
+        /** IMP-028: contacts scanned per page while searching for [limit] query matches. */
+        const val QUERY_PAGE_SIZE = 200
+    }
+
     private val appContext = context.applicationContext
 
     /**
@@ -436,29 +441,60 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             ContactsContract.Contacts.HAS_PHONE_NUMBER,
         )
         runCatching {
-            // IMP-028: one batched phones query for the whole page instead
-            // of a per-contact query (batched below via contactPhonesBatch).
-            val contacts = mutableListOf<Pair<String, String>>()
-            appContext.contentResolver.query(
-                ContactsContract.Contacts.CONTENT_URI, projection, null, null,
-                "${ContactsContract.Contacts.DISPLAY_NAME} ASC",
-            )?.use { c ->
-                while (c.moveToNext()) {
-                    contacts += c.getLong(0).toString() to c.getString(1).orEmpty()
+            // IMP-028: page contacts at the provider before the phones
+            // query — without a query the result is the first [limit]
+            // contacts by name, so LIMIT is exact. With a query the name
+            // match must scan (IMP-144 name OR phone), but it pages in
+            // chunks and stops as soon as [limit] matches are collected;
+            // phones are queried per candidate chunk, never for the whole
+            // address book up front.
+            if (query == null) {
+                val contacts = mutableListOf<Pair<String, String>>()
+                appContext.contentResolver.query(
+                    ContactsContract.Contacts.CONTENT_URI, projection, null, null,
+                    "${ContactsContract.Contacts.DISPLAY_NAME} ASC LIMIT $limit",
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        contacts += c.getLong(0).toString() to c.getString(1).orEmpty()
+                    }
                 }
-            }
-            val phonesByContact = contactPhonesBatch(contacts.map { it.first }.toSet())
-            for ((id, name) in contacts) {
-                if (items.size >= limit) break
-                val phones = phonesByContact[id].orEmpty()
-                // IMP-144: name OR phone match (was AND — a number-only
-                // or name-only query returned zero results).
-                if (query != null && !name.contains(query, true) &&
-                    phones.none { it.first.contains(query, true) }) continue
-                items += buildJsonObject {
-                    put("id", id)
-                    put("name", name)
-                    putJsonArray("phones") { phones.forEach { (number, type) -> addJsonObject { put("number", number); put("type", type) } } }
+                val phonesByContact = contactPhonesBatch(contacts.map { it.first }.toSet())
+                for ((id, name) in contacts) {
+                    val phones = phonesByContact[id].orEmpty()
+                    items += buildJsonObject {
+                        put("id", id)
+                        put("name", name)
+                        putJsonArray("phones") { phones.forEach { (number, type) -> addJsonObject { put("number", number); put("type", type) } } }
+                    }
+                }
+            } else {
+                var offset = 0
+                while (items.size < limit) {
+                    val chunk = mutableListOf<Pair<String, String>>()
+                    appContext.contentResolver.query(
+                        ContactsContract.Contacts.CONTENT_URI, projection, null, null,
+                        "${ContactsContract.Contacts.DISPLAY_NAME} ASC LIMIT $QUERY_PAGE_SIZE OFFSET $offset",
+                    )?.use { c ->
+                        while (c.moveToNext()) {
+                            chunk += c.getLong(0).toString() to c.getString(1).orEmpty()
+                        }
+                    }
+                    if (chunk.isEmpty()) break
+                    offset += chunk.size
+                    val phonesByContact = contactPhonesBatch(chunk.map { it.first }.toSet())
+                    for ((id, name) in chunk) {
+                        if (items.size >= limit) break
+                        val phones = phonesByContact[id].orEmpty()
+                        // IMP-144: name OR phone match (was AND — a
+                        // number-only or name-only query returned zero).
+                        if (!name.contains(query, true) &&
+                            phones.none { it.first.contains(query, true) }) continue
+                        items += buildJsonObject {
+                            put("id", id)
+                            put("name", name)
+                            putJsonArray("phones") { phones.forEach { (number, type) -> addJsonObject { put("number", number); put("type", type) } } }
+                        }
+                    }
                 }
             }
         }.onFailure { e -> return failJson("phone_data_failed", e.message ?: "Contacts read failed.") }

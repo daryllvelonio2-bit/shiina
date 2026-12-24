@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,7 +31,9 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * P239 keep-alive root (host wires routing + the manifest block below).
@@ -74,7 +77,22 @@ fun KeepAliveRoot(onBack: () -> Unit) {
         }
     }
     var notice by remember { mutableStateOf<String?>(null) }
-    val state = remember(tick) { KeepAliveService.readState(context) }
+    // IMP-028: PackageManager/ActivityManager reads in readState stay off
+    // Main; the previous state renders until the IO read lands. Keep the
+    // ON_RESUME + 3s tick triggers above.
+    val state by produceState(
+        initialValue = KeepAliveState(
+            ignoringBatteryOptimizations = false,
+            canScheduleExactAlarms = null,
+            serviceRunning = false,
+            foregroundServiceDeclared = false,
+            canPostNotifications = false,
+        ),
+        context,
+        tick,
+    ) {
+        value = withContext(Dispatchers.IO) { KeepAliveService.readState(context) }
+    }
 
     fun startService() {
         notice = runCatching {

@@ -91,7 +91,7 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
     override val level: StateFlow<Float> = _level
 
     private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope: CoroutineScope? = null
     private var record: AudioRecord? = null
     private var job: Job? = null
 
@@ -128,12 +128,14 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
             }
             _level.value = 0f
             record = rec
-            job = scope.launch { readLoop(rec) }
+            val runScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scope = runScope
+            job = runScope.launch { readLoop(rec, runScope) }
             return true
         }
     }
 
-    private fun readLoop(rec: AudioRecord) {
+    private fun readLoop(rec: AudioRecord, scope: CoroutineScope) {
         val buf = ShortArray(CHUNK_SAMPLES)
         while (scope.isActive) {
             val n = try { rec.read(buf, 0, buf.size) } catch (_: RuntimeException) { -1 }
@@ -162,14 +164,15 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
 
     /** Stop capturing; buffered chunks remain receivable until [chunks] drains. Idempotent. */
     override fun stop() {
-        val (rec, j) = synchronized(lock) {
+        val (rec, j, s) = synchronized(lock) {
             val r = record
             record = null
-            r to job.also { job = null }
+            Triple(r, job.also { job = null }, scope.also { scope = null })
         }
         // IMP-147: cancel the read loop first, then release — releasing
         // while readLoop is mid-read races AudioRecord internals.
         j?.cancel()
+        s?.cancel()
         if (rec != null) release(rec)
         synchronized(lock) { _level.value = 0f }
         audio.close()
@@ -177,14 +180,16 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
 
     /** Discard this recording session. Idempotent. */
     override fun cancel() {
-        synchronized(lock) {
+        val s = synchronized(lock) {
             record?.let { release(it) }
             record = null
             job?.cancel()
             job = null
             _level.value = 0f
             audio.cancel()
+            scope.also { scope = null }
         }
+        s?.cancel()
     }
 
     private fun release(rec: AudioRecord) {
@@ -323,10 +328,12 @@ class VendorAsrSession internal constructor(
     private val recorder: StreamingPcmRecorder,
     private val stream: VendorAsrStream,
     private val callbacks: VendorAsrCallbacks,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    scope: CoroutineScope? = null,
     private val connectTimeoutMs: Long = 10_000,
     private val finalTimeoutMs: Long = 10_000,
 ) {
+    private val ownsScope = scope == null
+    private val sessionScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var work: Job? = null
     private var levels: Job? = null
     private var stopping: Job? = null
@@ -340,18 +347,19 @@ class VendorAsrSession internal constructor(
         if (!started.compareAndSet(false, true)) return
         if (!recorder.start()) {
             fail(IOException("Microphone unavailable"))
+            if (ownsScope) sessionScope.cancel()
             return
         }
-        levels = scope.launch {
+        levels = sessionScope.launch {
             recorder.level.collect { lvl -> if (!cancelled.get()) callbacks.onLevel(lvl) }
         }
-        work = scope.launch { runSession() }
+        work = sessionScope.launch { runSession() }
     }
 
     /** Stop talking: finish the utterance and wait for the server final. Idempotent. */
     fun release() {
         if (!released.compareAndSet(false, true) || finished.get() || cancelled.get()) return
-        stopping = scope.launch { recorder.stop() }
+        stopping = sessionScope.launch { recorder.stop() }
     }
 
     /** Discard: no final is delivered after this. Idempotent. */
@@ -362,6 +370,7 @@ class VendorAsrSession internal constructor(
         stopping?.cancel()
         recorder.cancel()
         stream.close()
+        if (ownsScope) sessionScope.cancel()
     }
 
     private fun partial(stable: String, tail: String) {
@@ -392,6 +401,7 @@ class VendorAsrSession internal constructor(
             stream.close()
             levels?.cancel()
             recorder.cancel()
+            if (ownsScope) sessionScope.cancel()
         }
     }
 

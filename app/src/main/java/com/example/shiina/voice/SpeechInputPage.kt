@@ -132,8 +132,19 @@ fun SpeechInputRoot(onBack: () -> Unit) {
         offlineListening = true
         status = "Listening on-device ($packName)... tap again to transcribe."
         val captured = mutableListOf<ShortArray>()
+        var total = 0
         offlineJob = scope.launch {
-            for (chunk in recorder.chunks) captured += chunk
+            for (chunk in recorder.chunks) {
+                val room = OFFLINE_MAX_SAMPLES - total
+                if (room <= 0) break
+                val take = minOf(chunk.size, room)
+                captured += if (take == chunk.size) chunk else chunk.copyOf(take)
+                total += take
+                if (total >= OFFLINE_MAX_SAMPLES) {
+                    recorder.stop()
+                    break
+                }
+            }
             val pcm = ShortArray(captured.sumOf { it.size }).also { out ->
                 var offset = 0
                 for (chunk in captured) {
@@ -400,3 +411,6 @@ fun SpeechInputRoot(onBack: () -> Unit) {
 /** Named screen for M20 (routes to [SpeechInputRoot]). */
 @Composable
 fun SpeechInputScreen(onBack: () -> Unit) = SpeechInputRoot(onBack)
+
+/** 120 s cap on the offline PCM buffer (16 kHz mono PCM16). */
+private const val OFFLINE_MAX_SAMPLES = 120 * 16_000

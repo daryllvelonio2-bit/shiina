@@ -24,9 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +49,8 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------------------
 // Live reads. Permission states come from PermissionExplainerData.snapshots
@@ -96,17 +98,20 @@ private fun readAccessRows(context: Context): List<AccessRowState> =
 @Composable
 fun rememberAccessRows(refreshKey: Int = 0): List<AccessRowState> {
     val context = LocalContext.current
-    var rows by remember(context) { mutableStateOf(readAccessRows(context)) }
     val owner = LocalLifecycleOwner.current
+    var resumeTick by remember(context) { mutableStateOf(0) }
+    // IMP-028: snapshots() hit PackageManager/AppOps/Settings on Main here;
+    // read on IO and render the previous rows until the read lands. The
+    // ON_RESUME/refresh triggers below are unchanged (they just bump keys).
+    val rows by produceState(initialValue = emptyList(), context, refreshKey, resumeTick) {
+        value = withContext(Dispatchers.IO) { readAccessRows(context) }
+    }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) rows = readAccessRows(context)
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(context, refreshKey) {
-        if (refreshKey != 0) rows = readAccessRows(context)
     }
     return rows
 }

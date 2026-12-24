@@ -367,8 +367,8 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     // the expensive part (100-400ms), so it runs on Dispatchers.Default,
     // never on Main; the caller-owned bitmap is always recycled.
     override suspend fun screenshotPng(): ByteArray? {
-        val svc = service() ?: return null
-        val shot = svc.takeMainScreenshot()
+        if (service() == null) return null
+        val shot = ScreenAccessibility.takeMainScreenshot()
         if (shot !is ScreenAccessibility.MainShot.Ok) return null
         val bitmap = shot.bitmap
         return try {
