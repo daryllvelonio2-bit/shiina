@@ -66,4 +66,13 @@ class KeepAliveServiceTest {
         assertFalse(blocked.foregroundServiceDeclared)
         assertFalse(blocked.canPostNotifications)
     }
+
+    @Test
+    fun uiHiddenDoesNotStopKeepAlive() {
+        // UI_HIDDEN (20) is a normal Home press, not critical memory pressure.
+        assertFalse(shouldStopForTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertFalse(shouldStopForTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertTrue(shouldStopForTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertTrue(shouldStopForTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
+    }
 }

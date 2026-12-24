@@ -4,6 +4,7 @@ import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.SkillOrigin
 import com.example.shiina.core.learn.skills.SkillRevision
 import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.settings.SkillEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,5 +54,14 @@ class SkillsScreenTest {
     fun revisionLabelNamesOperationAndHandlesUnknownDate() {
         assertEquals("Earlier version", skillRevisionLabel(SkillRevision(id = "r1", operation = "", atMs = 0L)))
         assertTrue(skillRevisionLabel(SkillRevision(id = "r2", operation = "update", atMs = 1_700_000_000_000L)).startsWith("update · "))
+    }
+
+    @Test
+    fun taughtSkillIsShownOnlyOnceAcrossSections() {
+        val personal = listOf(skill(null).copy(name = "Taught"))
+        val registry = listOf(SkillEntry("taught"), SkillEntry("registry-only"))
+        assertEquals(listOf("registry-only"), uniqueDeviceSkills(registry, personal).map { it.name })
+        val auto = listOf(AutoLearnedSkillUi("taught"), AutoLearnedSkillUi("registry-only"), AutoLearnedSkillUi("fresh"))
+        assertEquals(listOf("fresh"), uniqueAutoLearnedSkills(auto, personal, registry).map { it.name })
     }
 }

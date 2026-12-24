@@ -68,6 +68,16 @@ import androidx.core.content.ContextCompat
         val canPostNotifications: Boolean,
     )
 
+/**
+ * IMP-138: only true critical-memory trims stop the keep-alive service.
+ * TRIM_MEMORY_UI_HIDDEN (20) fires whenever the user presses Home and is
+ * larger than RUNNING_CRITICAL (15), so a numeric >= check killed the
+ * service on every backgrounding; match the exact critical signals instead.
+ */
+internal fun shouldStopForTrim(level: Int): Boolean =
+    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+
 class KeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -99,11 +109,7 @@ class KeepAliveService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // COMPLETE (80) is the strongest signal; RUNNING_CRITICAL (15) is the
-        // last chance before the process is killed. Both mean: let go cleanly.
-        // Service inherits ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL —
-        // there is no TRIM_MEMORY_CRITICAL constant.
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (shouldStopForTrim(level)) {
             DiagLog.warn(TAG, "Low-memory trim level=$level: stopping keep-alive; START_STICKY will recreate it if the system allows.")
             stopSelf()
         }

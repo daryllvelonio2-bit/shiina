@@ -115,6 +115,28 @@ data class AutoLearnedSkillUi(
     val markdown: String = "",
 )
 
+/**
+ * IMP-068: a personal skill is shown once in "Saved with full text", so the
+ * device registry / auto-learned lists must omit names already present there
+ * (and auto-learned must not repeat a registry name).
+ */
+internal fun uniqueDeviceSkills(
+    registry: List<SkillEntry>,
+    personal: List<PersonalSkill>,
+): List<SkillEntry> {
+    val shown = personal.map { it.name.lowercase() }.toSet()
+    return registry.filterNot { it.name.lowercase() in shown }
+}
+
+internal fun uniqueAutoLearnedSkills(
+    auto: List<AutoLearnedSkillUi>,
+    personal: List<PersonalSkill>,
+    registry: List<SkillEntry>,
+): List<AutoLearnedSkillUi> {
+    val shown = (personal.map { it.name.lowercase() } + registry.map { it.name.lowercase() }).toSet()
+    return auto.filterNot { it.name.lowercase() in shown }
+}
+
 /** FileProvider authority as declared in the manifest (verified present there). */
 fun skillShareAuthority(context: Context): String = context.packageName + ".fileprovider"
 
@@ -321,19 +343,11 @@ fun SkillsRoot(
         personal.firstOrNull { it.name.equals(entry.name, ignoreCase = true) }?.markdown
             ?: skillMarkdownOf(entry, autoLearned)
 
-    fun derivedAutoLearned(): List<AutoLearnedSkillUi> =
-        if (autoLearned.isNotEmpty()) autoLearned
-        else personal.map { s ->
-            AutoLearnedSkillUi(
-                name = s.name,
-                description = SkillMeta.of(s.markdown).description,
-                trial = s.status == SkillStatus.trial,
-                markdown = s.markdown,
-            )
-        }
-
     fun personalByName(name: String): PersonalSkill? =
         personal.firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+    val shownSkills = uniqueDeviceSkills(skills, personal)
+    val shownLearned = uniqueAutoLearnedSkills(autoLearned, personal, skills)
 
     if (showImport) {
         SkillImportRoot(
@@ -349,12 +363,16 @@ fun SkillsRoot(
     }
 
     PlainPage(title = "Skills", onBack = onBack) {
-        GroupLabel("Device skills · ${skills.size}")
+        GroupLabel("Device skills · ${shownSkills.size}")
         GroupCard {
-            if (skills.isEmpty()) {
-                ListRow("No skills yet", subtitle = "Import or write one below", chevron = false, first = true)
+            if (shownSkills.isEmpty()) {
+                ListRow(
+                    if (skills.isEmpty()) "No skills yet" else "Full-text skills are listed below",
+                    subtitle = if (skills.isEmpty()) "Import or write one below" else "Every device skill here is shown once under Saved with full text",
+                    chevron = false, first = true,
+                )
             }
-            skills.forEachIndexed { idx, s ->
+            shownSkills.forEachIndexed { idx, s ->
                 val isChecked = s.name in checked
                 Column(Modifier.fillMaxWidth()) {
                     Row(
@@ -426,7 +444,7 @@ fun SkillsRoot(
         if (checked.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             ShiinaButton("Share ${checked.size} as zip", {
-                val entries = skills.filter { it.name in checked }.map { it.name to bodyOf(it) }
+                val entries = shownSkills.filter { it.name in checked }.map { it.name to bodyOf(it) }
                 val zip = writeSkillsZip(context, entries)
                 note = if (zip != null && shareFile(context, zip, "application/zip")) {
                     null
@@ -545,19 +563,21 @@ fun SkillsRoot(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        GroupLabel("Learned automatically")
-        AutoLearnedSection(
-            items = derivedAutoLearned(),
-            onDraftFromChat = onDraftFromChat,
-            onPromoteTrial = null,
-            onOpen = { name ->
-                personalByName(name)?.let { personalSelected = it }
-                    ?: derivedAutoLearned().firstOrNull { it.name == name }?.let {
-                        selected = SkillEntry(it.name, it.description, enabled = true, pendingReview = it.trial)
-                    }
-            },
-        )
+        if (shownLearned.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            GroupLabel("Learned automatically · ${shownLearned.size}")
+            AutoLearnedSection(
+                items = shownLearned,
+                onDraftFromChat = onDraftFromChat,
+                onPromoteTrial = null,
+                onOpen = { name ->
+                    personalByName(name)?.let { personalSelected = it }
+                        ?: shownLearned.firstOrNull { it.name == name }?.let {
+                            selected = SkillEntry(it.name, it.description, enabled = true, pendingReview = it.trial)
+                        }
+                },
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Add skill", { showAddSheet = true }, large = false)
