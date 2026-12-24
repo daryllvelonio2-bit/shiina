@@ -110,6 +110,14 @@ class ChatRunSpec(
      * and the same unlock producer the direct runner gets.
      */
     val channelPeer: com.example.shiina.core.run.ChannelPeer? = null,
+    /**
+     * IMP-182: asks producer for channel-origin runs (a core
+     * ChannelInteraction over the origin channel's outbox), or null for
+     * local runs. Travels with the spec so the service-claimed runner
+     * publishes Needs-You asks (Allow/Refuse buttons) to the origin
+     * channel exactly like the direct runner.
+     */
+    val channelInteraction: com.example.shiina.core.run.Interaction? = null,
     /** P32: per-channel unlock verdict producer (see ChatLoopRunner.channelUnlock). */
     val channelUnlock: (String) -> ((com.example.shiina.core.run.ChannelPeer) -> Boolean)? = { null },
     /** P32: fired when this run's gate performed a real task-driven unlock, so the
@@ -135,6 +143,16 @@ class ChatRunSpec(
     /** Completed exactly once by [markClaimed]; ChatState's watchdog falls back while this stays incomplete. */
     val claimed = CompletableDeferred<ChatLoopRunner>()
 
+    /**
+     * IMP-134: monotonic run token minted by [PendingChatRuns.register]
+     * (0 = never registered). A late service begin checks the token
+     * against the withdrawn-tombstone set before building or claiming a
+     * runner, so a goal whose claim the watchdog gave up on (and the
+     * direct runner already owns) is never executed a second time.
+     */
+    @Volatile var runToken: Long = 0L
+        internal set
+
     fun markClaimed(runner: ChatLoopRunner) {
         if (claimed.complete(runner)) onRunnerCreated(runner)
     }
@@ -159,7 +177,14 @@ object PendingChatRuns {
     // refused by the caller checking [isWithdrawn].
     private val withdrawn = mutableSetOf<ChatRunSpec>()
 
+    // IMP-134: monotonic run token minted at register. The token travels
+    // with the spec so a claim can tell "this send, still live" from a
+    // withdrawn tombstone even after the deque entry is long gone; tokens
+    // are never reused within a process.
+    @Volatile private var nextRunToken: Long = 0L
+
     fun register(spec: ChatRunSpec) {
+        spec.runToken = ++nextRunToken
         synchronized(lock) {
             byConversation.getOrPut(spec.conversationId) { ArrayDeque() }.addLast(spec)
         }
@@ -176,6 +201,14 @@ object PendingChatRuns {
 
     /** IMP-134: true once [spec] was withdrawn (watchdog gave up claiming it). */
     fun isWithdrawn(spec: ChatRunSpec): Boolean = synchronized(lock) { spec in withdrawn }
+
+    /**
+     * IMP-134: true when [spec]'s token was withdrawn — the checked form of
+     * the tombstone a late begin consults before it builds a runner, so a
+     * goal the watchdog already handed to the direct runner never runs twice.
+     */
+    fun isWithdrawnToken(spec: ChatRunSpec): Boolean =
+        spec.runToken != 0L && synchronized(lock) { spec in withdrawn }
 
     fun claim(conversationId: String, goal: String? = null): ChatRunSpec? {
         synchronized(lock) {
