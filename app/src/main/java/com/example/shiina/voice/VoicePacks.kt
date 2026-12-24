@@ -2,8 +2,12 @@ package com.example.shiina.voice
 
 import android.content.Context
 import android.os.StatFs
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.settings.AppFacts
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -20,7 +25,11 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,9 +39,14 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 /** One downloadable file of a [PackCatalogEntry] (P152 multi-file packs). */
-data class PackFile(val url: String, val fileName: String)
+data class PackFile(val url: String, val fileName: String, val sizeBytes: Long)
 
-data class PackCatalogEntry(val id: String, val title: String, val detail: String, val files: List<PackFile>)
+/**
+ * [sizeBytes] is the pack total (sum of [files]) shown in the catalog so the
+ * user sees the download cost before tapping Download; 0 = unknown. Values
+ * were HEAD-verified against the pinned Hugging Face revisions below.
+ */
+data class PackCatalogEntry(val id: String, val title: String, val detail: String, val files: List<PackFile>, val sizeBytes: Long = 0L)
 
 /**
  * Downloadable sherpa-onnx packs (P152). Entries mirror Shiina's bundled
@@ -49,13 +63,14 @@ object VoicePackCatalog {
             listOf(
                 PackFile(
                     "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx",
-                    "model.int8.onnx",
+                    "model.int8.onnx", 239233841L,
                 ),
                 PackFile(
                     "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt",
-                    "tokens.txt",
+                    "tokens.txt", 315894L,
                 ),
             ),
+            sizeBytes = 239549735L,
         ),
         PackCatalogEntry(
             "whisper-base-int8", "Whisper base (int8)",
@@ -63,17 +78,18 @@ object VoicePackCatalog {
             listOf(
                 PackFile(
                     "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-encoder.int8.onnx",
-                    "base-encoder.int8.onnx",
+                    "base-encoder.int8.onnx", 29120534L,
                 ),
                 PackFile(
                     "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-decoder.int8.onnx",
-                    "base-decoder.int8.onnx",
+                    "base-decoder.int8.onnx", 130672026L,
                 ),
                 PackFile(
                     "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-tokens.txt",
-                    "base-tokens.txt",
+                    "base-tokens.txt", 816730L,
                 ),
             ),
+            sizeBytes = 160609290L,
         ),
     )
 }
@@ -236,19 +252,32 @@ object VoicePacksStore {
         return ok && !Files.exists(path, LinkOption.NOFOLLOW_LINKS)
     }
 
-    /** Fresh empty staging directory for one download ([tag] sanitised). */
+    /**
+     * Staging directory for one download ([tag] sanitised). IMP-091 resume:
+     * an existing directory is kept (with its `.part` partials) so a retry
+     * after Cancel/failure resumes instead of restarting from zero; a fresh
+     * pack name simply has nothing there yet.
+     */
     private fun stagingDir(context: Context, tag: String): File {
-        val rootDir = root(context)
-        val dir = File(File(rootDir, STAGING_DIR), safeChildName(tag, "download"))
-        deleteTreeInside(rootDir, dir)
+        val dir = File(File(root(context), STAGING_DIR), safeChildName(tag, "download"))
         dir.mkdirs()
         return dir
     }
 
-    /** Drop a failed staging directory; called on every download failure path. */
+    /** Drop a staging tree; called when a pack is replaced/committed or a download is invalid. */
     private fun abandonStaging(context: Context, staging: File) {
         runCatching { deleteTreeInside(root(context), staging) }
         runCatching { staging.parentFile?.delete() } // only succeeds when now empty
+    }
+
+    /** Downloaded bytes per catalog file, for live progress + the resume label. */
+    internal fun stagedBytes(context: Context, entry: PackCatalogEntry): Long {
+        val dir = File(File(root(context), STAGING_DIR), safeChildName("download-${entry.id}", "download"))
+        return entry.files.sumOf { file ->
+            val done = File(dir, safeChildName(file.fileName, "model.bin"))
+            val part = File(dir, safeChildName(file.fileName, "model.bin") + ".part")
+            maxOf(if (done.isFile) done.length() else 0L, if (part.isFile) part.length() else 0L)
+        }
     }
 
     /** Replace [targetName] with the staged tree by rename (same filesystem: the packs root). */
@@ -270,40 +299,102 @@ object VoicePacksStore {
 
     /**
      * Download [entry] into its pack dir, streaming to staging first; returns
-     * the pack. Any failure (HTTP error, short/empty body, no free space,
-     * killed stream) abandons staging and leaves a previously downloaded pack
-     * of the same id untouched — never a half-written pack in [scan].
+     * the pack. IMP-091: [onProgress] streams (bytesSoFar, totalBytes) for the
+     * live MB/% line; each file writes to `<name>.part` and is renamed into
+     * place only when complete, so Cancel/failure keeps the `.part` for a
+     * Range-resumed retry (HTTP 206 appends; a 200 restarts that file, a 416
+     * means the `.part` is already complete). Failures still never touch a
+     * previously downloaded pack of the same id and never leave a
+     * half-written pack in [scan] — only the resumable staging tree remains.
+     * Cancellation is cooperative between chunks (plus [ensureActive] at
+     * file boundaries) and rethrows as [CancellationException] so callers
+     * can tell Cancel apart from failure.
      */
-    fun downloadPack(context: Context, entry: PackCatalogEntry): File {
+    suspend fun downloadPack(
+        context: Context,
+        entry: PackCatalogEntry,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File {
         val staging = stagingDir(context, "download-${entry.id}")
-        try {
-            // Whole pack or nothing: every file lands in staging first, and
-            // any failure abandons the staging tree untouched (the previous
-            // pack of the same id stays exactly as it was).
-            for (file in entry.files) {
-                val http = (URL(file.url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
-                }
-                try {
-                    val code = http.responseCode
-                    if (code !in 200..299) error("Download failed (HTTP $code) for ${file.fileName}.")
-                    val length = http.contentLengthLong
-                    if (length > 0L) {
-                        val free = runCatching { StatFs(root(context).path).availableBytes }.getOrDefault(-1L)
-                        if (free >= 0L && length > free) error("Not enough free space for this pack ($length bytes needed for ${file.fileName}).")
-                    }
-                    val target = File(staging, safeChildName(file.fileName, "model.bin"))
-                    http.inputStream.use { input -> target.outputStream().use { out -> input.copyTo(out) } }
-                    if (!target.isFile || target.length() == 0L) error("Downloaded file ${file.fileName} is empty.")
-                } finally {
-                    http.disconnect()
-                }
+        val knownTotal = entry.sizeBytes.takeIf { it > 0L }
+            ?: entry.files.sumOf { it.sizeBytes }.takeIf { it > 0L }
+            ?: 0L
+        // Bytes of files fully landed in this run; per-file progress adds the
+        // current file's streamed/resumed offset on top. (The UI seeds its
+        // bar from stagedBytes() so a resume opens at the kept .part size.)
+        var completedBytes = 0L
+        for (file in entry.files) {
+            currentCoroutineContext().ensureActive()
+            val name = safeChildName(file.fileName, "model.bin")
+            val target = File(staging, name)
+            val part = File(staging, "$name.part")
+            // Already landed in an earlier attempt: count it and move on.
+            if (target.isFile && target.length() > 0L && (file.sizeBytes <= 0L || target.length() == file.sizeBytes)) {
+                completedBytes += target.length()
+                continue
             }
-            return commitStaging(context, staging, entry.id)
-        } catch (e: Exception) {
-            abandonStaging(context, staging)
-            throw e
+            var resumeFrom = if (part.isFile) part.length() else 0L
+            // A .part longer than the known file can only be corrupt (wrong
+            // revision): discard it rather than Range-requesting past EOF.
+            if (file.sizeBytes > 0L && resumeFrom > file.sizeBytes) {
+                runCatching { part.delete() }
+                resumeFrom = 0L
+            }
+            val http = (URL(file.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
+                if (resumeFrom > 0L) setRequestProperty("Range", "bytes=$resumeFrom-")
+            }
+            try {
+                val code = http.responseCode
+                if (code == 416 && resumeFrom > 0L && file.sizeBytes > 0L && resumeFrom == file.sizeBytes) {
+                    // Range already satisfied: the .part is the whole file.
+                    if (!part.renameTo(target)) error("Could not finish ${file.fileName}.")
+                    completedBytes += resumeFrom
+                    onProgress(completedBytes, knownTotal)
+                    continue
+                }
+                if (code !in 200..299) error("Download failed (HTTP $code) for ${file.fileName}.")
+                val append = resumeFrom > 0L && code == 206
+                // Remaining bytes of this file (206: Content-Length/Range
+                // remainder; 200 restart: full length) for the free-space check.
+                val remaining = http.contentLengthLong.takeIf { it > 0L } ?: 0L
+                if (remaining > 0L) {
+                    val free = runCatching { StatFs(root(context).path).availableBytes }.getOrDefault(-1L)
+                    if (free >= 0L && remaining > free) error("Not enough free space for this pack ($remaining bytes needed for ${file.fileName}).")
+                }
+                var fileBytes = if (append) resumeFrom else 0L
+                // Progress = bytes of files already finished in this run +
+                // this file's offset (resumed bytes included on a 206 append;
+                // a 200 restart recounts from 0 for this file). Files not yet
+                // started contribute nothing until streamed.
+                val beforeFile = completedBytes
+                var cancelled = false
+                http.inputStream.use { input ->
+                    part.outputStream(append).use { out ->
+                        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            fileBytes += n
+                            onProgress(beforeFile + fileBytes, knownTotal)
+                            if (!currentCoroutineContext().isActive) { cancelled = true; break }
+                        }
+                        out.flush()
+                    }
+                }
+                if (cancelled) throw CancellationException("cancelled")
+                if (!part.isFile || part.length() == 0L) error("Downloaded file ${file.fileName} is empty.")
+                if (file.sizeBytes > 0L && part.length() != file.sizeBytes) {
+                    error("Downloaded file ${file.fileName} is incomplete (${part.length()} of ${file.sizeBytes} bytes).")
+                }
+                if (!part.renameTo(target)) error("Could not finish ${file.fileName}.")
+                completedBytes += fileBytes
+            } finally {
+                http.disconnect()
+            }
         }
+        return commitStaging(context, staging, entry.id)
     }
 
     /**
@@ -340,6 +431,11 @@ fun VoicePacksRoot(onBack: () -> Unit) {
     // Whose download is running (catalog id), so the row reads "Downloading…"
     // without overloading [notice] (which also carries enable/delete results).
     var downloadingId by remember { mutableStateOf<String?>(null) }
+    // IMP-091: the running download's Job (Cancel cancels it), its live
+    // (downloaded, total) progress, and the pack awaiting Delete confirmation.
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var downloadProgress by remember { mutableStateOf<Pair<Long, Long>>(0L to 0L) }
+    var pendingDelete by remember { mutableStateOf<File?>(null) }
 
     PlainPage(title = "Voice packs", onBack = onBack) {
         val packs = remember(tick) { VoicePacksStore.scan(context) }
@@ -413,11 +509,7 @@ fun VoicePacksRoot(onBack: () -> Unit) {
                         showIcon = false,
                         danger = true,
                         chevron = false,
-                        onClick = {
-                            val removed = VoicePacksStore.delete(context, pack)
-                            notice = if (removed) "Deleted “${pack.name}”." else "Could not delete “${pack.name}”."
-                            tick++
-                        },
+                        onClick = { pendingDelete = pack },
                     )
                 }
             }
@@ -436,31 +528,110 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         GroupCard {
             VoicePackCatalog.ENTRIES.forEachIndexed { index, entry ->
                 val downloading = downloadingId == entry.id
-                ListRow(title = entry.title, subtitle = entry.detail, first = index == 0, showIcon = false,
+                val sizeLabel = entry.sizeBytes.takeIf { it > 0L }?.let { AppFacts.formatBytes(it) }
+                val subtitle = if (sizeLabel == null) entry.detail else "${entry.detail} · $sizeLabel"
+                ListRow(title = entry.title, subtitle = subtitle, first = index == 0, showIcon = false,
                     value = if (downloading) "Downloading\u2026" else "Download", chevron = false,
+                    enabled = downloadingId == null || downloading,
                     onClick = {
-                        if (downloading || downloadingId != null) {
-                            if (!downloading) notice = "A pack is already downloading. Wait for it to finish."
+                        if (downloading) return@ListRow
+                        if (downloadingId != null) {
+                            notice = "A pack is already downloading. Wait for it to finish."
                             return@ListRow
                         }
+                        // Resume label: a kept .part from Cancel/failure makes
+                        // this tap a resume, not a restart. Read straight off
+                        // disk (no remember — this is an event lambda, not a
+                        // composable call site).
+                        val resumed = VoicePacksStore.stagedBytes(context, entry)
                         downloadingId = entry.id
-                        notice = "Downloading ${entry.title}\u2026"
-                        scope.launch {
-                            try {
-                                val pack = withContext(Dispatchers.IO) { VoicePacksStore.downloadPack(context, entry) }
-                                notice = "Downloaded \u201c${pack.name}\u201d. Turn it on in On-device packs above to use it offline."
-                            } catch (e: Exception) {
-                                notice = "Download failed: ${e.message ?: e.javaClass.simpleName}"
-                            } finally {
-                                downloadingId = null
-                                tick++
-                            }
+                        downloadProgress = resumed to entry.sizeBytes
+                        notice = if (resumed > 0L) "Resuming ${entry.title}\u2026" else "Downloading ${entry.title}\u2026"
+                        downloadJob = scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    VoicePacksStore.downloadPack(context, entry) { done, total ->
+                                        downloadProgress = done to total
+                                    }
+                                }
+                            }.fold(
+                                onSuccess = { pack ->
+                                    notice = "Downloaded \u201c${pack.name}\u201d. Turn it on in On-device packs above to use it offline."
+                                },
+                                onFailure = { e ->
+                                    notice = if (e is CancellationException) {
+                                        "Download cancelled. Tap Download again to resume."
+                                    } else {
+                                        "Download failed: ${e.message ?: e.javaClass.simpleName}. Tap Download again to resume."
+                                    }
+                                },
+                            )
+                            downloadingId = null
+                            downloadJob = null
+                            tick++
                         }
                     })
+                if (downloading) {
+                    val (doneBytes, totalBytes) = downloadProgress
+                    if (totalBytes > 0L) {
+                        val pct = (doneBytes * 100L / totalBytes).coerceIn(0L, 100L)
+                        LinearProgressIndicator(
+                            progress = { (doneBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        )
+                        Text(
+                            "Downloading ${AppFacts.formatBytes(doneBytes)} of ${AppFacts.formatBytes(totalBytes)} ($pct%)",
+                            style = ShiinaType.Caption, color = c.ink3,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    } else {
+                        Text(
+                            if (doneBytes > 0L) "Downloading ${AppFacts.formatBytes(doneBytes)}\u2026" else "Downloading\u2026",
+                            style = ShiinaType.Caption, color = c.ink3,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
+                    ListRow(
+                        title = "Cancel download",
+                        subtitle = entry.title,
+                        first = false,
+                        showIcon = false,
+                        danger = true,
+                        chevron = false,
+                        onClick = { downloadJob?.cancel() },
+                    )
+                }
             }
         }
         // M21: the import-from-file entry point (SAF picker) and its copy-URL
         // counterpart are gone, exactly like upstream — the download list above
         // is the only way a pack arrives. Nothing else referenced either entry.
+    }
+
+    pendingDelete?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete \u201c${pack.name}\u201d?", style = ShiinaType.Title, color = c.ink) },
+            text = {
+                Text(
+                    "Delete files/voice-packs/${pack.name} and everything in it? This cannot be undone. Download it again any time from Download packs above.",
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) { VoicePacksStore.delete(context, pack) }
+                        notice = if (removed) "Deleted \u201c${pack.name}\u201d." else "Could not delete \u201c${pack.name}\u201d."
+                        tick++
+                    }
+                }) { Text("Delete", color = c.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel", color = c.ink) }
+            },
+            containerColor = c.surface,
+        )
     }
 }

@@ -11,6 +11,7 @@ import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.TtsEngine
+import com.example.shiina.tasks.PlanReadiness
 import java.io.File
 import java.util.Locale
 
@@ -110,6 +111,9 @@ data class SelfCheckRow(
  *    public live-engine state to read without constructing a
  *    `TextToSpeech`, so "engine ready" is UNKNOWN by design — this check
  *    never starts an engine just to claim readiness.
+ * 8. Exact alarms — `PlanReadiness.exactAlarmState` (API 31+ special access;
+ *    SKIPPED below API 31). Named IMP-094 rows (Notification listener,
+ *    Accessibility, Overlay, Battery, Exact alarms) carry a `fixIntent`.
  *
  * Nothing here touches the network, keys, or message contents.
  */
@@ -125,6 +129,7 @@ object SelfCheckRunner {
             runCatchingRow("Notification listener") { notificationListener(app) },
             runCatchingRow("Internal storage (filesDir)") { storage(app) },
             runCatchingRow("Text-to-speech engines") { tts(app) },
+            runCatchingRow("Exact alarms") { exactAlarms(app) },
         ) + deviceAccessRows(app) + listOf(runCatchingRow("Key injection (helper)") { keyInjection(app) })
     }
 
@@ -145,7 +150,10 @@ object SelfCheckRunner {
             KeyInjection.UNKNOWN -> SelfCheckStatus.SKIPPED
             else -> SelfCheckStatus.PARTIAL
         }
-        return SelfCheckRow(title = "Key injection (helper)", status = status, detail = detail)
+        // IMP-094: a PARTIAL refusal names the Developer-options vendor switch
+        // in [KeyInjection.diagnostics]; open Developer options as the fix.
+        val fix = fixFor(status, android.content.Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        return SelfCheckRow(title = "Key injection (helper)", status = status, detail = detail, fixIntent = fix)
     }
 
     /** One-line plain-text report for clipboard/GitHub issue bodies. Pure. */
@@ -207,6 +215,26 @@ object SelfCheckRunner {
      */
     const val ISSUE_NEW_URL = "https://github.com/daryllvelonio2-bit/shiina/issues/new"
 
+    /**
+     * IMP-094: a row shows its one-tap "Fix" action only when it FAILs or is
+     * PARTIAL and a fix intent was attached. PASS/SKIPPED/UNKNOWN rows never
+     * show it (UNKNOWN means the check could not tell; SKIPPED that it could
+     * not run). Pure, so the UI rule is JVM-tested without android types.
+     */
+    internal fun showsFix(status: SelfCheckStatus, hasFixIntent: Boolean): Boolean =
+        hasFixIntent && (status == SelfCheckStatus.FAIL || status == SelfCheckStatus.PARTIAL)
+
+    /** IMP-094: attach [candidate] only on FAIL/PARTIAL rows; null renders no action. */
+    internal fun fixFor(status: SelfCheckStatus, candidate: android.content.Intent?): android.content.Intent? =
+        if (status == SelfCheckStatus.FAIL || status == SelfCheckStatus.PARTIAL) candidate else null
+
+    /** IMP-094: exact-alarm row verdict from [PlanReadiness] state (API 31+ grant; below that, SKIPPED). */
+    internal fun exactAlarmStatus(supported: Boolean, exact: Boolean): SelfCheckStatus = when {
+        !supported -> SelfCheckStatus.SKIPPED
+        exact -> SelfCheckStatus.PASS
+        else -> SelfCheckStatus.FAIL
+    }
+
     // --- individual checks (each returns its row from a real call) ----------
 
     private fun appVersion(context: Context): SelfCheckRow {
@@ -251,11 +279,15 @@ object SelfCheckRunner {
         val listed = ComponentList.isPackageListed(raw, context.packageName)
         val viaApi = DeviceAccess.notificationAccessEnabled(context)
         val enabled = listed || viaApi
+        val status = if (enabled) SelfCheckStatus.PASS else SelfCheckStatus.FAIL
         return SelfCheckRow(
             title = "Notification listener",
-            status = if (enabled) SelfCheckStatus.PASS else SelfCheckStatus.FAIL,
+            status = status,
             detail = "Settings.Secure enabled_notification_listeners lists this package: $listed; " +
                 "DeviceAccess.notificationAccessEnabled: $viaApi",
+            // IMP-094: the failed standalone row is the documented test path —
+            // open Notification access settings; ON_RESUME re-runs to Pass.
+            fixIntent = fixFor(status, DeviceAccess.notificationAccessSettingsIntent()),
         )
     }
 
@@ -289,6 +321,31 @@ object SelfCheckRunner {
             detail = "PackageManager found ${engines.size} engine(s) ${engines.joinToString()}" +
                 "; persisted choice=${chosen ?: "(system default)"}" +
                 "; live engine readiness: unknown (no public live-state API; none was started)",
+            // IMP-094: only offer Fix when a system activity answers the
+            // TTS-settings intent (no dead tap where none exists).
+            fixIntent = fixFor(status, TtsEngine.settingsIntent().takeIf { TtsEngine.canOpenSettings(context) }),
+        )
+    }
+
+    /**
+     * IMP-094 — exact alarms (API 31+ special access): real state from
+     * [PlanReadiness.exactAlarmState] (`AlarmManager.canScheduleExactAlarms`);
+     * below API 31 the grant does not exist, so SKIPPED. A FAIL row's Fix
+     * opens the system's per-app exact-alarm page.
+     */
+    private fun exactAlarms(context: Context): SelfCheckRow {
+        val state = PlanReadiness.exactAlarmState(context)
+        val status = exactAlarmStatus(state.supported, state.exact)
+        val detail = if (!state.supported) {
+            "Exact-alarm special access starts at API 31; this device is API ${android.os.Build.VERSION.SDK_INT}"
+        } else {
+            "AlarmManager.canScheduleExactAlarms: ${state.exact}"
+        }
+        return SelfCheckRow(
+            title = "Exact alarms",
+            status = status,
+            detail = detail,
+            fixIntent = fixFor(status, PlanReadiness.exactAlarmSettingsIntent(context)),
         )
     }
 
@@ -306,11 +363,7 @@ object SelfCheckRunner {
             }
             // IMP-094: attach the one-tap fix (the same system-settings intent
             // the Permissions page opens) so FAIL/PARTIAL rows are actionable.
-            val fix = if (status == SelfCheckStatus.FAIL || status == SelfCheckStatus.PARTIAL) {
-                row.settingsIntent
-            } else {
-                null
-            }
+            val fix = fixFor(status, row.settingsIntent)
             SelfCheckRow(title = row.label, status = status, detail = detail, fixIntent = fix)
         }
 

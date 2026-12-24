@@ -45,6 +45,14 @@ data class VoiceUiState(
 /**
  * Real speech-to-text over [android.speech.SpeechRecognizer] (P151/A20).
  *
+ * This controller is the System backend of the unified speech-input
+ * router (IMP-090): Chat, Capsule, and Voice Call reach it only through
+ * `VoiceSource.session(...)`, which dispatches on
+ * `VoicePrefs.getSpeechInputChoice` — Off (no session), System (this
+ * controller), `pack:<name>` (offline Sherpa pack), or `stt:<id>`
+ * (vendor session). Direct [start] calls bypass that choice, so hosts
+ * must not call this controller directly for user dictation.
+ *
  * One recognizer is created lazily on first use and reused; [start] begins a
  * listening session, [stop] ends it keeping the last final transcript in
  * [state] so the caller decides what to do with it (put it in the draft, or
@@ -201,6 +209,16 @@ class VoiceInputController(private val context: Context) {
         listening = false
         runCatching { rec.stopListening() }
         _state.update { s -> s.copy(listening = false, partialText = "", amplitude = 0f) }
+    }
+
+    /**
+     * IMP-090: publish a routed-session error (pack/vendor backend) into
+     * [state] so hosts that only watch the system controller's flow still
+     * show the failure instead of spinning silently. Does not touch any
+     * live recognizer session.
+     */
+    fun publishRouterError(message: String) {
+        _state.update { it.copy(listening = false, amplitude = 0f, partialText = "", error = message) }
     }
 
     /** Cancel and discard: recognizer cancelled, transcript cleared. */

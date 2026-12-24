@@ -198,10 +198,14 @@ object VoiceCallStore {
 
 /**
  * In-app voice conversation (P159/#37): push-to-talk ball + one status
- * line over the real [VoiceInputController], RECORD_AUDIO permission
- * launcher, live partial/final text, and the assistant turn ONLY via
- * [VoiceCallHost.respondAsync]. With no host connected the status line
- * says so and records the user's words only.
+ * line. IMP-090: listening goes through the unified `VoiceSource` router
+ * (`getSpeechInputChoice`: Off / System / `pack:<name>` / `stt:<id>`):
+ * hold-to-talk and the non-pack hands-free path start a routed
+ * [VoiceSource.Session] whose final text settles the turn; the System
+ * recognizer underneath still drives live partials. The call keeps its
+ * RECORD_AUDIO permission launcher, live partial/final text, and the
+ * assistant turn ONLY via [VoiceCallHost.respondAsync]. With no host
+ * connected the status line says so and records the user's words only.
  *
  * IMP-177 hands-free + IMP-178 duplex: when "Hands-free" is on, a
  * [StreamingVadCapture] (Silero when a model file exists, RMS energy
@@ -249,6 +253,10 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     val routerState by VoiceCallAudioRouter.state.collectAsState()
     val speaking by readAloud.speaking.collectAsState()
     val scope = rememberCoroutineScope()
+    // IMP-090: live routed hold-to-talk session (pack/vendor included);
+    // its final/error callbacks settle the turn directly.
+    var routedSession by remember { mutableStateOf<VoiceSource.Session?>(null) }
+    var routedPartial by remember { mutableStateOf("") }
     // IMP-178: the call speaks its replies even when the chat-wide
     // "Read every answer aloud" preference is off — the user is in a
     // spoken call. Restored on dispose so chat read-aloud keeps its gate.
@@ -259,6 +267,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     }
     DisposableEffect(controller, readAloud, vadCapture) {
         onDispose {
+            runCatching { routedSession?.cancel() }
             controller.destroy()
             readAloud.stop()
             vadCapture.close()
@@ -280,14 +289,20 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     // keeps later deltas/settled replies silent until it is turned off.
     var muted by remember { mutableStateOf(false) }
     var routeLabel by remember { mutableStateOf<String?>(null) }
-    // IMP-177: with an enabled offline voice pack the streaming VAD capture
+    // IMP-177: with a selected offline voice pack the streaming VAD capture
     // (Silero when a model file exists, energy detection otherwise) endpoints
     // speech and the pack transcribes the utterance. Without a pack the
-    // system recognizer listens continuously (its own endpointing) and VAD
+    // routed recognizer listens continuously (its own endpointing) and VAD
     // capture stays off so only one component owns the microphone.
+    // IMP-090: "selected" follows the Speech input choice (`pack:<name>`);
+    // the enabled-pack marker is only the fallback when the choice names
+    // no pack (same rule as Chat hands-free).
     val packEnabled = remember(appContext, handsFree) {
-        runCatching { VoicePacksStore.enabledPackName(appContext) }.getOrNull() != null
+        VoicePrefs.speechInputPack(appContext) != null ||
+            runCatching { VoicePacksStore.enabledPackName(appContext) }.getOrNull() != null
     }
+    // IMP-090: Speech input Off — the ball must not start anything.
+    val micDisabled = VoiceSource.isMicDisabled(appContext)
     // Turn epoch: a barge-in bumps it so an in-flight streaming reply stops
     // speaking instead of resuming with the next delta.
     var turnEpoch by remember { mutableStateOf(0) }
@@ -298,10 +313,19 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             appContext,
             order = VoiceCallAudioRouter.resolveOrder(VoicePrefs.getCallRoute(appContext)),
         )?.label ?: VoiceCallAudioRouter.state.value.routeNote
+        if (micDisabled) {
+            vadCapture.stop()
+            runCatching { routedSession?.cancel() }
+            routedSession = null
+            statusLine = "Voice input is off — pick a speech engine in Speech input to talk."
+            return
+        }
         if (!packEnabled) {
             vadCapture.stop()
-            statusLine = "Hands-free on (system recognizer) — just talk; pause to end a turn, talk over me to interrupt."
-            if (!controller.needsPermission() && !controller.state.value.listening) controller.start()
+            statusLine = "Hands-free on — just talk; pause to end a turn, talk over me to interrupt."
+            if (!controller.needsPermission() && !controller.state.value.listening) {
+                startRoutedHandsFree()
+            }
             return
         }
         val availability = SileroVadLocator.availability(appContext)
@@ -317,7 +341,80 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     fun stopHandsFree() {
         vadCapture.stop()
         controller.cancel()
+        runCatching { routedSession?.cancel() }
+        routedSession = null
+        routedPartial = ""
         readAloud.stop()
+    }
+
+    // IMP-090: one routed session start for non-pack hands-free listening.
+    // System settles via the voiceState effect below; vendor finals arrive
+    // on onFinal and errors publish into the controller error state.
+    fun startRoutedHandsFree() {
+        routedPartial = ""
+        runCatching { routedSession?.cancel() }
+        val session = VoiceSource.session(
+            appContext, controller,
+            onFinal = { heard ->
+                val trimmed = heard.trim()
+                if (trimmed.isNotBlank()) {
+                    val epoch = turnEpoch
+                    scope.launch {
+                        settleTurn(
+                            appContext, host, readAloud, trimmed,
+                            { assistantLine = it }, { statusLine = it },
+                            { records = VoiceCallStore.load(appContext) },
+                            isCurrent = { turnEpoch == epoch },
+                            muted = { muted },
+                        )
+                        // Vendor finals do not move voiceState, so the restart
+                        // effect below never re-fires for this backend: relaunch
+                        // listening hands-free here (once per settled turn).
+                        if (handsFree && !micDisabled) startRoutedHandsFree()
+                    }
+                }
+            },
+            onError = { error ->
+                controller.publishRouterError(error.message ?: "Listening failed.")
+            },
+            onPartial = { routedPartial = it },
+        )
+        routedSession = session
+        runCatching { session.start() }
+    }
+
+    // IMP-090: routed hold-to-talk start (ball press). Off never reaches
+    // here (the ball is disabled); System keeps live partials via the
+    // controller flow, pack/vendor settle via onFinal/onError above.
+    fun startRoutedHold() {
+        routedPartial = ""
+        runCatching { routedSession?.cancel() }
+        val session = VoiceSource.session(
+            appContext, controller,
+            onFinal = { heard ->
+                val trimmed = heard.trim()
+                if (trimmed.isNotBlank()) {
+                    val epoch = turnEpoch
+                    scope.launch {
+                        settleTurn(
+                            appContext, host, readAloud, trimmed,
+                            { assistantLine = it }, { statusLine = it },
+                            { records = VoiceCallStore.load(appContext) },
+                            isCurrent = { turnEpoch == epoch },
+                            muted = { muted },
+                        )
+                    }
+                }
+            },
+            onError = { error ->
+                controller.publishRouterError(error.message ?: "Listening failed.")
+            },
+            onPartial = { routedPartial = it },
+        )
+        routedSession = session
+        if (runCatching { session.start() }.isFailure) {
+            routedSession = null
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -330,7 +427,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             } else {
                 statusLine = "Microphone on. Hold the ball and talk."
                 pressing = true
-                controller.start()
+                startRoutedHold()
             }
         } else {
             statusLine = "Microphone permission denied — voice calls need it to listen."
@@ -394,10 +491,14 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
         lastVadSeq = vadState.utteranceSeq
         val pcm = vadCapture.utterancePcm
         if (pcm.isEmpty()) return@LaunchedEffect
-        // Utterance complete: transcribe through the enabled offline pack
-        // (this path only runs when a pack is enabled).
+        // Utterance complete: transcribe through the selected offline pack
+        // (this path only runs when a pack is enabled). IMP-090: never
+        // transcribe (or spend the model load) while Speech input is Off.
+        if (micDisabled) return@LaunchedEffect
         val text = withContext(Dispatchers.IO) {
-            runCatching { transcribeEnabledPack(appContext, pcm) }.getOrNull()
+            runCatching {
+                transcribePack(appContext, pcm, VoicePrefs.speechInputPack(appContext))
+            }.getOrNull()
         }
         if (!text.isNullOrBlank()) {
             val epoch = turnEpoch
@@ -437,8 +538,8 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             if (voiceState.listening) controller.cancel()
             return@LaunchedEffect
         }
-        if (!voiceState.listening && !controller.needsPermission()) {
-            controller.start()
+        if (!voiceState.listening && !controller.needsPermission() && !micDisabled) {
+            startRoutedHandsFree()
         }
     }
 
@@ -467,10 +568,12 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             VoiceCallBall(
-                listening = voiceState.listening || vadState.inSpeech,
+                listening = voiceState.listening || vadState.inSpeech || routedPartial.isNotBlank(),
                 amplitude = if (handsFree) vadState.level else voiceState.amplitude,
                 onPressStart = {
-                    if (handsFree) {
+                    if (micDisabled) {
+                        statusLine = "Voice input is off — pick a speech engine in Speech input to talk."
+                    } else if (handsFree) {
                         if (controller.needsPermission()) {
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
@@ -478,9 +581,15 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                         }
                     } else if (controller.needsPermission()) {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else { pressing = true; controller.start() }
+                    } else { pressing = true; startRoutedHold() }
                 },
-                onPressRelease = { if (!handsFree) { pressing = false; controller.stop() } },
+                onPressRelease = {
+                    if (!handsFree) {
+                        pressing = false
+                        runCatching { routedSession?.stop() }
+                        routedSession = null
+                    }
+                },
             )
             Spacer(Modifier.height(16.dp))
             // One status line (#37): live state first (error/listening/starting),
@@ -489,6 +598,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             // no-host note folds in only before a turn settles.
             Text(
                 when {
+                    micDisabled -> "Voice input is off — pick a speech engine in Speech input to talk."
                     voiceState.error != null -> voiceState.error!!
                     vadState.inSpeech -> "Listening… (hands-free)"
                     voiceState.listening -> "Listening…"
@@ -502,10 +612,11 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 style = if (voiceState.error != null) ShiinaType.Caption else ShiinaType.BodyStrong,
                 color = if (voiceState.error != null) c.bad else c.ink,
             )
-            if (voiceState.partialText.isNotBlank()) {
+            val shownPartial = voiceState.partialText.ifBlank { routedPartial }
+            if (shownPartial.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    voiceState.partialText,
+                    shownPartial,
                     style = ShiinaType.Body,
                     color = c.ink2,
                     modifier = Modifier

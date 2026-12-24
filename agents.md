@@ -180,6 +180,23 @@ and are superseded where they conflict with those sources.
   subagent (in its task context, as the first instruction) to read
   `/home/janelle/Documents/GitHub/shiina/agents.md` and follow all rules in it
   before inspecting or changing any code.
+- **Mark every to-do an agent is currently targeting (hard rule).** Before
+  any agent or subagent starts work on a to-do item in `to-do.md`, it must
+  claim the item in that file: change its checkbox `- [ ]` to `- [~]` and
+  append a `targeted` tag with the owner and start time, e.g.
+  `- [~] **IMP-095** targeted by <agent/session id> <YYYY-MM-DD HH:MM> — …`.
+  - `[~]` alone means "someone is working on this now" — never start on a
+    `[~]` item, never overwrite another agent's tag, and never reset it.
+    If the item looks stale (claimed only by a dead session, no diff after
+    a long wait), report it to the user instead of taking over silently.
+  - When the work lands (diff made, CI/device verification still pending),
+    keep `[~]` and append the existing `Fixed …` / `Landed …` note; only
+    flip to `- [x]` when the item's own Test line passes per §3.
+  - When an item is abandoned, revert `[~]` to `- [ ]` and remove the tag.
+  - Claims are first-come-first-served: `git status`/`git diff` first, and
+    if the file is already dirty for that item, treat it as claimed.
+  - Every subagent prompt must include the claim line for its item (see
+    the subagent rule above) so the claim lands before editing starts.
 - **Finish every to-do task before testing.** Implement all pending items in
   the to-do list/TODO state first; only once all implementation items are
   done and CI is green, run the full test pass (unit + device/a11y/E2E as

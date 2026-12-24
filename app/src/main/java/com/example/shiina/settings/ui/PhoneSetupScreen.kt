@@ -270,7 +270,7 @@ fun PhoneSetupScreen(
             else { confirmed = confirmed + step; revisit = null }
         },
         onSubmit = { code, port -> pairing.submit(code, port) },
-        onAppInfo = { onOpenSettingsPage(DeveloperSettings.aboutPhone().first()) },
+        onAppInfo = { onOpenSettingsPage(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) },
         onSkipAccessibility = { accessibilityConfirmationPending = false; accessibilitySkipped = true; revisit = null },
         onRevisit = { step -> revisit = step },
         onConnectPort = { port ->

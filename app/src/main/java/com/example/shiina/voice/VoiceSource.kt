@@ -8,14 +8,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * STT selection routing (Shiina parity with Mika `VoiceSource`): one seam
- * resolves the persisted speech-input choice to a session start/stop pair
- * for both the composer and the capsule.
+ * STT selection routing — the unified `SpeechInputRouter` (IMP-090): one
+ * seam resolves the persisted speech-input choice
+ * ([VoicePrefs.getSpeechInputChoice]) to a session start/stop pair shared
+ * by Chat (hold-to-talk + hands-free), the Capsule, and Voice Call.
  *
- * - `off` → no session (mic disabled surfaces show nothing).
+ * - `off` → no session ([UnavailableSession]): hosts must show the mic
+ *   disabled/off instead of starting anything.
  * - `system` (default) → the phone recognizer ([VoiceInputController]).
- * - `pack:<name>` → offline pack: record PCM via [VendorMicRecorder],
- *   transcribe on release through `transcribeEnabledPack`.
+ * - `pack:<name>` → the selected offline pack ([SherpaOfflineStt] via
+ *   `SherpaModelCache`): record PCM via [VendorMicRecorder], transcribe
+ *   on release. The pack named by the choice wins; the legacy enabled-pack
+ *   marker is only a fallback when the choice names no pack.
  * - `stt:<id>` → live vendor session ([vendorSttSession]).
  * Unknown/corrupt choices fall back to system — never a dead mic.
  *
@@ -80,6 +84,8 @@ object VoiceSource {
 
     private class PackSession(
         private val context: Context,
+        /** Pack folder named by the speech-input choice (`pack:<name>`), if any. */
+        private val packName: String? = null,
         private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         private val onFinal: (String) -> Unit,
         private val onError: (Throwable) -> Unit,
@@ -108,8 +114,17 @@ object VoiceSource {
             recorder.stop()
             val pcm = synchronized(buffer) { buffer.toShortArray() }
             scope.launch {
-                runCatching { transcribeEnabledPack(context, pcm) }
-                    .onSuccess(onFinal).onFailure(onError)
+                runCatching { transcribePack(context, pcm, packName) }
+                    .fold(
+                        onSuccess = { text ->
+                            if (text.isBlank()) {
+                                onError(IllegalStateException("No speech heard. Hold the mic and talk."))
+                            } else {
+                                onFinal(text.trim())
+                            }
+                        },
+                        onFailure = onError,
+                    )
             }
         }
 
@@ -126,6 +141,33 @@ object VoiceSource {
         override fun start() = session.start()
         override fun stop() = session.release()
         override fun cancel() = session.cancel()
+    }
+
+    /**
+     * IMP-090: true when the persisted speech-input choice is Off — hosts
+     * disable the mic (and never start a session) instead of silently
+     * recording nothing. Read fresh from prefs on every call so flipping
+     * the choice in Speech input applies without recreating the host.
+     */
+    fun isMicDisabled(context: Context): Boolean =
+        VoicePrefs.getSpeechInputChoice(context) == VoicePrefs.SPEECH_INPUT_OFF
+
+    /**
+     * IMP-090: the pure dispatch decision behind [session] — which backend
+     * a persisted choice resolves to. Kept Android-free (choice string in,
+     * backend enum out) so the routing table is unit-testable on the JVM:
+     * `off` → [Backend.OFF], `pack:<name>` → [Backend.PACK], `stt:<id>` →
+     * [Backend.VENDOR], anything else (incl. blank/corrupt) → [Backend.SYSTEM].
+     */
+    enum class Backend { OFF, SYSTEM, PACK, VENDOR }
+
+    fun backendFor(choice: String): Backend = when {
+        choice == VoicePrefs.SPEECH_INPUT_OFF -> Backend.OFF
+        choice.startsWith(VoicePrefs.SPEECH_INPUT_PACK_PREFIX) &&
+            choice.removePrefix(VoicePrefs.SPEECH_INPUT_PACK_PREFIX).isNotBlank() -> Backend.PACK
+        choice.startsWith(VoicePrefs.SPEECH_INPUT_SERVICE_PREFIX) &&
+            choice.removePrefix(VoicePrefs.SPEECH_INPUT_SERVICE_PREFIX).isNotBlank() -> Backend.VENDOR
+        else -> Backend.SYSTEM
     }
 
     /** Resolve the persisted choice to a session. [system] is the caller's
@@ -145,6 +187,7 @@ object VoiceSource {
                 var packSession: FallbackVendorSession? = null
                 val pack = PackSession(
                     context,
+                    VoicePrefs.speechInputPack(context),
                     onFinal = { text -> packSession?.onSuccess(); onFinal(text) },
                     onError = { error -> packSession?.onFailure(error) },
                 )
@@ -171,3 +214,23 @@ object VoiceSource {
         }
     }
 }
+
+/**
+ * IMP-090: transcribe [pcm] with the speech-input pack selected by the
+ * user. The pack named by the persisted `pack:<name>` choice wins; when
+ * the choice names none (or that pack is gone), fall back to the legacy
+ * enabled-pack marker — the same enable marker Speech input keeps in
+ * step when a pack is picked. Always the warm-cached
+ * [SherpaModelCache] recognizer, never a per-utterance reload.
+ */
+internal suspend fun transcribePack(context: Context, pcm: ShortArray, packName: String?): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val name = packName?.takeIf { it.isNotBlank() }
+            ?: VoicePacksStore.enabledPackName(context)
+            ?: error("No on-device voice pack is selected - pick one in Speech input first.")
+        val packDir = java.io.File(VoicePacksStore.root(context), name)
+        SherpaModelCache.get(packDir).transcribe(pcm)
+    }
+
+/** IMP-090: the unified speech-input router is [VoiceSource] (see its KDoc). */
+typealias SpeechInputRouter = VoiceSource

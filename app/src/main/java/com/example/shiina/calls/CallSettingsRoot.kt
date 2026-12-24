@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.telecom.TelecomManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -29,6 +31,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import com.example.shiina.permissions2.PermissionIntents
+import com.example.shiina.setup.AccessRequestHistory
+import com.example.shiina.setup.openSettingsPage
+import com.example.shiina.setup.unwrapActivity
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -149,6 +156,25 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
     var tick by remember { mutableStateOf(0) }
+    // IMP-093: tapping a missing-permission row fires its runtime prompt;
+    // a permanently denied permission (asked before, no rationale left)
+    // opens App settings instead, where the grant can still be flipped.
+    // Row states are re-read on result and on ON_RESUME below.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { tick++ }
+    fun requestOrOpenSettings(permission: String) {
+        val activity = context.unwrapActivity()
+        val permanentlyDenied = activity != null &&
+            permission in AccessRequestHistory.requested(context) &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+        if (permanentlyDenied) {
+            openSettingsPage(context, PermissionIntents.appDetails(context))
+        } else {
+            AccessRequestHistory.record(context, listOf(permission))
+            permissionLauncher.launch(permission)
+        }
+    }
     // IMP-093: refresh the checklist on resume (returning from the role dialog).
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -166,10 +192,10 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
     GroupCard(note = checklist.firstBlocker?.let { "Still needed: $it" }
         ?: "Ready — Shiina is the default phone app with the permissions a call needs.") {
         ChecklistRow("Default phone app", if (checklist.isDefaultDialer) "Shiina is the default dialer." else "Not default dialer — incoming interception and auto-answer cannot run.", checklist.isDefaultDialer, first = true)
-        ChecklistRow("Answer calls permission", if (checklist.hasAnswerPhoneCalls) "ANSWER_PHONE_CALLS granted." else "permission_missing: ANSWER_PHONE_CALLS", checklist.hasAnswerPhoneCalls)
-        ChecklistRow("Phone state permission", if (checklist.hasReadPhoneState) "READ_PHONE_STATE granted." else "permission_missing: READ_PHONE_STATE", checklist.hasReadPhoneState)
-        ChecklistRow("Call permission", if (checklist.hasCallPhone) "CALL_PHONE granted." else "permission_missing: CALL_PHONE", checklist.hasCallPhone)
-        ChecklistRow("Microphone permission", if (checklist.hasRecordAudio) "RECORD_AUDIO granted." else "permission_missing: RECORD_AUDIO", checklist.hasRecordAudio)
+        ChecklistRow("Answer calls permission", if (checklist.hasAnswerPhoneCalls) "ANSWER_PHONE_CALLS granted." else "permission_missing: ANSWER_PHONE_CALLS", checklist.hasAnswerPhoneCalls, onClick = if (checklist.hasAnswerPhoneCalls) null else ({ requestOrOpenSettings(android.Manifest.permission.ANSWER_PHONE_CALLS) }))
+        ChecklistRow("Phone state permission", if (checklist.hasReadPhoneState) "READ_PHONE_STATE granted." else "permission_missing: READ_PHONE_STATE", checklist.hasReadPhoneState, onClick = if (checklist.hasReadPhoneState) null else ({ requestOrOpenSettings(android.Manifest.permission.READ_PHONE_STATE) }))
+        ChecklistRow("Call permission", if (checklist.hasCallPhone) "CALL_PHONE granted." else "permission_missing: CALL_PHONE", checklist.hasCallPhone, onClick = if (checklist.hasCallPhone) null else ({ requestOrOpenSettings(android.Manifest.permission.CALL_PHONE) }))
+        ChecklistRow("Microphone permission", if (checklist.hasRecordAudio) "RECORD_AUDIO granted." else "permission_missing: RECORD_AUDIO", checklist.hasRecordAudio, onClick = if (checklist.hasRecordAudio) null else ({ requestOrOpenSettings(android.Manifest.permission.RECORD_AUDIO) }))
         ChecklistRow(
             "In-call service",
             if (checklist.inCallServiceBound) "Bound — Telecom is delivering call events." else "Not bound. It binds only while Shiina is the default phone app (bound=$boundState).",
@@ -384,7 +410,7 @@ private fun HistorySection(onOpenHistory: (() -> Unit)?) {
 }
 
 @Composable
-private fun ChecklistRow(title: String, subtitle: String, ok: Boolean, first: Boolean = false) {
+private fun ChecklistRow(title: String, subtitle: String, ok: Boolean, first: Boolean = false, onClick: (() -> Unit)? = null) {
     ListRow(
         title = title,
         subtitle = subtitle,
@@ -392,7 +418,8 @@ private fun ChecklistRow(title: String, subtitle: String, ok: Boolean, first: Bo
         showIcon = false,
         value = if (ok) "OK" else "Missing",
         valueTone = if (ok) ValueTone.Ok else ValueTone.Bad,
-        chevron = false,
+        chevron = onClick != null,
+        onClick = onClick,
     )
 }
 

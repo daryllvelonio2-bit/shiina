@@ -129,6 +129,35 @@ class SelfCheckRunnerTest {
     }
 
     @Test
+    fun showsFixOnlyForFailOrPartialWithIntent() {
+        assertTrue(SelfCheckRunner.showsFix(SelfCheckStatus.FAIL, hasFixIntent = true))
+        assertTrue(SelfCheckRunner.showsFix(SelfCheckStatus.PARTIAL, hasFixIntent = true))
+        assertTrue(!SelfCheckRunner.showsFix(SelfCheckStatus.PASS, hasFixIntent = true))
+        assertTrue(!SelfCheckRunner.showsFix(SelfCheckStatus.FAIL, hasFixIntent = false))
+        assertTrue(!SelfCheckRunner.showsFix(SelfCheckStatus.PARTIAL, hasFixIntent = false))
+        assertTrue(!SelfCheckRunner.showsFix(SelfCheckStatus.UNKNOWN, hasFixIntent = true))
+        assertTrue(!SelfCheckRunner.showsFix(SelfCheckStatus.SKIPPED, hasFixIntent = true))
+    }
+
+    @Test
+    fun fixForDropsIntentOutsideFailPartial() {
+        // Intent instances are android stubs on the plain JVM, so pin the
+        // null-candidate path; a non-null candidate needs a device intent.
+        SelfCheckStatus.entries.forEach { status ->
+            assertEquals(null, SelfCheckRunner.fixFor(status, candidate = null))
+        }
+        assertEquals(null, SelfCheckRow("t", SelfCheckStatus.FAIL, "d").fixIntent)
+    }
+
+    @Test
+    fun exactAlarmStatusMapsSupportedAndGranted() {
+        assertEquals(SelfCheckStatus.SKIPPED, SelfCheckRunner.exactAlarmStatus(supported = false, exact = true))
+        assertEquals(SelfCheckStatus.SKIPPED, SelfCheckRunner.exactAlarmStatus(supported = false, exact = false))
+        assertEquals(SelfCheckStatus.PASS, SelfCheckRunner.exactAlarmStatus(supported = true, exact = true))
+        assertEquals(SelfCheckStatus.FAIL, SelfCheckRunner.exactAlarmStatus(supported = true, exact = false))
+    }
+
+    @Test
     fun statusEnumNamesAreStable() {
         assertEquals(
             listOf("PASS", "FAIL", "PARTIAL", "UNKNOWN", "SKIPPED"),

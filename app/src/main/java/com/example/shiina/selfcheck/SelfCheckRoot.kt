@@ -53,6 +53,9 @@ import com.example.shiina.ui.theme.ShiinaType
  *   report prefilled as the body) via ACTION_VIEW. A host may still
  *   supply [onReport] to intercept (e.g. in-app handling); it receives
  *   the same plain-text report Copy puts on the clipboard.
+ * - IMP-094: FAIL/PARTIAL rows with a fix intent show a "Fix" action (the
+ *   whole row taps through too) opening the relevant system page, and the
+ *   checks re-run on ON_RESUME so returning from that page flips the row.
  */
 @Composable
 fun SelfCheckRoot(
@@ -72,7 +75,11 @@ fun SelfCheckRoot(
     // system settings page.
     val accessRows = rememberAccessRows()
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, runId) {
+    // Keyed on the owner only (IMP-094): keying on runId would dispose and
+    // re-add the observer on every bump, and a RESUMED lifecycle replays
+    // ON_RESUME to a new observer — an endless re-run loop. Owner-only fires
+    // once on entry (like rememberAccessRows) and once per real resume.
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) runId++
         }
@@ -138,6 +145,8 @@ fun SelfCheckRoot(
                     SelfCheckStatus.UNKNOWN -> "Unknown" to ValueTone.Warn
                     SelfCheckStatus.SKIPPED -> "Skipped" to ValueTone.Plain
                 }
+                val fixIntent = row.fixIntent
+                val actionable = SelfCheckRunner.showsFix(row.status, fixIntent != null)
                 ListRow(
                     title = row.title,
                     subtitle = row.detail,
@@ -146,15 +155,22 @@ fun SelfCheckRoot(
                     chevron = false,
                     value = value,
                     valueTone = tone,
-                    // IMP-094: FAIL/PARTIAL rows carry a one-tap Fix action.
+                    // IMP-094: FAIL/PARTIAL rows are actionable — tapping the
+                    // row (or its Fix label) opens the fix page; ON_RESUME
+                    // above re-runs the checks on return.
+                    onClick = if (actionable) {
+                        { runCatching { context.startActivity(fixIntent) } }
+                    } else {
+                        null
+                    },
                     trailing = {
-                        if ((row.status == SelfCheckStatus.FAIL || row.status == SelfCheckStatus.PARTIAL) && row.fixIntent != null) {
+                        if (actionable) {
                             Text(
                                 "Fix",
                                 style = ShiinaType.Caption,
                                 color = c.accent,
                                 modifier = Modifier.clickable {
-                                    runCatching { context.startActivity(row.fixIntent) }
+                                    runCatching { context.startActivity(fixIntent) }
                                 }.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }

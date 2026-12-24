@@ -227,19 +227,27 @@ fun DockedComposer(
         }
     }
     // IMP-177: hands-free dictation in the composer. When an offline voice
-    // pack is enabled, the streaming VAD capture (Silero when a model file
+    // pack is selected, the streaming VAD capture (Silero when a model file
     // exists, honest energy detection otherwise) endpoints speech and the
     // pack transcribes it; without a pack the system recognizer listens
     // continuously and its endpointed finals land in the draft. Speech start
     // while TTS plays interrupts the reply (barge-in).
+    // IMP-090: "selected" is the Speech input choice (`pack:<name>`), not
+    // merely the legacy enabled-pack marker: hands-free now follows
+    // `getSpeechInputChoice` like hold-to-talk does, so Off/vendor/system
+    // choices are honoured here too (the marker is only the fallback when
+    // the choice names no pack).
     val handsFreePack = remember(context, state.handsFree) {
-        runCatching { com.example.shiina.voice.VoicePacksStore.enabledPackName(context) }.getOrNull()
+        com.example.shiina.voice.VoicePrefs.speechInputPack(context)
+            ?: runCatching { com.example.shiina.voice.VoicePacksStore.enabledPackName(context) }.getOrNull()
     }
     val handsFreeCapture = remember { com.example.shiina.voice.StreamingVadCapture() }
     val handsFreeState by handsFreeCapture.state.collectAsState()
     var handsFreeStatus by remember { mutableStateOf<String?>(null) }
     var handsFreeOwnsRecognizer by remember { mutableStateOf(false) }
     var handsFreeLastSeq by remember { mutableStateOf(-1) }
+    // IMP-090: last routed hands-free session (vendor restart-on-final handle).
+    var handsFreeSession by remember { mutableStateOf<com.example.shiina.voice.VoiceSource.Session?>(null) }
     DisposableEffect(handsFreeCapture) {
         onDispose { handsFreeCapture.close() }
     }
@@ -261,6 +269,16 @@ fun DockedComposer(
                 handsFreeOwnsRecognizer = false
             }
             handsFreeStatus = null
+            return@LaunchedEffect
+        }
+        if (com.example.shiina.voice.VoiceSource.isMicDisabled(context)) {
+            // IMP-090: Speech input Off — dictation stays off, honestly labelled.
+            handsFreeCapture.stop()
+            if (handsFreeOwnsRecognizer) {
+                voice.cancel()
+                handsFreeOwnsRecognizer = false
+            }
+            handsFreeStatus = "Voice input is off — pick a speech engine in Speech input to dictate."
             return@LaunchedEffect
         }
         if (voice.needsPermission()) {
@@ -295,13 +313,42 @@ fun DockedComposer(
         if (!state.handsFree || handsFreePack != null) return@LaunchedEffect
         if (voiceState.listening) return@LaunchedEffect
         if (voice.needsPermission()) return@LaunchedEffect
+        // IMP-090: start through the unified router, not the raw
+        // controller, so System/Vendor/Off choices are honoured here too.
+        // System keeps the live-final loop below; vendor finals append via
+        // onFinal; Off resolves to a no-op session (nothing starts).
+        if (com.example.shiina.voice.VoiceSource.isMicDisabled(context)) return@LaunchedEffect
         val text = voiceState.finalText.trim()
         if (text.isNotBlank()) {
             state.appendDictation(text)
             handsFreeStatus = "Heard: $text"
         }
         handsFreeOwnsRecognizer = true
-        voice.start()
+        // IMP-090: vendor finals do not move voiceState, so this effect
+        // would never re-fire for that backend. Keep a handle so a settled
+        // vendor final can relaunch listening once (System finals already
+        // restart via the voiceState keys above).
+        val session = com.example.shiina.voice.VoiceSource.session(
+            context, voice,
+            onFinal = { heard ->
+                val trimmed = heard.trim()
+                if (trimmed.isNotBlank()) {
+                    state.appendDictation(trimmed)
+                    handsFreeStatus = "Heard: $trimmed"
+                    val done = handsFreeSession
+                    if (done != null && state.handsFree &&
+                        !com.example.shiina.voice.VoiceSource.isMicDisabled(context)
+                    ) {
+                        runCatching { done.start() }
+                    }
+                }
+            },
+            onError = { e ->
+                handsFreeStatus = e.message ?: "Hands-free listening failed."
+            },
+        )
+        handsFreeSession = session
+        runCatching { session.start() }
     }
     LaunchedEffect(state.handsFree, handsFreePack, handsFreeState.inSpeech, handsFreeState.level) {
         if (!state.handsFree || handsFreePack == null) return@LaunchedEffect
@@ -320,7 +367,12 @@ fun DockedComposer(
         val pcm = handsFreeCapture.utterancePcm
         if (pcm.isEmpty()) return@LaunchedEffect
         val text = withContext(Dispatchers.IO) {
-            runCatching { com.example.shiina.voice.transcribeEnabledPack(context, pcm) }.getOrNull()
+            runCatching {
+                com.example.shiina.voice.transcribePack(
+                    context, pcm,
+                    com.example.shiina.voice.VoicePrefs.speechInputPack(context),
+                )
+            }.getOrNull()
         }?.trim()
         if (!text.isNullOrBlank()) {
             state.appendDictation(text)
@@ -1319,6 +1371,8 @@ private fun PlusButton(onClick: () -> Unit) {
  * - drag down: cancel — the heard words are dropped.
  * RECORD_AUDIO is asked through [onRequestMic] first; a denial just cancels
  * the hold (the controller surfaces the honest denied state).
+ * IMP-090: when Speech input is Off the mic is disabled outright (no
+ * session starts, icon dims) instead of the hold silently doing nothing.
  */
 @Composable
 private fun MicButton(
@@ -1337,11 +1391,16 @@ private fun MicButton(
     // settled final text on release (no partials in the card — honest).
     var routedFinal by remember { mutableStateOf("") }
     var routedSession: com.example.shiina.voice.VoiceSource.Session? by remember { mutableStateOf(null) }
+    // IMP-090: Speech input = Off disables the mic. Read fresh at
+    // composition (the choice is a prefs read; returning to chat after
+    // changing it in Speech input recomposes this button).
+    val micDisabled = com.example.shiina.voice.VoiceSource.isMicDisabled(context)
     Box(
         modifier = Modifier.size(40.dp).clip(CircleShape)
             .testTag("chat/mic")
-            .semantics { stateDescription = if (state.holding) "Hold to talk, listening — drag up to send, down to cancel" else "Hold to talk" }
-            .pointerInput(Unit) {
+            .semantics { stateDescription = when { micDisabled -> "Voice input is off"; state.holding -> "Hold to talk, listening — drag up to send, down to cancel"; else -> "Hold to talk" } }
+            .pointerInput(micDisabled) {
+                if (micDisabled) return@pointerInput
                 val sendThresholdPx = 80.dp.toPx()
                 var dragY = 0f
                 var started = false
@@ -1429,7 +1488,7 @@ dragY <= -sendThresholdPx && heard.isNotBlank() -> {
                 )
             },
         contentAlignment = Alignment.Center,
-    ) { Icon(ShiinaIcons.Waveform, contentDescription = "Hold to talk", tint = c.ink, modifier = Modifier.size(22.dp)) }
+    ) { Icon(ShiinaIcons.Waveform, contentDescription = if (micDisabled) "Voice input is off" else "Hold to talk", tint = if (micDisabled) c.ink3 else c.ink, modifier = Modifier.size(22.dp)) }
 }
 
 @Composable

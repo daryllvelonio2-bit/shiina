@@ -470,7 +470,7 @@ private fun CapsuleHoldToTalk(voice: CapsuleVoiceCallbacks, onTranscript: (Strin
                     var started = false
                     val editThresholdPx = 48.dp.toPx()
                     detectDragGesturesAfterLongPress(
-                        onDragStart = { dragY = 0f; started = true; voice.startListening() },
+                        onDragStart = { dragY = 0f; started = true; if (!voice.isDisabled()) voice.startListening() },
                         onDrag = { change, amount -> change.consume(); dragY += amount.y
                             dropTarget = when {
                                 dragY <= -editThresholdPx -> "Edit \u2014 release to keep as draft"
@@ -483,19 +483,20 @@ private fun CapsuleHoldToTalk(voice: CapsuleVoiceCallbacks, onTranscript: (Strin
                             // live partial already shown, never invented text.
                             val settled = voice.state.value.finalText.ifBlank { voice.state.value.partialText }.trim()
                             when {
-                                dragY >= editThresholdPx -> { voice.stopListening(); voice.controller.cancel() }
+                                dragY >= editThresholdPx -> { voice.cancelListening() }
                                 dragY <= -editThresholdPx -> { voice.stopListening(); if (settled.isNotEmpty()) { voice.onEdit(settled); onTranscript(settled) } }
                                 else -> { voice.stopListening(); if (settled.isNotEmpty()) { voice.onSend(settled); onTranscript(settled) } }
                             }
                             dropTarget = null; dragY = 0f; started = false
                         },
-                        onDragCancel = { if (started) { voice.controller.cancel(); dropTarget = null } },
+                        onDragCancel = { if (started) { voice.cancelListening(); dropTarget = null } },
                     )
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(ShiinaIcons.Waveform, contentDescription = "Hold to talk",
-                tint = if (voiceState.listening) c.accent else c.ink, modifier = Modifier.size(22.dp))
+            val capsuleMicOff = voice.isDisabled()
+            Icon(ShiinaIcons.Waveform, contentDescription = if (capsuleMicOff) "Voice input is off" else "Hold to talk",
+                tint = if (capsuleMicOff) c.ink3 else if (voiceState.listening) c.accent else c.ink, modifier = Modifier.size(22.dp))
         }
     }
 }
