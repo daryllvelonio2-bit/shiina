@@ -756,13 +756,18 @@ class ChatLoopRunner(
      * Terminal teardown for one run: the former finally body of [start],
      * moved verbatim with the run locals passed in explicitly (agent,
      * wake locks, retained frames and events, virtual screen ports,
-     * muter, manual control, trace archive, phone seats, spec). Order
-     * unchanged: capsule NeedsYou clearing, wake-lock close, retained
-     * byte release, task-end display disposition, muter-feed stop,
-     * muted-app restoration under NonCancellable (watchdog cancelled
-     * first), manual-control and
-     * trace close, and the final idempotent seat release last.
-     * IMP-009 (decompose slice).
+     * muter, manual control, trace archive, phone seats, spec). The whole
+     * body runs under NonCancellable (IMP-145): this is the finally of
+     * [awaitRunTerminal], reached with a cancelled job on the cancel path,
+     * and the suspending steps (the task-end disposition's IO hop,
+     * [ManualControl.close]'s mutex) would otherwise throw
+     * CancellationException before running and strand the run's apps,
+     * control ownership, or seat. Order unchanged from the former finally:
+     * capsule NeedsYou clearing, wake-lock close, retained byte release,
+     * task-end display disposition, muter-feed stop, watchdog cancel,
+     * muted-app restoration, manual-control and trace close, and the final
+     * idempotent seat release last.
+     * IMP-009 (decompose slice); IMP-145 (whole-body NonCancellable).
      */
     private suspend fun teardownRun(
         agent: AgentLoop,
@@ -779,6 +784,12 @@ class ChatLoopRunner(
         phoneSeats: PhoneSeats,
         spec: RunSpec,
     ) {
+        // IMP-145: whole teardown under NonCancellable — the cancel path
+        // reaches this finally with a cancelled job, and every suspending
+        // step below (task-end disposition, manual-control close) must
+        // still run to completion instead of throwing
+        // CancellationException mid-unwind.
+        withContext(kotlinx.coroutines.NonCancellable) {
         // IMP-137: this run is over (success, failure, cancellation, or
         // unhandled exception) — the capsule must never stay orange
         // NeedsYou for a dead run. The catch path already downgrades an
@@ -797,14 +808,13 @@ class ChatLoopRunner(
         // the shell rules) BEFORE unmuting, so a finished task cannot
         // leave its app sitting on the agent screen to shadow the
         // next task's surface in the preview.
-        // IMP-145: the whole disposition runs under NonCancellable — a
-        // cancelled run must still sort/close its apps.
-        // finishCurrentAtTaskEnd suspends on Dispatchers.IO, so a cancelled
-        // job threw CancellationException before the block ever ran and
-        // skipped AppsAfterTaskEnd.finish entirely, stranding the agent
-        // display's apps (restoreAll below was already NonCancellable).
+        // IMP-145: the whole disposition runs under NonCancellable (the
+        // body-level wrap above) — a cancelled run must still sort/close
+        // its apps. finishCurrentAtTaskEnd suspends on Dispatchers.IO, so
+        // a cancelled job threw CancellationException before the block
+        // ever ran and skipped AppsAfterTaskEnd.finish entirely,
+        // stranding the agent display's apps.
         runCatching {
-            withContext(kotlinx.coroutines.NonCancellable) {
                 val cfg = runVport
                 if (cfg != null) {
                     val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
@@ -824,7 +834,6 @@ class ChatLoopRunner(
                     }
                     cfg.discardAfterTaskMarks()
                 }
-            }
         }
         runCatching { runScreenPort?.stopMuterFeed() }
         // IMP-145: stop the runner watchdog too, before restoration, so no
@@ -832,11 +841,10 @@ class ChatLoopRunner(
         runCatching { muterWatchdog.cancel() }
         // IMP-145: restoration must complete even when this run's
         // coroutine was cancelled — a cancelled shell call would
-        // strand apps muted. NonCancellable guarantees the ledger
-        // is unwound (the shell also recovers on next start).
-        runCatching {
-            withContext(kotlinx.coroutines.NonCancellable) { runMuter.restoreAll() }
-        }
+        // strand apps muted. Guaranteed by the body-level
+        // NonCancellable wrap above (the shell also recovers on next
+        // start).
+        runCatching { runMuter.restoreAll() }
         runCatching { runManualControl.close() }
         // P238: close the trace archive on every terminal path
         // (success, failure, cancellation). No-op when untraced.
@@ -848,6 +856,7 @@ class ChatLoopRunner(
         // Last in the finally, after task-end disposition, so a woken
         // waiter cannot grab the display mid-disposition.
         phoneSeats.release(spec.id.value)
+        }
     }
     /**
      * Attachment-routing vision pick and service for one run: whether the

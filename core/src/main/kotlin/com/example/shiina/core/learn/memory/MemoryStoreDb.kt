@@ -80,7 +80,11 @@ object SecretScan {
     /** Redact credential-shaped spans for display/search excerpts.
      *  IMP-154: delegates to [Redactor.text] first (sk-/Bearer/Google/GitHub shapes, every
      *  occurrence), then loops EVERY remaining known-prefix occurrence (not just the first),
-     *  and masks `marker: value` / `marker=value` values through end-of-token. */
+     *  and masks `marker: value` / `marker=value` values through end-of-token, plus a bare
+     *  `Bearer <value>` scheme. The kept head is the matched marker+separator (or `Bearer `),
+     *  never a slice of the value, so no value character can survive in the head.
+     *  A prefix only counts at a token boundary (preceded by a non-token char or start) and
+     *  only when followed by at least one token char — prose like "task-oriented" never matches. */
     fun redact(text: String): String {
         var out = Redactor.text(text)
         PREFIXES.forEach { p ->
@@ -88,18 +92,24 @@ object SecretScan {
             while (true) {
                 val i = out.indexOf(p, from)
                 if (i < 0) break
+                val atBoundary = i == 0 || !(out[i - 1].isLetterOrDigit() || out[i - 1] == '-' || out[i - 1] == '_' || out[i - 1] == '.')
                 var j = i + p.length
                 while (j < out.length && (out[j].isLetterOrDigit() || out[j] == '-' || out[j] == '_' || out[j] == '.')) j++
-                out = out.substring(0, i) + "[REDACTED]" + out.substring(j)
-                from = i + "[REDACTED]".length
+                if (atBoundary && j > i + p.length) {
+                    out = out.substring(0, i) + "[REDACTED]" + out.substring(j)
+                    from = i + "[REDACTED]".length
+                } else from++
             }
         }
+        // A separator (: or =) is required for ordinary markers; a bare
+        // `Bearer <value>` masks through the scheme with its single space kept.
+        val bearerValue = Regex("""(?i)\b(Bearer[ \t]+)[^\s,;'"\)}\]]+""")
+        out = bearerValue.replace(out) { m -> m.groupValues[1] + "[REDACTED]" }
         val markerValue = Regex(
-            """(?i)\b(api[_-]?key|apikey|password|passwd|passcode|secret[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|authorization|bearer)\b\s*[:=]?\s*[^\s,;'"\)}\]]+""",
+            """(?i)\b(api[_-]?key|apikey|password|passwd|passcode|secret[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|authorization)\b(\s*[:=]\s*)[^\s,;'"\)}\]]+""",
         )
         out = markerValue.replace(out) { m ->
-            val head = m.value.takeWhile { it == ':' || it == '=' || it.isWhitespace() || it.isLetterOrDigit() || it == '_' || it == '-' }
-            head + "[REDACTED]"
+            m.groupValues[1] + m.groupValues[2] + "[REDACTED]"
         }
         return out
     }
@@ -170,7 +180,13 @@ class MemoryStoreDb(
                 try {
                     db.transaction {
                         db.update(CREATE_FTS)
-                        db.update(CREATE_TRIGGERS)
+                        // IMP-151: split per-trigger so Android's single-statement
+                        // compileStatement creates all three (ai/ad/au); the old
+                        // ';'-joined CREATE_TRIGGERS created at most records_ai
+                        // there, leaving FTS stale on UPDATE/DELETE in :app.
+                        db.update(CREATE_TRIGGER_AI)
+                        db.update(CREATE_TRIGGER_AD)
+                        db.update(CREATE_TRIGGER_AU)
                         db.update("INSERT INTO records_fts(records_fts) VALUES('rebuild')")
                     }
                 } catch (t: Throwable) {
@@ -284,8 +300,9 @@ class MemoryStoreDb(
         db.queryOne("SELECT * FROM records WHERE scope = ? AND id = ?", listOf(scope.wire, id))?.toRecord()
     }
 
+    /** IMP-151: same [id] can live in several scopes (PK is (scope, id)); newest by updated_at wins, deterministically. Prefer [readRecord] when the scope is known. */
     fun readRecordById(id: String): MemoryRecord? = synchronized(lock) {
-        db.queryOne("SELECT * FROM records WHERE id = ?", listOf(id))?.toRecord()
+        db.queryOne("SELECT * FROM records WHERE id = ? ORDER BY updated_at DESC", listOf(id))?.toRecord()
     }
 
     /** Replace a record's tags (e.g. clearing `auto-parked` once the user keeps/moves it). */
@@ -359,6 +376,7 @@ class MemoryStoreDb(
     fun moveFolder(from: RecordScope, fromFolder: String, to: RecordScope, toFolder: String) {
         val src = fromFolder.trim().trim('/')
         val dst = toFolder.trim().trim('/')
+        if (src.isBlank()) return // blank source (root) would move the whole scope (IMP-152)
         synchronized(lock) {
             val keys = mutableListOf<Pair<String, String>>()
             db.transaction {
@@ -378,6 +396,24 @@ class MemoryStoreDb(
                     )
                     keys += (from.wire to rid)
                     keys += (to.wire to newId)
+                }
+                // Keep explicit (possibly empty) folders in step with the records.
+                val folderRows = db.queryAll(
+                    "SELECT path FROM folders WHERE scope = ? AND (path = ? OR path LIKE ? || '/%')",
+                    listOf(from.wire, src, src),
+                )
+                folderRows.forEach { row ->
+                    val cur = (row["path"] as? String).orEmpty()
+                    val sub = cur.removePrefix(src).removePrefix("/")
+                    val nf = if (sub.isEmpty()) dst else "$dst/$sub"
+                    db.update(
+                        "INSERT OR IGNORE INTO folders(scope, path) VALUES(?, ?)",
+                        listOf(to.wire, nf),
+                    )
+                    db.update(
+                        "DELETE FROM folders WHERE scope = ? AND path = ?",
+                        listOf(from.wire, cur),
+                    )
                 }
             }
             refreshIndexFor(keys)
@@ -526,6 +562,7 @@ class MemoryStoreDb(
             db.transaction {
                 scopes.forEach { scope ->
                     db.update("DELETE FROM records WHERE scope = ?", listOf(scope))
+                    db.update("DELETE FROM folders WHERE scope = ?", listOf(scope))
                     db.update("DELETE FROM trash WHERE scope = ?", listOf(scope))
                 }
             }
@@ -645,7 +682,7 @@ class MemoryStoreDb(
         val rows = synchronized(lock) {
             try {
                 db.queryAll(
-                    """SELECT r.id, r.scope, r.subject, r.predicate, r.object, r.category, r.confidence,
+                    """SELECT r.id, r.scope, r.folder, r.subject, r.predicate, r.object, r.category, r.confidence,
                        r.pinned, r.body, r.updated_at, bm25(records_fts) AS rank
                        FROM records_fts JOIN records r ON r.rowid = records_fts.rowid
                        WHERE records_fts MATCH ? AND r.scope IN ($placeholders) AND r.is_active = 1 AND r.pending = 0
@@ -671,6 +708,7 @@ class MemoryStoreDb(
                 confidence = (row["confidence"] as? Number)?.toDouble() ?: 1.0,
                 pinned = ((row["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
                 updatedAt = (row["updated_at"] as? Number)?.toLong() ?: 0L,
+                folder = (row["folder"] as? String).orEmpty(),
                 rank = (row["rank"] as? Number)?.toDouble() ?: 0.0,
                 snippet = excerpt(body.ifBlank { snippetText }, query),
             )
@@ -901,6 +939,8 @@ data class SearchHit(
     val id: String, val scope: RecordScope, val subject: String, val predicate: String,
     val obj: String, val category: String, val confidence: Double, val pinned: Boolean,
     val updatedAt: Long, val rank: Double, val snippet: String,
+    /** Folder path inside [scope] (IMP-103: the hit's folder link); "" = root. */
+    val folder: String = "",
 )
 
 // ---------------------------------------------------------------------------
@@ -972,15 +1012,24 @@ private const val CREATE_FTS = """
         content='records', content_rowid='rowid'
     )"""
 
-private const val CREATE_TRIGGERS = """
+// IMP-151: one CREATE TRIGGER per constant, executed by its own update()
+// call in open(). Android's compileStatement executes a single statement,
+// so the former ';'-joined CREATE_TRIGGERS only ever created records_ai
+// on-device: UPDATE/DELETE then left stale FTS hits (the 'rebuild' on
+// open only healed them at restart). JDBC tolerated the joined form.
+private const val CREATE_TRIGGER_AI = """
     CREATE TRIGGER IF NOT EXISTS records_ai AFTER INSERT ON records BEGIN
         INSERT INTO records_fts(rowid, object, body, subject, predicate, tags)
         VALUES (new.rowid, new.object, new.body, new.subject, new.predicate, new.tags);
-    END;
+    END"""
+
+private const val CREATE_TRIGGER_AD = """
     CREATE TRIGGER IF NOT EXISTS records_ad AFTER DELETE ON records BEGIN
         INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
         VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);
-    END;
+    END"""
+
+private const val CREATE_TRIGGER_AU = """
     CREATE TRIGGER IF NOT EXISTS records_au AFTER UPDATE ON records BEGIN
         INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
         VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);

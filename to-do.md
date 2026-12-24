@@ -1032,35 +1032,52 @@ ritical trim → `stopSelf()` → `onDestroy()` → `markServiceStopped()` clear
   - **Improvement:** Allow `RemoteOAuth.owns(path)` + `PUT`/form headers in `RelayClient`, and dispatch pre-authenticated requests directly to `endpoints.handle(...)`.  
   - **Test (`IMP-149`):** Run OAuth discovery + PKCE + `/mcp` `tools/list` over Tailscale and Relay. **Expected:** Returns HTTP 200 (not 1008 or 401). **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-150** — **CRITICAL BUG: Stop `PlanAlarmReceiver` 0ms wakeup storm, wire `rezone()`, & evaluate `conditionGoal`**  
+- [~] **IMP-150** targeted by main-agent 2026-12-24 12:20 — **CRITICAL BUG: Stop `PlanAlarmReceiver` 0ms wakeup storm, wire `rezone()`, & evaluate `conditionGoal`**  
   - **Where:** `tasks/PlanScheduler.kt:190-204,244-288`, `keepalive/TriggerRuntime.kt:183-188`  
   - **Problem:** `PlanAlarmReceiver` calls `PlanScheduler.rearm()` after `TriggerRuntime.fire()`, overwriting `TriggerRuntime`'s alarm and causing a 0ms infinite alarm loop on `idleOnly`/active plans; `TIMEZONE_CHANGED` never calls `rezone()`; `defaultTaskHandler` skips `conditionGoal`.  
   - **Improvement:** Delegate all arming exclusively to `TriggerRuntime` (+ `goAsync()`), call `rezone()` on timezone change, evaluate `ConditionCheck` before firing conditional goals, and lock `PlanStore` edits under `TriggerRuntime.lock`.  
-  - **Test (`IMP-150`):** Schedule an `idleOnly` plan while busy and a conditional plan with a false condition; check `dumpsys alarm`. **Expected:** Single 60s retry alarm (no storm) and conditional goal does not fire. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-150`):** Schedule an `idleOnly` plan while busy and a conditional plan with a false condition; check `dumpsys alarm`. **Expected:** Single 60s retry alarm (no storm) and conditional goal does not fire. **Result:** `[ ] PASS  [ ] FAIL  [x] NOT TESTED` — Diff landed locally (PlanScheduler+TriggerRuntime; Plans/PhoneToolsHost lock callers already-landed uncommitted); build/CI/device test deferred per workflow (no local Gradle).  
 
-- [ ] **IMP-151** — **CRITICAL DATA/SECURITY: Encrypt Memory SQLite DB (or fix false disclosure), add FTS5 triggers, fix scope PK collisions & `wipeAll()`**  
+[tool argument clipped when replayed: middle omitted]
+
+gs; shared alarm PendingIntent respected. Added `ConditionStorm150Test` (retry floor, no-fire, CONDITION_NOT_MET/UNCHANGED, checker error, rezone move). `dumpsys alarm` check not run.
+
+- [~] **IMP-151** targeted by main-agent 2026-12-24 12:20 — **CRITICAL DATA/SECURITY: Encrypt Memory SQLite DB (or fix false disclosure), add FTS5 triggers, fix scope PK collisions & `wipeAll()`**  
   - **Where:** `memory/AndroidMemoryDb.kt:67-82`, `memory/MemoryScreen.kt:231`, `core/learn/memory/MemoryStoreDb.kt:211-216,307-315,620-629,745-755`, `memory/MemoryRuntime.kt:154-166`  
   - **Problem:** `memory.db` is plaintext despite UI saying `"encrypted"`; `records_fts` lacks `AFTER UPDATE`/`DELETE` triggers (corrupting FTS); global `id` PK overwrites Global records from Session scopes; `wipeAll()` leaves `identity` table intact and UI stale; `null` binds turn into `""`.  
   - **Improvement:** Seal sensitive columns with `SecretEnvelope` (or SQLCipher), add FTS5 update/delete triggers, key PK by `(scope, id)`, wipe `identity` + emit `emptyList()` in `wipeAll()`, and bind SQL `null` properly.  
   - **Test (`IMP-151`):** Save `user.city` in Global and Session, edit/delete a memory + FTS search old text, then tap **Clear all memory**. **Expected:** Both scopes coexist, 0 stale FTS hits, and UI + `identity` clear immediately. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-152** — **BUG: Fix `"New folder"` in `MemoryFolderScreen` moving all root memories into the new folder**  
+- [~] **IMP-152** targeted by worker-b152 2026-12-24 19:49 — **BUG: Fix `"New folder"` in `MemoryFolderScreen` moving all root memories into the new folder**  
   - **Where:** `memory/MemoryFolderScreen.kt:265-272`, `core/learn/memory/MemoryStoreDb.kt:319-335`  
   - **Problem:** Creating a folder calls `renameFolder(scope, "", path)`, which rewrites every root-level memory's `folder` to `path` (or creates nothing if root is empty).  
   - **Improvement:** Add a `folders(scope, path)` table + `createFolder(scope, path)` API and reject blank `fromFolder` in `renameFolder`.  
-  - **Test (`IMP-152`):** With 2 memories at Global root, tap `⋯ › New folder` → `"Work"`. **Expected:** Empty `"Work"` folder appears and the 2 root memories stay at root. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-152`):** With 2 memories at Global root, tap `⋯ › New folder` → `"Work"`. **Expected:** Empty `"Work"` folder appears and the 2 root memories stay at root. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-153** — **BUG: Fix `shiina_download_file` excluding photos, failing after chat switch, remote tasks hijacking active chat, & 404 `/history/*`**  
+[tool argument clipped when replayed: middle omitted]
+
+ and carries explicit folders to the destination scope; `purgeTrash` drops explicit folders; `ScopeFilterBar` refreshes its subfolders via `refreshKey`. Added 3 core tests; not device-verified.
+
+- [~] **IMP-153** targeted by worker-b153 2026-12-24 20:00 — **BUG: Fix `shiina_download_file` excluding photos, failing after chat switch, remote tasks hijacking active chat, & 404 `/history/*`**  
   - **Where:** `companion/ChatRemoteTasks.kt:213-224,421-442`, `remoteapp/RemoteHostHolder.kt:236-243`  
   - **Problem:** `filesOf()` skips images/screenshots and returns empty when user switches chats; `dispatch()` overwrites active chat draft; `history` and `companion` are `null` (404).  
   - **Improvement:** Track all generated output files (images + workspace out) on `Record`, switch `dispatch()` to `sendInBackground()`, and wire `RemoteHistory` & `RemoteCompanion`.  
-  - **Test (`IMP-153`):** Start a remote task while typing a draft in another chat, generate an image, switch chats, and call `shiina_download_file` + `GET /api/v1/history/conversations`. **Expected:** Draft untouched, image downloads, and history returns HTTP 200. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-153`):** Start a remote task while typing a draft in another chat, generate an image, switch chats, and call `shiina_download_file` + `GET /api/v1/history/conversations`. **Expected:** Draft untouched, image downloads, and history returns HTTP 200. **Result:** `[ ] PASS  [ ] FAI
 
-- [ ] **IMP-154** — **SECURITY: Block CGNAT `100.64.0.0/10` on cleartext LAN HTTP, mask MCP headers in Edit, & fix `SecretScan.redact()`**  
+[tool argument clipped when replayed: middle omitted]
+
+ failed/cancelled reports carry session media, remote tasks address saved conversation IDs and never open a draft, and remote host endpoints wire `RemoteConversationReader`/history so `/history/*` returns 200. Added `ChatRemoteTasksPureTest` case; not device-verified.
+
+- [~] **IMP-154** targeted by worker-b154 2026-12-24 20:06 — **SECURITY: Block CGNAT `100.64.0.0/10` on cleartext LAN HTTP, mask MCP headers in Edit, & fix `SecretScan.redact()`**  
   - **Where:** `core/remote/RemoteAccess.kt:112-119`, `mcpbridge/McpServersRoot.kt:322-324`, `core/learn/memory/MemoryStoreDb.kt:85-97`  
   - **Problem:** Cleartext LAN server accepts carrier CGNAT `100.64.0.0/10`; MCP Edit displays decrypted `Authorization` tokens in plaintext; `SecretScan.redact()` only masks the *first* token occurrence.  
   - **Improvement:** Restrict CGNAT to explicit Tailscale opt-in + warn on LAN HTTP, mask saved MCP header values in Edit mode, and loop all matches + delegate to `Redactor` in `SecretScan.redact()`.  
-  - **Test (`IMP-154`):** Pass two `sk-` keys and a `Bearer` token to `SecretScan.redact()`, and open an MCP server with an `Authorization` header in Edit mode. **Expected:** All 3 tokens redacted; header value masked. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-154`):** Pass two `sk-` keys and a `Bearer` token to `SecretScan.redact()`, and open an MCP server with an `Authorization` header in Edit mode. **Expected:** All 3 tokens redacted; header value masked. **Result:** `[ ] PASS  [ ] 
+
+[tool argument clipped when replayed: middle omitted]
+
+to `RemoteHost`; MCP Edit masks headers and OAuth token (`••••••`), restoring untouched masks on save. Added pure-JVM tests for all three; not device-verified.
+  - **Fixed 2026-12-24 by dispatch agent (not committed — main agent commits batches):** `SecretScan.redact()` now requires a `:`/`=` separator (or a bare `Bearer ` scheme), preserves the marker+separator head via capture groups, masks the whole value, and the prefix loop requires a token boundary + following token chars; duplicate orphan KDoc removed in `RemoteAccess.kt`. Regression cases in `MemoryStoreDbTest` (`secretScanMasksShortAuthorizationAndBearerValues`). Verified by exact-output logic check only — CI on the batch commit is the compile/test gate; MCP Edit screenshot NOT device-verified (no device attached), so this item stays `[~]`, not `[x]`.
 
 - [ ] **IMP-155** — **BUG: Fix `ChannelStore` wiping tokens on Keystore error, `ChatChannelTaskRoute` endless Main-thread poll, & `SlackRuntimeState` dropping `appToken`**  
   - **Where:** `channels/ChannelStore.kt:55-58,128-147`, `channels/ChatChannelTaskRoute.kt:211-225`, `channels/ChannelPlaceholders.kt:37-45`, `channels/SlackRuntimeState.kt:126-138`  

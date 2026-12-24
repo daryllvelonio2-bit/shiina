@@ -66,6 +66,7 @@ import com.example.shiina.core.trigger.toCopyPlanDraft
 import com.example.shiina.core.trigger.toPlanDraft
 import com.example.shiina.core.trigger.upcoming
 import com.example.shiina.keepalive.LocalScheduleAdmin
+import com.example.shiina.keepalive.TriggerRuntime
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
@@ -472,8 +473,11 @@ fun PlanEditorDialog(
                     )
                     // Preserve paused state when editing an existing plan.
                     val toStore = if (existing != null && copying == null) def.copy(enabled = existing.enabled) else def
-                    PlanStore.upsert(context, toStore)
-                    PlanScheduler.rearm(context)
+                    // IMP-150: lock the PlanStore edit under TriggerRuntime.lock
+                    // (the engine's claim/dispatch lock) so a due fire cannot
+                    // interleave a stale read-modify-write with this save.
+                    synchronized(TriggerRuntime.lock) { PlanStore.upsert(context, toStore) }
+                    TriggerRuntime.rearm(context)
                     onSaved(toStore)
                     onDismiss()
                 }.onFailure { e ->
@@ -747,9 +751,13 @@ fun PlansRoot(
                                     }
                                 },
                                 onToggle = { enabled ->
-                                    val ok = PlanStore.setEnabled(context, plan.id, enabled)
+                                    // IMP-150: locked under TriggerRuntime.lock
+                                    // (same lock the engine claims/dispatches under).
+                                    val ok = synchronized(TriggerRuntime.lock) {
+                                        PlanStore.setEnabled(context, plan.id, enabled)
+                                    }
                                     notice = if (ok) null else "This one-time plan already ran its slot — edit its time or run it now instead."
-                                    if (ok) { PlanScheduler.rearm(context); refresh() }
+                                    if (ok) { TriggerRuntime.rearm(context); refresh() }
                                 },
                                 onEdit = { editing = plan.definition },
                                 onCopy = { copying = plan.definition },
@@ -761,7 +769,9 @@ fun PlansRoot(
                                     runCatching {
                                         LocalScheduleAdmin.upsert(context, updated)
                                     }.onSuccess {
-                                        PlanScheduler.rearm(context)
+                                        // IMP-150: LocalScheduleAdmin.upsert already
+                                        // locks; single TriggerRuntime arm.
+                                        TriggerRuntime.rearm(context)
                                         notice = "Catch-up set to ${option.label.lowercase()}."
                                         refresh()
                                     }.onFailure {
@@ -801,8 +811,9 @@ fun PlansRoot(
             text = { Text("Delete this plan? It will no longer be scheduled.", style = ShiinaType.Body, color = c.ink2) },
             confirmButton = {
                 TextButton(onClick = {
-                    PlanStore.remove(context, plan.id)
-                    PlanScheduler.rearm(context)
+                    // IMP-150: locked under TriggerRuntime.lock.
+                    synchronized(TriggerRuntime.lock) { PlanStore.remove(context, plan.id) }
+                    TriggerRuntime.rearm(context)
                     deleting = null
                     refresh()
                 }) { Text("Delete", color = c.bad) }

@@ -1,7 +1,9 @@
 package com.example.shiina.memory
 
 import android.content.Context
+import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteProgram
 import com.example.shiina.core.learn.memory.MemoryDb
 
 /** The Android framework-SQLite implementation of the core memory db seam.
@@ -55,7 +57,14 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
 
     override fun queryAll(sql: String, bind: List<Any?>): List<Map<String, Any?>> {
         val out = mutableListOf<Map<String, Any?>>()
-        db.rawQuery(sql, bindArgs(bind)).use { rs ->
+        // IMP-151: bind through rawQueryWithFactory (same precedent as
+        // MiniAppSql) so null binds as SQL NULL via bindNull, never "".
+        // rawQuery(String[]) cannot express NULL, so the old bindArgs
+        // turned nulls into empty strings on the read path.
+        db.rawQueryWithFactory({ _, driver, table, query ->
+            bindQuery(driver, bind)
+            SQLiteCursor(driver, table, query)
+        }, sql, null, null).use { rs ->
             while (rs.moveToNext()) {
                 val row = HashMap<String, Any?>()
                 for (i in 0 until rs.columnCount) {
@@ -100,11 +109,19 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
     }
 }
 
-private fun bindArgs(bind: List<Any?>): Array<String> =
-    bind.map { v ->
+/** IMP-151: typed bind for query args; null -> SQL NULL ([SQLiteProgram.bindNull]), matching [update]'s stmt.bindNull. */
+private fun bindQuery(program: SQLiteProgram, bind: List<Any?>) {
+    bind.forEachIndexed { idx, v ->
+        val at = idx + 1
         when (v) {
-            null -> ""
-            is Boolean -> if (v) "1" else "0"
-            else -> v.toString()
+            null -> program.bindNull(at)
+            is Boolean -> program.bindLong(at, if (v) 1L else 0L)
+            is Int -> program.bindLong(at, v.toLong())
+            is Long -> program.bindLong(at, v)
+            is Double -> program.bindDouble(at, v.toDouble())
+            is Float -> program.bindDouble(at, v.toDouble())
+            is ByteArray -> program.bindBlob(at, v)
+            else -> program.bindString(at, v.toString())
         }
-    }.toTypedArray()
+    }
+}

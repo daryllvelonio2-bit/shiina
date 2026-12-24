@@ -29,6 +29,7 @@ import com.example.shiina.tasks.PlanReadiness
 import com.example.shiina.tasks.PlanScheduler
 import com.example.shiina.tasks.PlanStore
 import java.time.ZoneId
+import kotlin.concurrent.withLock
 
 /**
  * P30 — app-side trigger runtime over the core trigger stack
@@ -109,7 +110,18 @@ internal class PlanTriggerStore(private val app: Context) : TriggerStore {
 object TriggerRuntime {
     private const val TAG = "ShiinaTrigger"
 
+    /** IMP-150: serializes every store read-modify-write (runtime claims,
+     *  LocalScheduleAdmin edits, and — via synchronized(TriggerRuntime.lock)
+     *  at the Plans/PhoneToolsHost call sites — PlanStore edits). Reentrant:
+     *  fire() holds it while defaultTaskHandler->conditionGatedStart
+     *  re-acquires it to persist the condition decision. */
     internal val lock = Any()
+
+    /** IMP-150: the single plan-alarm lock (shared with PlanScheduler so a
+     *  TriggerRuntime arm and a legacy PlanScheduler arm can never race
+     *  cancel-then-arm). ReentrantLock: fire() re-enters via
+     *  LocalScheduleAdmin/recordDue advances. */
+    internal val alarmLock = com.example.shiina.tasks.PlanScheduler.alarmLock
 
     /**
      * Host-registered executor for a due window: returns true only when the
@@ -156,9 +168,18 @@ object TriggerRuntime {
         )
     }
 
-    /** Re-arm from current store state; also marks orphaned Claimed windows Unknown (core rule). */
+    /** Re-arm from current store state; also marks orphaned Claimed windows Unknown (core rule).
+     *
+     *  IMP-150: no handler registered -> delegate to the legacy single
+     *  floored PlanScheduler arm (serialized on the shared alarmLock).
+     *  fire() with no handler arms nothing, so without this the boot/
+     *  alarm path would leave no alarm at all until the next UI edit. */
     fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val handler = dispatchHandler ?: NOOP_HANDLER
+        val handler = dispatchHandler
+        if (handler == null) {
+            PlanScheduler.rearm(context, nowMs)
+            return
+        }
         synchronized(lock) { newEngine(context, handler).rearm(nowMs) }
     }
 
@@ -172,9 +193,12 @@ object TriggerRuntime {
     fun rezone(context: Context, fromZoneId: String?, nowMs: Long = System.currentTimeMillis()) {
         val from = fromZoneId?.takeIf { it.isNotBlank() } ?: return
         val toZone = java.time.ZoneId.systemDefault()
-        if (from == toZone.id) return
+        // IMP-150: canonical compare (e.g. "UTC" vs "Etc/UTC" must not
+        // spuriously rezone). Invalid ids no-op: never guess a from-zone.
+        val fromZone = runCatching { java.time.ZoneId.of(from) }.getOrNull() ?: return
+        if (fromZone == toZone) return
         val handler = dispatchHandler ?: NOOP_HANDLER
-        synchronized(lock) { newEngine(context, handler).rezone(nowMs, from, toZone) }
+        synchronized(lock) { newEngine(context, handler).rezone(nowMs, fromZone.id, toZone) }
     }
 
     /**
@@ -221,6 +245,12 @@ object TriggerRuntime {
             }
             var primaryAccepted = 0
             newEngine(app) { ctx, def, win ->
+                // IMP-150: a host-registered custom handler receives the
+                // def as claimed; condition gating lives in
+                // defaultTaskHandler (the registered default). A custom
+                // handler that wants gating calls conditionGatedStart
+                // semantics via defaultTaskHandler() — never dispatch a
+                // conditional goal unchecked by accident here.
                 val ok = handler(ctx, def, win)
                 if (ok) {
                     primaryAccepted++
@@ -256,13 +286,95 @@ object TriggerRuntime {
      * run); goals start the foreground task service. Returns exactly what
      * those APIs did — false when the FGS start was rejected or the
      * notification could not post.
+     *
+     * IMP-150: a goal with a `conditionGoal` never runs
+     * unchecked here. When the host registered a
+     * `TriggerRuntime.conditionChecker`, the check runs (on the
+     * `CONDITION_SCOPE`) and only a firing core `afterCheck` decision
+     * starts the goal — the decision's plan state is persisted under
+     * `TriggerRuntime.lock`; a rejected start reverts via core
+     * `revertFire` so the next met check retries. A not-met / unchanged /
+     * cooldown check records the state and reports true (handled: the
+     * check ran, nothing to run). A checker `Error` never counts as
+     * not-met: the dispatch is refused (false, goal not started, state
+     * untouched; the window goes Unknown) and a broken check never
+     * dispatches the goal. Without a checker and with a condition, the
+     * handler fails closed (false) rather than running unchecked.
+     * Reminders are text-only (no model run) and are not condition-gated.
      */
-    fun defaultTaskHandler(): (Context, TriggerDefinition, TriggerWindow) -> Boolean = { context, def, _ ->
+    fun defaultTaskHandler(): (Context, TriggerDefinition, TriggerWindow) -> Boolean = { context, def, window ->
         val app = context.applicationContext
         val reminder = def.reminderText
         if (reminder != null) postReminder(app, def, reminder)
-        else TaskService.start(app, def.goal, def.threadId)
+        else if (def.conditionGoal.isNullOrBlank()) TaskService.start(app, def.goal, def.threadId)
+        else conditionGatedStart(app, def, window)
     }
+
+    /**
+     * IMP-150: run [def]'s condition through the registered
+     * [TriggerRuntime.conditionChecker] and start the goal only when the
+     * core `afterCheck` decision fires. The suspend checker dispatch is
+     * off the caller thread: this launches on [CONDITION_SCOPE] and
+     * blocks briefly for the decision (the alarm path already runs on
+     * the broadcast/trigger thread). Returns true = handled (ran, or
+     * checked and correctly not run); false = refused (goal not started:
+     * no checker, checker error, or the task service rejected the start
+     * — after a rejection the persisted condition state is reverted via
+     * core `revertFire` so a later met check retries).
+     */
+    private fun conditionGatedStart(app: Context, def: TriggerDefinition, window: TriggerWindow): Boolean {
+        // IMP-150: the condition is a PRE-check on the claimed slot, not a
+        // filter on dispatch. Claim already advanced nextAtMs (core
+        // claimDue), so def.nextAtMs here is the NEXT slot — slotMs must
+        // be window.dueAtMs (the slot being checked) for cooldown math.
+        val checker = conditionChecker ?: return false
+        val nowMs = System.currentTimeMillis()
+        val outcome = kotlinx.coroutines.runBlocking(CONDITION_SCOPE.coroutineContext) {
+            runCatching { checker(def) }.getOrElse {
+                com.example.shiina.core.trigger.ConditionOutcome.Error(it.message ?: it.javaClass.simpleName)
+            }
+        }
+        return when (outcome) {
+            is com.example.shiina.core.trigger.ConditionOutcome.Error -> false
+            is com.example.shiina.core.trigger.ConditionOutcome.Checked -> {
+                val decision = def.afterCheck(outcome, nowMs, slotMs = window.dueAtMs)
+                // Persist the check state (baseline/last-shown/last-met)
+                // under the runtime lock before acting on it, so a
+                // concurrent fire/edit cannot interleave a stale def.
+                val current = synchronized(lock) {
+                    val stored = newStore(app).get(def.id) ?: def
+                    // nextAtMs comes from the CLAIMED def (post-claim
+                    // advance), never the stale stored read: claimDue
+                    // already persisted the advance, so stored.nextAtMs
+                    // equals it — copying it back would resurrect the
+                    // claimed slot and storm. Decision state only.
+                    val applied = decision.next.copy(
+                        id = stored.id,
+                        nextAtMs = def.nextAtMs,
+                    )
+                    newStore(app).upsert(applied)
+                    applied
+                }
+                if (!decision.fire) {
+                    // IMP-150: checked-and-correctly-not-run. Report true so
+                    // the window marks Dispatched (handled), NOT Unknown —
+                    // but core claimDue already consumed this slot; for a
+                    // repeating condition plan the next slot re-checks.
+                    // (A one-shot condition slot consumed by a not-met
+                    // check is the core contract: claim books first.)
+                    true
+                } else if (TaskService.start(app, current.goal, current.threadId)) {
+                    true
+                } else {
+                    synchronized(lock) { newStore(app).upsert(current.revertFire(def)) }
+                    false
+                }
+            }
+        }
+    }
+
+    /** IMP-150: scope for the suspend condition checker dispatch. */
+    private val CONDITION_SCOPE = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
 
     private fun postReminder(app: Context, def: TriggerDefinition, reminder: String): Boolean = runCatching {
         TaskNotifications(app).ensureChannels()
@@ -306,17 +418,18 @@ object TriggerRuntime {
      * Arm (or cancel, when [atMs] is null) the single shared plan alarm.
      * Exact only when the system allows exact alarms; inexact otherwise.
      */
-    fun scheduleAlarm(context: Context, atMs: Long?) {
+    fun scheduleAlarm(context: Context, atMs: Long?) = alarmLock.withLock {
         val app = context.applicationContext
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
         val pending = alarmPendingIntent(app)
         runCatching { alarms.cancel(pending) }
         if (atMs == null) return
-        // IMP-150: same floor as PlanScheduler.rearm — never arm in the
-        // past (a stale due time would fire immediately and re-arm in a
-        // wakeup storm). Floored at now + 1 minute; the receiver advances
-        // due plans before re-arming.
-        val flooredMs = maxOf(atMs, System.currentTimeMillis() + 60_000L)
+        // IMP-150: never arm in the past (a stale due time would fire
+        // immediately and re-arm in a wakeup storm). A future atMs arms
+        // exactly at atMs; only a past/atMs<=now floors to now+60s (the
+        // idleOnly retry cadence) — flooring a future alarm to now+60s
+        // would fire it a minute early on every rearm.
+        val flooredMs = if (atMs > System.currentTimeMillis()) atMs else System.currentTimeMillis() + 60_000L
         val exact = PlanReadiness.canScheduleExactly(app)
         runCatching {
             if (exact) {

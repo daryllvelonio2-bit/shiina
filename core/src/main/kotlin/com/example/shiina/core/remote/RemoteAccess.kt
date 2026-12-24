@@ -173,13 +173,6 @@ class RemoteAccess(
         }
 
         /**
-         * Whether to accept a connection from this address on the cleartext listener: loopback,
-         * LAN private ranges (10/8, 172.16/12, 192.168/16), IPv4 link-local, and IPv6 unique local
-         * (fc00::/7) and link-local (fe80::/10). Public addresses (for example on mobile data) are
-         * never accepted. CGNAT (100.64/10) is accepted ONLY when [allowCgnat] is set — the explicit
-         * Tailscale opt-in (see [isCgnat]); by default it is blocked (IMP-154).
-         */
-        /**
          * The one acceptance rule for the cleartext listener (IMP-154): BOTH ends must be private,
          * and a CGNAT (100.64/10) address counts as private only under the explicit Tailscale opt-in
          * ([allowCgnat]) — without it, carrier-shared space is blocked on cleartext LAN HTTP.

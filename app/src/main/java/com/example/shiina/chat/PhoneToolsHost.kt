@@ -1915,23 +1915,33 @@ class AndroidScheduleAdmin(private val context: Context) : com.example.shiina.co
 
     override fun setEnabled(threadId: String, id: String, enabled: Boolean): Boolean {
         if (!owned(id)) return false
-        return com.example.shiina.tasks.PlanStore.setEnabled(appContext, id, enabled).also {
-            if (it) com.example.shiina.tasks.PlanScheduler.rearm(appContext)
+        // IMP-150: locked under TriggerRuntime.lock so a due fire cannot
+        // interleave a stale read-modify-write with this edit.
+        return synchronized(com.example.shiina.keepalive.TriggerRuntime.lock) {
+            com.example.shiina.tasks.PlanStore.setEnabled(appContext, id, enabled)
+        }.also {
+            if (it) com.example.shiina.keepalive.TriggerRuntime.rearm(appContext)
         }
     }
 
     override fun remove(threadId: String, id: String): Boolean {
         if (!owned(id)) return false
-        com.example.shiina.tasks.PlanStore.remove(appContext, id)
-        com.example.shiina.tasks.PlanScheduler.rearm(appContext)
+        // IMP-150: locked under TriggerRuntime.lock.
+        synchronized(com.example.shiina.keepalive.TriggerRuntime.lock) {
+            com.example.shiina.tasks.PlanStore.remove(appContext, id)
+        }
+        com.example.shiina.keepalive.TriggerRuntime.rearm(appContext)
         return true
     }
 
     override fun reschedule(threadId: String, id: String, atMs: Long): Boolean {
-        val plan = com.example.shiina.tasks.PlanStore.get(appContext, id) ?: return false
-        val windows = com.example.shiina.tasks.PlanStore.loadSnapshot(appContext).windows
-        com.example.shiina.tasks.PlanStore.upsert(appContext, plan.definition.rescheduledTo(atMs, windows))
-        com.example.shiina.tasks.PlanScheduler.rearm(appContext)
+        // IMP-150: read-modify-write locked under TriggerRuntime.lock.
+        synchronized(com.example.shiina.keepalive.TriggerRuntime.lock) {
+            val plan = com.example.shiina.tasks.PlanStore.get(appContext, id) ?: return false
+            val windows = com.example.shiina.tasks.PlanStore.loadSnapshot(appContext).windows
+            com.example.shiina.tasks.PlanStore.upsert(appContext, plan.definition.rescheduledTo(atMs, windows))
+        }
+        com.example.shiina.keepalive.TriggerRuntime.rearm(appContext)
         return true
     }
 
@@ -1949,12 +1959,16 @@ class AndroidScheduleAdmin(private val context: Context) : com.example.shiina.co
         threadId: String, id: String,
         change: (com.example.shiina.core.trigger.TriggerDefinition) -> com.example.shiina.core.trigger.TriggerDefinition,
     ): com.example.shiina.core.trigger.EditedSchedule? {
-        val current = com.example.shiina.tasks.PlanStore.get(appContext, id)?.definition ?: return null
-        val windows = com.example.shiina.tasks.PlanStore.loadSnapshot(appContext).windows
-        val plan = change(current).reopenedIfRanAndMoved(current, windows)
-        if (plan.id != id) return null
-        com.example.shiina.tasks.PlanStore.upsert(appContext, plan)
-        com.example.shiina.tasks.PlanScheduler.rearm(appContext)
+        // IMP-150: read-modify-write locked under TriggerRuntime.lock.
+        val plan = synchronized(com.example.shiina.keepalive.TriggerRuntime.lock) {
+            val current = com.example.shiina.tasks.PlanStore.get(appContext, id)?.definition ?: return null
+            val windows = com.example.shiina.tasks.PlanStore.loadSnapshot(appContext).windows
+            val edited = change(current).reopenedIfRanAndMoved(current, windows)
+            if (edited.id != id) return null
+            com.example.shiina.tasks.PlanStore.upsert(appContext, edited)
+            edited
+        }
+        com.example.shiina.keepalive.TriggerRuntime.rearm(appContext)
         return com.example.shiina.core.trigger.EditedSchedule(
             plan,
             com.example.shiina.core.trigger.Scheduled(
@@ -1967,8 +1981,11 @@ class AndroidScheduleAdmin(private val context: Context) : com.example.shiina.co
 /** `scheduleTrigger` for the dispatcher: persist + rearm; exactness reported from the real alarm state. */
 fun schedulePlanTrigger(context: Context): (com.example.shiina.core.trigger.TriggerDefinition) -> com.example.shiina.core.trigger.Scheduled =
     { definition ->
-        com.example.shiina.tasks.PlanStore.upsert(context.applicationContext, definition)
-        com.example.shiina.tasks.PlanScheduler.rearm(context.applicationContext)
+        // IMP-150: locked under TriggerRuntime.lock; single TriggerRuntime arm.
+        synchronized(com.example.shiina.keepalive.TriggerRuntime.lock) {
+            com.example.shiina.tasks.PlanStore.upsert(context.applicationContext, definition)
+        }
+        com.example.shiina.keepalive.TriggerRuntime.rearm(context.applicationContext)
         com.example.shiina.core.trigger.Scheduled(
             onTime = com.example.shiina.tasks.PlanReadiness.canScheduleExactly(context.applicationContext),
         )

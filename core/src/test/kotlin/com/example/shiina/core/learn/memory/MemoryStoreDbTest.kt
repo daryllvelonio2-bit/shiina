@@ -110,6 +110,24 @@ class MemoryStoreDbTest {
         assertTrue(s.search("zzzqqq", listOf(RecordScope.Global)).isEmpty())
     }
 
+    // IMP-103: a hit carries its scope + folder so the Memory page can
+    // link straight to the folder the record lives in, across scopes.
+    @Test fun searchHitCarriesScopeAndFolder() {
+        val s = store()
+        s.put(
+            RecordScope.Session("s9"),
+            card("user.travel", predicate = "travel", obj = "Kyoto in spring", body = "The user dreams of Kyoto in spring.")
+                .copy(folder = "trips/japan"),
+        )
+        val hits = s.search("Kyoto", listOf(RecordScope.Global, RecordScope.Session("s9")))
+        assertEquals(1, hits.size)
+        assertEquals(RecordScope.Session("s9"), hits.single().scope)
+        assertEquals("trips/japan", hits.single().folder)
+        // Pinning the hit flips the flag the search row renders.
+        s.setPinned(RecordScope.Session("s9"), "user.travel", true)
+        assertTrue(s.search("Kyoto", listOf(RecordScope.Session("s9"))).single().pinned)
+    }
+
     @Test fun secretScanRefusesCredentials() {
         assertTrue(SecretScan.isSecret("my api_key is sk-abc123xyz"))
         assertTrue(SecretScan.isSecret("ghp_" + "A".repeat(36)))
@@ -143,6 +161,51 @@ class MemoryStoreDbTest {
         assertEquals("a [REDACTED] b [REDACTED] c [REDACTED]", out)
         // Non-secret text passes through untouched.
         assertEquals("the user likes spicy food", SecretScan.redact("the user likes spicy food"))
+    }
+
+    // IMP-154: marker+separator+value spans mask the VALUE itself, every occurrence.
+    // The head kept is only marker text + separator/spacing, so no value character
+    // (letters/digits included) survives — `api_key=abc123xyz` must not leak abc123xyz.
+    @Test fun secretScanRedactsEveryMarkerValueOccurrence() {
+        val out = SecretScan.redact("api_key=abc123xyz password: hunter2pass done")
+        assertFalse("abc123xyz" in out)
+        assertFalse("hunter2pass" in out)
+        assertEquals("api_key=[REDACTED] password: [REDACTED] done", out)
+        // A marker with no value after it stays untouched.
+        assertEquals("the password policy meeting", SecretScan.redact("the password policy meeting"))
+        assertEquals("authorization policy v2", SecretScan.redact("authorization policy v2"))
+    }
+
+    // IMP-154 regression: short Authorization/Bearer values and prose markers.
+    // Redactor only masks Bearer values of >=8 token chars, so a short value
+    // survives it — SecretScan's own passes must still mask the whole value,
+    // and bare prose words ("password policy", "task-oriented") must not match.
+    @Test fun secretScanMasksShortAuthorizationAndBearerValues() {
+        // Bearer scheme masks its whole value, however short, then the
+        // separator pass masks the whole "Bearer ..." token (both passes run in order).
+        val bearer = SecretScan.redact("Authorization: Bearer abc123")
+        assertEquals("Authorization: [REDACTED] [REDACTED]", bearer)
+        assertFalse("abc123" in bearer)
+        val short = SecretScan.redact("token Bearer tok42 end")
+        assertEquals("token Bearer [REDACTED] end", short)
+        // A `Bearer`-headed value with punctuation still masks through end-of-token.
+        val punct = SecretScan.redact("Authorization: Bearer abc!defghij99")
+        assertFalse("abcdefghij99" in punct)
+        assertFalse("abc!defghij99" in punct)
+        // `authorization=` (no scheme word) still masks via the separator form.
+        assertEquals(
+            "authorization=[REDACTED] [REDACTED]",
+            SecretScan.redact("authorization=Bearer tok42"),
+        )
+        // Prose: a marker word with no separator is never a credential assignment.
+        assertEquals("the password policy meeting", SecretScan.redact("the password policy meeting"))
+        // Prefix boundary: "task-oriented" / "ask-question" prose is not truncated.
+        assertEquals(
+            "a task-oriented masking test ask-question",
+            SecretScan.redact("a task-oriented masking test ask-question"),
+        )
+        // A prefix with no following token chars is not a credential.
+        assertEquals("the sk- prefix", SecretScan.redact("the sk- prefix"))
     }
 
     @Test fun moveRecordToOtherScopeWithCollisionSuffix() {
@@ -196,6 +259,40 @@ class MemoryStoreDbTest {
         assertEquals(setOf("user.a", "user.b"), s.forScope(RecordScope.Global).map { it.id }.toSet())
         assertEquals("", s.readRecord(RecordScope.Global, "user.a")!!.folder)
         assertEquals("work/docs", s.readRecord(RecordScope.Global, "user.b")!!.folder)
+    }
+
+    // IMP-152: blank-source moveFolder (root) is a no-op — it must never
+    // sweep every record in the scope into the destination folder.
+    @Test fun moveFolderRejectsBlankSource() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b").copy(folder = "work"))
+        s.moveFolder(RecordScope.Global, "", RecordScope.Global, "Work")
+        assertEquals("", s.readRecord(RecordScope.Global, "user.a")!!.folder)
+        assertEquals("work", s.readRecord(RecordScope.Global, "user.b")!!.folder)
+        assertEquals(0, s.forScope(RecordScope.Global, "Work").size)
+    }
+
+    // IMP-152: an explicit empty folder moves with its records and no
+    // longer lists in the source scope afterwards.
+    @Test fun moveFolderCarriesExplicitEmptyFolder() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a").copy(folder = "work"))
+        s.createFolder(RecordScope.Global, "work/empty")
+        s.moveFolder(RecordScope.Global, "work", RecordScope.Session("s1"), "imported")
+        assertTrue(s.subfolders(RecordScope.Global).none { it.first == "work" })
+        assertEquals(listOf("imported" to 1), s.subfolders(RecordScope.Session("s1")))
+        assertEquals(listOf("empty" to 0), s.subfolders(RecordScope.Session("s1"), "imported"))
+    }
+
+    // IMP-152: purging a trashed session also drops its explicit folders.
+    @Test fun purgeTrashDropsExplicitFolders() {
+        val s = store()
+        s.put(RecordScope.Session("s1"), card("user.a", predicate = "a").copy(folder = "work"))
+        s.createFolder(RecordScope.Session("s1"), "empty")
+        s.trashSession("s1")
+        s.purgeTrash(0)
+        assertEquals(emptyList<Pair<String, Int>>(), s.subfolders(RecordScope.Session("s1")))
     }
 
     @Test fun trashSessionSoftDeletesAndRestores() {

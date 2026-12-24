@@ -12,6 +12,8 @@ import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Due-plan ledger (P185/P186): `filesDir/tasks/due.json`.
@@ -195,6 +197,13 @@ object PlanScheduler {
     internal const val REQUEST_CODE = 87188
     internal const val DIGEST_REQUEST_CODE = 87189
 
+    /** IMP-150: one lock for every plan-alarm arm/cancel. A ReentrantLock:
+     *  TriggerRuntime fires and re-arms while holding its own lock, and
+     *  PlanScheduler.rearm is called from inside that hold (boot-time
+     *  recordDue advances SKIP_MISSED via LocalScheduleAdmin, which
+     *  re-arms) — a plain synchronized would deadlock there. */
+    internal val alarmLock = ReentrantLock()
+
     /**
      * IMP-194: arm the next digest slot (morning/evening) on its own
      * PendingIntent so it never displaces the plan alarm. Inexact when
@@ -225,8 +234,16 @@ object PlanScheduler {
         runCatching { app.getSystemService(AlarmManager::class.java)?.cancel(pending) }
     }
 
-    /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null. */
-    fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
+    /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null.
+     *
+     *  IMP-150: serialized on [alarmLock] (reentrant — TriggerRuntime may
+     *  call this while holding its own lock). The cancel-then-arm pair is
+     *  atomic under it, so a stale arm can never overwrite a newer one
+     *  with an earlier/past time (the 0ms storm). */
+    fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? =
+        alarmLock.withLock { rearmLocked(context, nowMs) }
+
+    private fun rearmLocked(context: Context, nowMs: Long): Long? {
         val plans = PlanStore.loadPlans(context.applicationContext)
         // IMP-150: never arm in the past — a stale nextRunMs must not
         // fire immediately and re-arm in a 0ms wakeup storm. Floor at
@@ -253,7 +270,7 @@ object PlanScheduler {
         return armed
     }
 
-    fun cancel(context: Context) {
+    fun cancel(context: Context) = alarmLock.withLock {
         val pending = PendingIntent.getBroadcast(
             context.applicationContext, REQUEST_CODE, alarmIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -341,11 +358,19 @@ object PlanScheduler {
 }
 
 /**
- * Alarm receiver: first lets the P30 trigger runtime claim + dispatch due
- * windows when the host registered a dispatch handler (TriggerRuntime.fire
- * is a no-op claiming nothing when no handler is registered), then records
- * any still-due plan ids into `tasks/due.json` (the legacy host-drain
- * ledger) and re-arms the next alarm.
+ * Alarm receiver: lets the P30 trigger runtime claim + dispatch due
+ * windows (TriggerRuntime.fire is a no-op claiming nothing when no handler
+ * is registered), then records any still-due plan ids into
+ * `tasks/due.json` (the legacy host-drain ledger) off the broadcast thread.
+ *
+ * IMP-150: this receiver must NOT re-arm via [PlanScheduler.rearm] after
+ * `TriggerRuntime.fire` — both arm the same shared alarm (same
+ * PendingIntent), so the second arm overwrote TriggerRuntime's floored
+ * retry (a 60s idleOnly re-check became a past-due duplicate that fired
+ * again immediately, looping). TriggerRuntime owns all arming (its
+ * floor + re-arm inside `fire`/`rearm` survive); the only arming left
+ * here is the legacy fallback when no dispatch handler is registered
+ * at all (fire() claimed nothing), so the due ledger still progresses.
  *
  * Manifest: `.tasks.PlanAlarmReceiver` is declared in AndroidManifest.xml
  * with the PLAN_ALARM action; SCHEDULE_EXACT_ALARM / RECEIVE_BOOT_COMPLETED
@@ -355,11 +380,39 @@ class PlanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val ctx = context?.applicationContext ?: return
         if (intent?.action != null && intent.action != PlanScheduler.ACTION_ALARM) return
-        runCatching { com.example.shiina.keepalive.TriggerRuntime.fire(ctx) }
-        runCatching {
-            PlanScheduler.recordDue(ctx, source = "alarm")
-            PlanScheduler.rearm(ctx)
-        }
+        // IMP-150: TriggerRuntime owns ALL plan-alarm arming. fire() claims,
+        // dispatches (incl. conditionGatedStart) and re-arms floored inside
+        // its own lock; this receiver must not re-arm via PlanScheduler.rearm
+        // afterwards — same PendingIntent, second arm overwrote the floored
+        // retry with a past-due time (0ms wakeup storm). With no handler
+        // registered fire() claims and arms nothing (returns before any
+        // store read), so the legacy fallback below arms PlanScheduler
+        // (floored) under alarmLock and records the due ledger. fire() can
+        // block on the suspend condition checker / FGS start, so it runs
+        // on goAsync (same pattern as AutoBackupReceiver) instead of the
+        // broadcast thread.
+        val pending = goAsync()
+        Thread {
+            try {
+                val fired = runCatching { com.example.shiina.keepalive.TriggerRuntime.fire(ctx) }.getOrDefault(0)
+                runCatching { PlanScheduler.recordDue(ctx, source = "alarm") }
+                if (com.example.shiina.keepalive.TriggerRuntime.dispatchHandler == null) {
+                    // No handler: fire() claimed/armed nothing. Legacy path.
+                    runCatching { PlanScheduler.rearm(ctx) }
+                } else if (fired == 0) {
+                    // Handler present but nothing dispatched (idleOnly busy,
+                    // condition not met, slot booked, or all due refused):
+                    // fire() re-armed floored. Force a fresh runtime arm so
+                    // the retry is >=60s out even if the pre-fire arm was
+                    // already due; never arm past-due here.
+                    runCatching { com.example.shiina.keepalive.TriggerRuntime.rearm(ctx) }
+                }
+            } catch (_: Throwable) {
+                // Never crash a broadcast; next alarm/app start re-arms.
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }
 
@@ -447,18 +500,35 @@ class PlanBootReceiver : BroadcastReceiver() {
         if (action.isNotEmpty() && action !in BOOT_ACTIONS) return
         // IMP-150: on timezone change, the old zone travels in the intent's
         // "time-zone" extra; move zone-following plan times into the new
-        // zone before re-arming (a bare re-arm keeps old-zone times).
+        // zone before arming (a bare re-arm keeps old-zone times). Fallback:
+        // when the extra is missing/blank, systemDefault() IS the new zone
+        // only after the change, so a missing extra can only mean the old
+        // zone is unknown — rezone() then no-ops (honest), and the single
+        // runtime arm below still floors. Never invent a from-zone.
         if (action == Intent.ACTION_TIMEZONE_CHANGED) {
             runCatching {
                 com.example.shiina.keepalive.TriggerRuntime.rezone(ctx, intent?.getStringExtra("time-zone"))
             }
         }
+        // IMP-150: TriggerRuntime owns the shared plan alarm (floored).
+        // Arm exactly once, after any rezone. recordDue only appends to
+        // the due ledger (file I/O + SKIP_MISSED advances via
+        // LocalScheduleAdmin, which itself re-arms under the runtime lock)
+        // — run it on goAsync so a slow write cannot ANR the boot
+        // broadcast, and never arm via PlanScheduler here (overwrote the
+        // runtime arm with a past-due time = storm).
         runCatching { com.example.shiina.keepalive.TriggerRuntime.rearm(ctx) }
         runCatching { PlanScheduler.rearmDigest(ctx) }
-        runCatching {
-            PlanScheduler.recordDue(ctx, source = "boot")
-            PlanScheduler.rearm(ctx)
-        }
+        val pending = goAsync()
+        Thread {
+            try {
+                runCatching { PlanScheduler.recordDue(ctx, source = "boot") }
+            } catch (_: Throwable) {
+                // Never crash a broadcast; host drains on next start.
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 
     companion object {
