@@ -150,6 +150,9 @@ fun ChatScreen(
     val listState = rememberLazyStaggeredGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val canScrollForward by remember { snapshotFlow { listState.canScrollForward } }.collectAsState(initial = false)
+    // IMP-079: distance from the final item's end that still counts as "at
+    // the end" for streaming auto-follow (see isNearEnd below).
+    val scrollNearEndPx = with(LocalDensity.current) { 48.dp.toPx() }
     // P92 host fill: empty draft fills directly; a non-empty draft asks first
     // (Shiina pendingExample parity) and cancel leaves the draft untouched.
     fun fillDraftGuarded(text: String) {
@@ -352,20 +355,58 @@ fun ChatScreen(
     // produces a new instance — otherwise content lands below the fold and
     // the user has to scroll down by hand to read it.
     val tail = state.items.lastOrNull()
-    // IMP-079: pin only when nothing is further to scroll (within the last
-    // item's slack) rather than the last two items — a tall streamed reply
-    // no longer drags a reader who scrolled up back down.
-    val atEnd by remember {
+    // IMP-079: follow the tail only at (or within 48dp of) the very end —
+    // nothing further to scroll (!listState.canScrollForward), or the final
+    // item's end within 48dp of the viewport's content bottom
+    // (viewportEndOffset minus afterContentPadding) — rather than the last
+    // two items: a tall streamed reply no longer drags a reader who has
+    // scrolled up back down, while a reader at the bottom still pins
+    // smoothly. (The instant scrollToItem below landed earlier; this pass
+    // adds the 48dp tolerance and the upward-scroll pause.)
+    fun isNearEnd(): Boolean {
+        val info = listState.layoutInfo
+        if (info.totalItemsCount == 0) return true
+        val last = info.visibleItemsInfo.lastOrNull() ?: return false
+        return last.index >= info.totalItemsCount - 1 &&
+            (!listState.canScrollForward ||
+                (last.offset.y + last.size.height) -
+                    (info.viewportEndOffset - info.afterContentPadding) <= scrollNearEndPx)
+    }
+    val atEnd by remember(scrollNearEndPx) {
+        snapshotFlow { isNearEnd() }
+    }.collectAsState(initial = true)
+    // IMP-079: pause auto-follow when the user scrolls up (even within the
+    // 48dp tolerance) and resume only once they return to the near-end
+    // zone — manually or via the scroll-down FAB, whose animated jump is
+    // unchanged and needs no call-site change to re-enable follow.
+    var autoFollowTail by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        var prevIndex = -1
+        var prevOffset = 0
         snapshotFlow {
-            val info = listState.layoutInfo
-            if (info.totalItemsCount == 0) true else {
-                val last = info.visibleItemsInfo.lastOrNull()
-                last != null && last.index >= info.totalItemsCount - 1 && !listState.canScrollForward
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (index, offset, scrolling) ->
+            val movedUp = prevIndex >= 0 &&
+                (index < prevIndex || (index == prevIndex && offset < prevOffset))
+            prevIndex = index
+            prevOffset = offset
+            if (movedUp && scrolling) {
+                autoFollowTail = false
+            } else if (isNearEnd()) {
+                autoFollowTail = true
             }
         }
-    }.collectAsState(initial = true)
+    }
     LaunchedEffect(state.items.size, state.thinking, tail) {
-        if (state.items.isNotEmpty() && atEnd) {
+        // IMP-079: the live isScrollInProgress check (not just the collected
+        // atEnd state) closes the race where a token lands in the same frame
+        // as an upward drag/fling, and avoids fighting the FAB animation;
+        // the next token re-pins once the scroll settles at the end.
+        if (state.items.isNotEmpty() && atEnd && autoFollowTail && !listState.isScrollInProgress) {
             // Offset trick: the huge offset is clamped, anchoring the item's
             // END to the viewport bottom — a plain scrollToItem shows the
             // item's head and leaves the tail below the fold.

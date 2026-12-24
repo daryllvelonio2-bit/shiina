@@ -65,8 +65,7 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
         }
     }
 
-    val sandboxFocusRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY, focusRequester = sandboxFocusRequester) {
+    PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Runtime")
         GroupCard(
             modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_NETWORK, focusKey, { focusY = it }, sandboxFocusRequester),

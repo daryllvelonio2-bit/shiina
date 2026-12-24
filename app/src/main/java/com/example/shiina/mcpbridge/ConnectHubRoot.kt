@@ -35,7 +35,6 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.settings2.SettingsFocusKey
-import androidx.compose.foundation.relocation.BringIntoViewRequester
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -149,8 +148,7 @@ fun ConnectHubRoot(
     }
 
     var hubFocusY by remember { mutableStateOf<Float?>(null) }
-    val hubFocusRequester = remember { BringIntoViewRequester() }
-    PlainPage(title = "Use from other AIs", onBack = onBack, focusKey = focusKey, focusTargetY = hubFocusY, focusRequester = hubFocusRequester) {
+    PlainPage(title = "Use from other AIs", onBack = onBack, focusKey = focusKey, focusTargetY = hubFocusY) {
         GroupCard(
             modifier = Modifier.settingsFocus(SettingsFocusKey.REMOTE_DEVICE_ACCESS, focusKey, { hubFocusY = it }, hubFocusRequester),
         ) {

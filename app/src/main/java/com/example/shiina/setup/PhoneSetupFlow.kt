@@ -847,12 +847,15 @@ fun appInfoIntent(context: Context): Intent =
 fun TroubleshootingSheet(state: SettingsState, checks: PhoneChecks, lastError: String?, onClose: () -> Unit) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+    // IMP-078: cap the sheet at the available window height (not a fixed
+    // 560dp) so landscape/compact/split-screen bounds the scroll viewport;
+    // the header (incl. IMP-072 close target) and Copy diagnostics stay
+    // pinned while the five symptoms scroll between them.
+    val maxSheetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 48).coerceAtLeast(160).dp
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
-        // IMP-078: scrollable body so Copy diagnostics stays reachable on
-        // compact/landscape/large-font screens instead of clipping off.
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(
-                Modifier.padding(16.dp).heightIn(max = 560.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                Modifier.heightIn(max = maxSheetHeight).padding(16.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Having trouble?", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
@@ -865,18 +868,20 @@ fun TroubleshootingSheet(state: SettingsState, checks: PhoneChecks, lastError: S
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                troubleSymptoms(checks).forEach { s ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text(s.title, style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink)
-                        Spacer(Modifier.height(2.dp))
-                        Text(s.fix, style = ShiinaType.Caption, color = c.ink2)
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
-                                .clickable(role = Role.Button) { openSettings(context, s.intent(context)) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text(s.actionLabel, style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.ink)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    troubleSymptoms(checks).forEach { s ->
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Text(s.title, style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink)
+                            Spacer(Modifier.height(2.dp))
+                            Text(s.fix, style = ShiinaType.Caption, color = c.ink2)
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
+                                    .clickable(role = Role.Button) { openSettings(context, s.intent(context)) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text(s.actionLabel, style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.ink)
+                            }
                         }
                     }
                 }

@@ -81,7 +81,15 @@ import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.reducedAwareMillis
 import com.example.shiina.ui.theme.rememberReducedMotion
 
+/**
+ * IMP-075: the [PlainPage]-owned focus requester, provided around page
+ * content so [settingsFocus] anchors can attach to it without any caller
+ * naming the experimental [BringIntoViewRequester] type.
+ */
+val LocalSettingsFocusRequester = androidx.compose.runtime.compositionLocalOf<BringIntoViewRequester?> { null }
+
 /** PlainList page: 56dp TopBar + scrolling column, 16dp page padding, cards radius 22. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PlainPage(
     title: String,
@@ -89,10 +97,6 @@ fun PlainPage(
     right: @Composable () -> Unit = {},
     focusKey: String? = null,
     focusTargetY: Float? = null,
-    /** IMP-075: created by the host page (`val r = remember { BringIntoViewRequester() }`)
-     *  and handed to its [settingsFocus] anchor; PlainPage brings it into view once the
-     *  measured-Y scroll lands. Null = measured-Y scroll only (existing call sites). */
-    focusRequester: BringIntoViewRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalShiinaColors.current
@@ -106,12 +110,16 @@ fun PlainPage(
     }
     // IMP-047: jump instantly under reduced motion instead of animating.
     val reducedMotion = rememberReducedMotion()
+    // IMP-075: PlainPage owns the focus bring-into-view requester and
+    // provides it to [settingsFocus] anchors via LocalSettingsFocusRequester,
+    // so the experimental type never appears in caller signatures.
+    val focusRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(focusKey, focusTargetY, containerY, reducedMotion) {
         val y = focusTargetY ?: return@LaunchedEffect
         val offset = with(density) { ((y - containerY) - 72.dp.toPx()).toInt().coerceAtLeast(0) }
         if (reducedMotion) scroll.scrollTo(offset) else scroll.animateScrollTo(offset)
         // IMP-075: also bring the anchor fully into view (covers tall cards).
-        if (focusKey != null) runCatching { focusRequester?.bringIntoView() }
+        if (focusKey != null) runCatching { focusRequester.bringIntoView() }
     }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TopBar(title = title, onBack = onBack, right = right)
@@ -123,7 +131,9 @@ fun PlainPage(
                 .navigationBarsPadding().padding(horizontal = ShiinaSpacing.xl),
         ) {
             Spacer(Modifier.height(ShiinaSpacing.xs))
-            content()
+            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsFocusRequester provides focusRequester) {
+                content()
+            }
             Spacer(Modifier.height(ShiinaSpacing.xxxl))
         }
         }
@@ -209,11 +219,11 @@ private fun testTagSlug(text: String): String =
  *  reports its root Y for the measured scroll and paints an accentSoft highlight
  *  behind the row/card so the landing reads at a glance. When [requester] is given
  *  the node also brings itself into view (host fires it via PlainPage). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.settingsFocus(
     key: String,
     focusKey: String?,
-    requester: BringIntoViewRequester? = null,
     onPosition: (Float) -> Unit,
 ): Modifier {
     if (focusKey != key) return this
@@ -221,6 +231,7 @@ fun Modifier.settingsFocus(
         .testTag("settings/focus/$key")
         .background(LocalShiinaColors.current.accentSoft)
         .onGloballyPositioned { onPosition(it.positionInRoot().y) }
+    val requester = LocalSettingsFocusRequester.current
     if (requester != null) modifier = modifier.bringIntoViewRequester(requester)
     return modifier
 }
