@@ -54,7 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -86,6 +86,7 @@ import com.example.shiina.ui.theme.rememberReducedMotion
  * content so [settingsFocus] anchors can attach to it without any caller
  * naming the experimental [BringIntoViewRequester] type.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 val LocalSettingsFocusRequester = androidx.compose.runtime.compositionLocalOf<BringIntoViewRequester?> { null }
 
 /** PlainList page: 56dp TopBar + scrolling column, 16dp page padding, cards radius 22. */

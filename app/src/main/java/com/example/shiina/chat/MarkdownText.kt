@@ -21,7 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +54,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * P72: minimal Markdown renderer with no new dependencies.
@@ -71,6 +74,41 @@ private val MD_ITALIC = Regex("""(?<!\*)\*([^*\n]+)\*(?!\*)""")
 private val MD_CODE_SPAN = Regex("""`([^`]+)`""")
 private val MD_LINK = Regex("""\[([^\]]+)\]\((https?://[^)\s]+)\)""")
 private val MD_BARE_URL = Regex("""https?://[^\s)]+""")
+/**
+ * IMP-080: link surface that does NOT consume the down event. The stock
+ * clickable text wraps a tap detector (Initial pass) which consumes the
+ * down and wins its timeout race, so the ancestor MessageLongPress
+ * combined-clickable long-press never starts on a paragraph. This renders
+ * via BasicText (no gesture detector of its own) and observes taps in the
+ * Final pass: on a short tap it opens the URL string annotation at the
+ * tapped offset; a long-press, scroll, or second finger cancels the tap
+ * and never consumes, so the ancestor long-press (or scroll) still sees
+ * the gesture. Offsets come from TextLayoutResult, i.e. positions in the
+ * rendered string, matching the annotations built by buildAnnotated.
+ */
+@Composable
+private fun MarkdownLinkText(
+    annotated: AnnotatedString,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    BasicText(
+        text = annotated,
+        style = style,
+        modifier = modifier.pointerInput(annotated) {
+            detectTapGestures(onTap = { offset ->
+                val result = layout ?: return@detectTapGestures
+                val at = result.getOffsetForPosition(offset)
+                annotated.getStringAnnotations("URL", at, at)
+                    .firstOrNull()?.item?.let { openLink(context, it) }
+            })
+        },
+        onTextLayout = { layout = it },
+    )
+}
+
 @Composable
 fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = null) {
     val c = LocalShiinaColors.current
@@ -80,31 +118,29 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
     // IMP-080: no unconditional SelectionContainer here — it consumed the
     // long-press that MessageLongPress needs for Copy/Quote/Branch.
     // "Select text" in that menu wraps the bubble in SelectionContainer.
+    // Link taps resolve through MarkdownLinkText (rendered-string offsets),
+    // never raw-markdown offsets, so links after bold still hit.
     Column(modifier) {
         blocks.forEach { block ->
             when (block) {
-                is MdBlock.Heading -> Text(
-                    inlineAnnotated(block.text, base, c.accent),
+                is MdBlock.Heading -> MarkdownLinkText(
+                    annotated = inlineAnnotated(block.text, base, c.accent),
                     style = when (block.level) {
-                        1 -> ShiinaType.Title.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        2 -> ShiinaType.Title.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        else -> ShiinaType.BodyStrong.copy(fontWeight = FontWeight.Bold)
+                        1 -> ShiinaType.Title.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = base)
+                        2 -> ShiinaType.Title.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold, color = base)
+                        else -> ShiinaType.BodyStrong.copy(fontWeight = FontWeight.Bold, color = base)
                     },
-                    color = base,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
                 is MdBlock.Paragraph -> {
-                    val annotated = inlineAnnotated(block.text, base, c.accent)
-                    ClickableText(
-                        text = annotated,
+                    // IMP-080: BasicText + Final-pass tap (see MarkdownLinkText):
+                    // the down event stays unconsumed so the ancestor
+                    // MessageLongPress long-press still fires; a short tap
+                    // resolves the rendered-string URL annotation.
+                    MarkdownLinkText(
+                        annotated = inlineAnnotated(block.text, base, c.accent),
                         style = ShiinaType.Body.copy(color = base),
                         modifier = Modifier.padding(vertical = 3.dp),
-                        onClick = { offset ->
-                            // IMP-080: resolve via the rendered-string annotation
-                            // (offsets are into the rendered text, not raw md).
-                            annotated.getStringAnnotations("URL", offset, offset)
-                                .firstOrNull()?.item?.let { openLink(context, it) }
-                        },
                     )
                 }
                 is MdBlock.Code -> {
@@ -160,18 +196,16 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                 is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 4.dp)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(c.accent, RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(8.dp))
-                    Text(inlineAnnotated(block.text, base, c.accent), style = ShiinaType.Caption.copy(color = c.ink2, fontStyle = FontStyle.Italic))
+                    MarkdownLinkText(
+                        annotated = inlineAnnotated(block.text, base, c.accent),
+                        style = ShiinaType.Caption.copy(color = c.ink2, fontStyle = FontStyle.Italic),
+                    )
                 }
                 is MdBlock.ListItem -> Row(Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp)) {
                     Text(if (block.ordered) "${block.index}." else "•", style = ShiinaType.Body.copy(color = c.ink3), modifier = Modifier.width(20.dp))
-                    val annotated = inlineAnnotated(block.text, base, c.accent)
-                    ClickableText(
-                        text = annotated,
+                    MarkdownLinkText(
+                        annotated = inlineAnnotated(block.text, base, c.accent),
                         style = ShiinaType.Body.copy(color = base),
-                        onClick = { offset ->
-                            annotated.getStringAnnotations("URL", offset, offset)
-                                .firstOrNull()?.item?.let { openLink(context, it) }
-                        },
                     )
                 }
                 is MdBlock.Table -> Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).horizontalScroll(rememberScrollState())) {
@@ -181,7 +215,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                                 // IMP-046: no weight() inside horizontalScroll
                                 // (it collapsed columns); bounded cell width +
                                 // inline formatting, like other blocks.
-                                Text(inlineAnnotated(cell, base, c.accent), style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.widthIn(88.dp, 220.dp).padding(horizontal = 4.dp))
+                                MarkdownLinkText(annotated = inlineAnnotated(cell, base, c.accent), style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.widthIn(88.dp, 220.dp).padding(horizontal = 4.dp))
                             }
                         }
                     }

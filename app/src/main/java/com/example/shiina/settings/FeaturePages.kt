@@ -561,7 +561,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? 
     var runtimeFocusY by remember { mutableStateOf<Float?>(null) }
     PlainPage(title = Feature.RUNTIME, onBack = onBack, focusKey = focusKey, focusTargetY = runtimeFocusY) {
         GroupCard(
-            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey, { runtimeFocusY = it }),
         ) {
             if (sandboxPortPresent) {
                 ListRow("Sandbox runtime", subtitle = "App sandbox port is present on this build.", value = "Present", chevron = false, first = true)
@@ -590,7 +590,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? 
         }
         GroupLabel("Workspaces (filesDir/workspaces)")
         GroupCard(
-            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_USAGE, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_USAGE, focusKey, { runtimeFocusY = it }),
         ) {
             val entries = workspaces
             when {
@@ -612,7 +612,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? 
         Spacer(Modifier.height(12.dp))
         if (confirmClear) {
             GroupCard(
-                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }),
             ) {
                 ListRow(
                     "Clear all workspace files?",
@@ -638,7 +638,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit, focusKey: String? 
             ShiinaButton("Keep files", { confirmClear = false }, large = false)
         } else {
             Box(
-                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }, runtimeFocusRequester),
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_RESET, focusKey, { runtimeFocusY = it }),
             ) {
             ShiinaButton("Clear workspace files…", { confirmClear = true }, large = false)
             }
@@ -666,7 +666,7 @@ private fun ShizukuPage(context: Context, onBack: () -> Unit, focusKey: String? 
     var shizukuFocusY by remember { mutableStateOf<Float?>(null) }
     PlainPage(title = Feature.SHIZUKU, onBack = onBack, focusKey = focusKey, focusTargetY = shizukuFocusY) {
         GroupCard(
-            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SHIZUKU, focusKey, { shizukuFocusY = it }, shizukuFocusRequester),
+            modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SHIZUKU, focusKey, { shizukuFocusY = it }),
         ) {
             ListRow("Status", value = statusLine, chevron = false, first = true)
             ListRow(

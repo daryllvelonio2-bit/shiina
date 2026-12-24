@@ -139,9 +139,15 @@ fun ChatScreen(
     var pendingCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingCapture: CaptureTarget? = pendingCaptureUri?.let { saved ->
         runCatching { android.net.Uri.parse(saved) }.getOrNull()?.let { uri ->
+            // CameraCapture writes cacheDir/capture/<name>, so its FileProvider
+            // URI path is exactly ["capture", name]: restore that cache file.
+            // (paths.drop(1) rebuilt cacheDir/<name> — wrong directory, so a
+            // restored FileProvider capture degraded to a MediaStore row.)
             val file = runCatching {
                 val paths = uri.pathSegments
-                    if (paths.size >= 2) java.io.File(context.cacheDir, paths.drop(1).joinToString("/")) else null
+                if (paths.size == 2 && paths[0] == "capture") {
+                    java.io.File(java.io.File(context.cacheDir, "capture"), paths[1])
+                } else null
             }.getOrNull()
             if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
             else CaptureTarget.PendingImage(uri)

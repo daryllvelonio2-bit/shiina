@@ -68,7 +68,7 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
     PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Runtime")
         GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_NETWORK, focusKey, { focusY = it }, sandboxFocusRequester),
+            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_NETWORK, focusKey, { focusY = it }),
         ) {
             ListRow(
                 "Sandbox runtime",
@@ -102,7 +102,7 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
         }
         GroupLabel("Workspaces (filesDir/workspaces)")
         GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_USAGE, focusKey, { focusY = it }, sandboxFocusRequester),
+            modifier = Modifier.settingsFocus(SettingsFocusKey.SANDBOX_USAGE, focusKey, { focusY = it }),
         ) {
             val entries = workspaces
             when {

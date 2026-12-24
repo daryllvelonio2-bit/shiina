@@ -183,7 +183,25 @@ fun DockedComposer(
     // lifetime, destroyed when the composer leaves the tree.
     val voice = remember(context) { VoiceInputController(context) }
     val voiceState by voice.state.collectAsState()
-    DisposableEffect(voice) { onDispose { voice.destroy() } }
+    // IMP-081: the live hold-to-talk session resolved from VoiceSource, so the
+    // ListeningCard's Cancel/Send end the same session the mic really started
+    // (pack/vendor sessions are not owned by the system voice controller).
+    val holdSession = remember {
+        mutableStateOf<com.example.shiina.voice.VoiceSource.Session?>(null)
+    }
+    // IMP-081: a hold still up when this composer leaves the tree (Activity
+    // teardown mid-press, layout-branch swap) cannot wait for a gesture end
+    // event, so the app-scoped hold flag is cleared with the controller — no
+    // ListeningCard can outlive the gesture that raised it.
+    DisposableEffect(voice) {
+        onDispose {
+            runCatching { holdSession.value?.cancel() }
+            holdSession.value = null
+            state.holding = false
+            state.holdSeconds = 0
+            voice.destroy()
+        }
+    }
     // hold-to-talk elapsed
     LaunchedEffect(state.holding) {
         if (state.holding) {
@@ -428,7 +446,7 @@ fun DockedComposer(
             }
         }
         AnimatedVisibility(state.holding) {
-            ListeningCard(state, voiceState, voice)
+            ListeningCard(state, voiceState, voice, holdSession)
         }
         // IMP-167: slash-command quick-insert palette. Typing `/` (or
         // `/filter`) at the start of the draft pops prompt templates,
@@ -513,7 +531,7 @@ fun DockedComposer(
         }
         ComposerBar(
             state, onShowPlus, onShowNextTurn, voice,
-            { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, conversationId,
+            { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, holdSession, conversationId,
             composerValue = composerValue,
             onComposerValue = { next ->
                 composerValue = next
@@ -1015,6 +1033,8 @@ private fun ListeningCard(
     state: ChatState,
     voice: com.example.shiina.setup.VoiceUiState,
     controller: VoiceInputController? = null,
+    /** IMP-081: the session the hold really started (pack/vendor included). */
+    session: androidx.compose.runtime.MutableState<com.example.shiina.voice.VoiceSource.Session?>? = null,
 ) {
     val c = LocalShiinaColors.current
     val heard = when {
@@ -1066,6 +1086,8 @@ private fun ListeningCard(
                         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                 controller?.cancel()
+                                runCatching { session?.value?.cancel() }
+                                session?.value = null
                                 state.holding = false
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1075,6 +1097,8 @@ private fun ListeningCard(
                         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.ink)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, enabled = heard.isNotBlank()) {
                                 controller?.stop()
+                                runCatching { session?.value?.stop() }
+                                session?.value = null
                                 state.draft = if (state.draft.isBlank()) heard else state.draft + " " + heard
                                 state.holding = false
                                 state.send()
@@ -1117,6 +1141,8 @@ private fun ComposerBar(
     onShowNextTurn: () -> Unit,
     voice: VoiceInputController,
     onRequestMic: () -> Unit,
+    /** IMP-081: the live hold-to-talk session, so the ListeningCard can end it. */
+    holdSession: androidx.compose.runtime.MutableState<com.example.shiina.voice.VoiceSource.Session?>? = null,
     /** P59: conversation the per-chat model override is persisted under. */
     conversationId: String = ChatModelChoice.SINGLE_CONVERSATION,
     /** IMP-167: the composer's TextFieldValue (cursor ownership lives in DockedComposer). */
@@ -1143,7 +1169,7 @@ private fun ComposerBar(
                 InlineSlot(visible = !twoLines) { PlusButton(onShowPlus) }
                 InlineSlot(visible = !twoLines) { SlashButton(onOpenSlash) }
                 ComposerField(state, placeholder, Modifier.weight(1f), composerValue, onComposerValue, onDismissSlash)
-                InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic) }
+                InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic, holdSession) }
                 InlineSlot(visible = !twoLines) { SendOrStop(state) }
             }
             if (twoLines) {
@@ -1152,7 +1178,7 @@ private fun ComposerBar(
                     SlashButton(onOpenSlash)
                     NextTurnChip(state, conversationId, onShowNextTurn)
                     Spacer(Modifier.weight(1f))
-                    MicButton(state, voice, onRequestMic)
+                    MicButton(state, voice, onRequestMic, holdSession)
                     SendOrStop(state)
                 }
             }
@@ -1171,10 +1197,9 @@ private fun ComposerField(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    // IMP-081: Enter-to-send opt-in (default off = newline).
-    val enterToSend = remember(context) {
-        com.example.shiina.settings.SettingsPrefs.getEnterToSend(context)
-    }
+    // IMP-081: Enter-to-send opt-in (default off = newline). Read per key
+    // press from the cached SettingsPrefs snapshot, so flipping the switch in
+    // Developer options applies without recreating the composer.
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(state.focused) { if (state.focused) keyboard?.show() }
@@ -1212,7 +1237,7 @@ private fun ComposerField(
                         true
                     }
                     // IMP-081: plain Enter sends only when the pref is on.
-                    event.key == Key.Enter && enterToSend -> {
+                    event.key == Key.Enter && com.example.shiina.settings.SettingsPrefs.getEnterToSend(context) -> {
                         if (state.draft.isNotBlank()) state.send()
                         true
                     }
@@ -1296,7 +1321,12 @@ private fun PlusButton(onClick: () -> Unit) {
  * the hold (the controller surfaces the honest denied state).
  */
 @Composable
-private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMic: () -> Unit) {
+private fun MicButton(
+    state: ChatState,
+    voice: VoiceInputController,
+    onRequestMic: () -> Unit,
+    holdSession: androidx.compose.runtime.MutableState<com.example.shiina.voice.VoiceSource.Session?>? = null,
+) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val currentState by rememberUpdatedState(state)
@@ -1318,55 +1348,76 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         dragY = 0f
+                        started = false
                         if (currentState.handsFree) {
                             // IMP-177: hands-free already owns the microphone;
                             // hold-to-talk is off until the mode is stopped.
-                            started = false
                         } else if (currentVoice.needsPermission()) {
+                            // IMP-081: ask only — never start a hold whose finger
+                            // may already be up; the grant shows the hold-again note.
                             currentRequest()
                         } else {
-                            currentState.holding = true
                             routedFinal = ""
                             val session = com.example.shiina.voice.VoiceSource.session(
                                 context, currentVoice,
                                 onFinal = { routedFinal = it },
                             )
                             routedSession = session
-                            session.start()
+                            holdSession?.value = session
                             started = true
+                            // IMP-081: raise the ListeningCard only after the
+                            // session really started, so a failed start cannot
+                            // leave the card up with no recognizer behind it.
+                            if (runCatching { session.start() }.isSuccess) {
+                                currentState.holding = true
+                            } else {
+                                runCatching { session.cancel() }
+                                routedSession = null
+                                holdSession?.value = null
+                                started = false
+                            }
                         }
                     },
                     onDragEnd = {
                         val s = currentState
                         val v = currentVoice
                         if (started) {
-                            val session = routedSession
+                            val live = holdSession?.value ?: routedSession
                             val heard = (routedFinal.ifBlank { v.state.value.finalText.ifBlank { v.state.value.partialText } }).trim()
-                            when {
+                            // IMP-081: the ListeningCard's Cancel/Send already
+                            // ended this session (its holdSession slot is
+                            // cleared) — drop the leftover session and never
+                            // re-draft or re-send the words it carried.
+                            if (holdSession != null && holdSession.value == null) {
+                                runCatching { routedSession?.cancel() }
+                                s.holding = false
+                            } else when {
 dragY <= -sendThresholdPx && heard.isNotBlank() -> {
-                                    session?.stop()
+                                    runCatching { live?.stop() }
                                     s.draft = heard
                                     s.holding = false
                                     s.send()
                                 }
                                 dragY > 0f -> {
-                                    session?.cancel()
+                                    runCatching { live?.cancel() }
                                     s.holding = false
                                 }
                                 else -> {
                                     if (heard.isNotBlank()) s.draft = heard
-                                    session?.stop()
+                                    runCatching { live?.stop() }
                                     s.holding = false
                                 }
                             }
                             routedSession = null
+                            holdSession?.value = null
                         }
                         started = false
                     },
                     onDragCancel = {
                         if (started) {
-                            routedSession?.cancel()
+                            runCatching { (holdSession?.value ?: routedSession)?.cancel() }
                             routedSession = null
+                            holdSession?.value = null
                             currentState.holding = false
                         }
                         started = false

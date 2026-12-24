@@ -150,7 +150,7 @@ fun ConnectHubRoot(
     var hubFocusY by remember { mutableStateOf<Float?>(null) }
     PlainPage(title = "Use from other AIs", onBack = onBack, focusKey = focusKey, focusTargetY = hubFocusY) {
         GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.REMOTE_DEVICE_ACCESS, focusKey, { hubFocusY = it }, hubFocusRequester),
+            modifier = Modifier.settingsFocus(SettingsFocusKey.REMOTE_DEVICE_ACCESS, focusKey, { hubFocusY = it }),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -322,7 +322,7 @@ fun ConnectHubRoot(
         if (onOpenTaskLog != null) {
             GroupLabel("Records")
             GroupCard(
-                modifier = Modifier.settingsFocus(SettingsFocusKey.MCP_HISTORY, focusKey, { hubFocusY = it }, hubFocusRequester),
+                modifier = Modifier.settingsFocus(SettingsFocusKey.MCP_HISTORY, focusKey, { hubFocusY = it }),
             ) {
                 ListRow(
                     "Computer task log",
