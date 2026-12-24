@@ -7,7 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * JVM tests for the Context-free ring contract of [DiagLog] (P234).
+ * JVM tests for the Context-free ring contract of [DiagLog] (P234), plus the
+ * M32 single-logger entry points ([DiagLog.warn] / [DiagLog.error]).
  *
  * Without `bind(context)` nothing touches disk: entries recorded before
  * binding stay in the ring (the documented merge contract), blank events
@@ -97,5 +98,26 @@ class DiagLogTest {
         // the process-wide default handler and binds a Context); the
         // shipped initial state is simply "not installed".
         assertFalse(CrashGuard.isInstalled())
+    }
+
+    @Test
+    fun warnAndErrorLandInTheRingWithTagAndThrowable() {
+        DiagLog.warn("diagtest-tag", "plain warning")
+        DiagLog.error("diagtest-tag", "failed thing", IllegalStateException("boom"))
+        val recent = DiagLog.recent(10)
+        assertEquals(2, recent.size)
+        // Newest first: the error, then the warning.
+        assertEquals("error:diagtest-tag", recent[0].event)
+        assertEquals("failed thing (IllegalStateException: boom)", recent[0].detail)
+        assertEquals("warn:diagtest-tag", recent[1].event)
+        assertEquals("plain warning", recent[1].detail)
+    }
+
+    @Test
+    fun warnAppendsThrowableTypeAndMissingMessage() {
+        DiagLog.warn("diagtest-tag", "no message here", IllegalStateException())
+        val entry = DiagLog.recent(1).single()
+        assertEquals("warn:diagtest-tag", entry.event)
+        assertEquals("no message here (IllegalStateException: no message)", entry.detail)
     }
 }

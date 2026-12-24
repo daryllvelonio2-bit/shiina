@@ -39,7 +39,7 @@ internal object WirelessPairingNavigator {
     private val pairingTitles = setOf("Pair device with pairing code")
     private val switchIds = setOf("android:id/switch_widget", "android:id/checkbox")
     private val dialogIds = setOf("alertTitle", "button1", "button2")
-    private val consentPackages = setOf("android", SystemPackages.SYSTEM_UI)
+    private val consentPackages = setOf(SystemPackages.FRAMEWORK, SystemPackages.SYSTEM_UI)
 
     suspend fun openPairing(
         context: Context,

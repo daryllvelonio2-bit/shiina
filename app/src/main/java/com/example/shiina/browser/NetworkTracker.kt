@@ -2,7 +2,6 @@ package com.example.shiina.browser
 
 import com.example.shiina.diagnostics.DiagLog
 
-import android.util.Log
 import com.example.shiina.core.cap.web.CapturedResponse
 import com.example.shiina.core.cap.web.NetworkLedger
 import com.example.shiina.core.cap.web.cdp.CdpSession
@@ -114,7 +113,7 @@ internal class NetworkTracker(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.i(TAG, "getResponseBody $id failed: ${e.message}")
+                DiagLog.warn(TAG, "getResponseBody $id failed", e)
             }
         }
         synchronized(ledger) { ledger.get(id) }

@@ -2456,7 +2456,7 @@ class PhoneScreenPort(
             return ActionResult.Failed("no_user_app", "The user's screen shows no app right now (home screen or nothing readable). Ask which app they mean, then open it with phone_launch_app.")
         }
         val shown = pkg ?: unreadable!!
-        if (shown == appContext.packageName || shown == "android" || shown == SystemPackages.SYSTEM_UI || shown in homePackages()) {
+        if (shown == appContext.packageName || shown == SystemPackages.FRAMEWORK || shown == SystemPackages.SYSTEM_UI || shown in homePackages()) {
             return ActionResult.Failed("no_user_app", "The user's screen shows no app right now (home screen, Shiina itself, or system UI). Ask which app they mean, then open it with phone_launch_app.")
         }
         // Single real display: the user's app is already on Shiina's screen.
@@ -2526,7 +2526,7 @@ class PhoneScreenPort(
         appContext.packageManager.queryIntentActivities(intent, 0)
             .mapNotNull { it.activityInfo?.packageName }
             .toSet()
-    }.getOrDefault(emptySet()) + "android"
+    }.getOrDefault(emptySet()) + SystemPackages.FRAMEWORK
 
     private fun readUsers(um: UserManager, currentId: Int): List<AppCopies.User> {
         val handles: List<android.os.UserHandle> = runCatching {

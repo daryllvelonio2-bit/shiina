@@ -116,10 +116,9 @@ class ProactiveRuntime(
         budgetLimit = { ProactiveBudget.DEFAULT_DAILY_LIMIT },
         language = ::triageLanguage,
         // P193 diag producer: counts-only lines -> DiagLog, gated on the
-        // persisted diagnostics-log switch; logcat keeps the same line
-        // either way (device debug), DiagLog only when the switch is on.
+        // persisted diagnostics-log switch (device debug logcat is not
+        // written here: warnings/errors go through the one M32 logger).
         log = { line ->
-            Log.i(TAG, line)
             if (runCatching {
                     com.example.shiina.settings.SettingsPrefs.getDiagnosticsLog(app)
                 }.getOrDefault(false)
@@ -521,14 +520,14 @@ class ProactiveRuntime(
 
     private fun unbind() {
         runCatching { NotificationListenerService.requestUnbind(component) }
-            .onFailure { Log.i(TAG, "unbind refused: ${it.javaClass.simpleName}") }
+            .onFailure { DiagLog.warn(TAG, "unbind refused", it) }
         service = null
         connected.value = false
     }
 
     private fun rebind() {
         runCatching { NotificationListenerService.requestRebind(component) }
-            .onFailure { Log.i(TAG, "rebind refused: ${it.javaClass.simpleName}") }
+            .onFailure { DiagLog.warn(TAG, "rebind refused", it) }
         reconnectLater()
     }
 
@@ -543,7 +542,7 @@ class ProactiveRuntime(
                     NotificationListenerService.requestUnbind(component)
                     NotificationListenerService.requestRebind(component)
                 }.onSuccess { Log.i(TAG, "listener not bound after rebind, asked the system to register it again") }
-                    .onFailure { Log.i(TAG, "re-register refused: ${it.javaClass.simpleName}") }
+                    .onFailure { DiagLog.warn(TAG, "re-register refused", it) }
             }
         }
     }
@@ -551,7 +550,7 @@ class ProactiveRuntime(
     /** Unlock/connect catch-up: reconcile with the shade, then admit what is still there. */
     private fun catchUp(s: ShiinaNotificationListener) {
         val active = ShiinaNotificationListener.activeOrNull() ?: run {
-            Log.i(TAG, "catch-up read failed, still owed")
+            DiagLog.warn(TAG, "catch-up read failed, still owed")
             return
         }
         val dropped = inbox.retainKeys(active.mapNotNullTo(HashSet()) { it.key })

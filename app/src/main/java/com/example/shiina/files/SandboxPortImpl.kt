@@ -1,7 +1,6 @@
 package com.example.shiina.files
 
 import android.content.Context
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
@@ -14,6 +13,7 @@ import com.example.shiina.core.cap.sandbox.SandboxPort
 import com.example.shiina.core.cap.sandbox.SandboxProcess
 import com.example.shiina.core.cap.sandbox.SandboxShell
 import com.example.shiina.core.cap.sandbox.SandboxStatus
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.core.cap.sandbox.ShareRules
 import com.example.shiina.core.learn.knowledge.ScriptEntry
 import com.example.shiina.core.workspace.DirQuota
@@ -308,7 +308,7 @@ object SandboxRuntimeProbe {
             LinkOption.NOFOLLOW_LINKS,
         )
         return Result(
-            abiSupported = Build.SUPPORTED_ABIS.contains(REQUIRED_ABI),
+            abiSupported = DeviceProfiles.identity.abis.contains(REQUIRED_ABI),
             presentLibs = present,
             missingLibs = LIBRARIES - present.toSet(),
             rootfsAssetPresent = assetPresent,
@@ -445,7 +445,7 @@ class SandboxPortImpl(
         val p = runtimeProbe
         return when {
             !p.abiSupported -> SandboxStatus.Unsupported(
-                "The Linux sandbox needs a ${SandboxRuntimeProbe.REQUIRED_ABI} device (this device reports ${Build.SUPPORTED_ABIS.joinToString(", ")}).")
+                "The Linux sandbox needs a ${SandboxRuntimeProbe.REQUIRED_ABI} device (this device reports ${DeviceProfiles.identity.abis.joinToString(", ")}).")
             p.missingLibs.isNotEmpty() || !p.rootfsAssetPresent -> when {
                 p.nothingPresent -> SandboxStatus.Unsupported(
                     "No Linux runtime is bundled with this build (${p.missingDescription()}).")

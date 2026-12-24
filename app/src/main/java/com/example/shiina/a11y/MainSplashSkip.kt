@@ -59,7 +59,7 @@ internal class MainSplashSkip(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
             ).mapNotNull { it.activityInfo?.packageName }
         }.getOrDefault(emptyList())
-        setOf(service.packageName, SystemPackages.SYSTEM_UI, "android") + home
+        setOf(service.packageName, SystemPackages.SYSTEM_UI, SystemPackages.FRAMEWORK) + home
     }
 
     private val scan = SplashScan(

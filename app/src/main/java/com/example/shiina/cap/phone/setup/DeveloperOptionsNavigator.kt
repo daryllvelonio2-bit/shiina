@@ -35,7 +35,7 @@ internal object DeveloperOptionsNavigator {
     )
     private val developerTitles = setOf("Developer options")
     private val usbDebuggingTitles = setOf("USB debugging")
-    private val systemPromptPackages = setOf("android", SystemPackages.SYSTEM_UI)
+    private val systemPromptPackages = setOf(SystemPackages.FRAMEWORK, SystemPackages.SYSTEM_UI)
     private val modalIds = setOf("alertTitle", "button1", "button2", "password_entry", "pinEntry", "lockPattern", "lockPatternView", "lock_password")
 
     /** Package-pin the given intent to the system Settings app. Keep the wizard's manual fallback when resolution fails. */

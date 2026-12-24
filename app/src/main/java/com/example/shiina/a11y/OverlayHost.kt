@@ -1,5 +1,7 @@
 package com.example.shiina.a11y
 
+import com.example.shiina.cap.phone.a11y.AppBounds
+import com.example.shiina.cap.phone.a11y.FullscreenApp
 import com.example.shiina.diagnostics.DiagLog
 
 import android.annotation.SuppressLint
@@ -24,7 +26,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import android.view.Display
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -210,8 +211,37 @@ class OverlayHost internal constructor(private val service: ScreenAccessibility)
         .map { readImeTop() }
         .distinctUntilChanged()
 
-    /** Capsule fullscreen detection is not wired in Shiina; always false. */
-    fun fullscreenChanges(): Flow<Boolean> = flowOf(false)
+    /** M31 — live fullscreen state: re-reads the top application window on every window change and
+     *  decides with [FullscreenApp]. Emits the current state first, then distinct changes only.
+     *  Honest false when the metrics/insets cannot be read (the pure detector also requires the
+     *  status bar to be known-hidden). */
+    fun fullscreenChanges(): Flow<Boolean> = service.windowChanges().onStart { emit(Unit) }
+        .map { readFullscreen() }
+        .distinctUntilChanged()
+
+    private fun readFullscreen(): Boolean = runCatching {
+        // currentWindowMetrics / window insets need API 30; older systems honestly read as not fullscreen.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val m = wm().currentWindowMetrics
+        val insets = m.windowInsets
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val statusBarVisible = insets.isVisible(WindowInsets.Type.statusBars())
+        val top = service.windowsOn(Display.DEFAULT_DISPLAY)
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .maxByOrNull { it.layer }
+            ?: return false
+        val b = Rect().also(top::getBoundsInScreen)
+        FullscreenApp.matches(
+            width = m.bounds.width(),
+            height = m.bounds.height(),
+            statusBarVisible = statusBarVisible,
+            app = AppBounds(b.left, b.top, b.right, b.bottom),
+            navigationInset = bars.bottom,
+            leftInset = bars.left,
+            topInset = bars.top,
+            rightInset = bars.right,
+        )
+    }.getOrDefault(false)
 
     private fun readImeTop(): Int? = runCatching {
         service.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }

@@ -3,8 +3,8 @@ package com.example.shiina.files.sandbox
 import com.example.shiina.diagnostics.DiagLog
 
 import android.content.Context
-import android.os.Build
 import com.example.shiina.core.cap.sandbox.RootfsExtractor
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.core.cap.sandbox.SandboxStatus
 import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.settings.SettingsPrefs
@@ -109,7 +109,7 @@ class RootfsInstaller(
     private val dirs: SandboxDirs,
     private val state: SandboxState,
     private val bundle: RuntimeBundle,
-    private val abis: () -> List<String> = { Build.SUPPORTED_ABIS.toList() },
+    private val abis: () -> List<String> = { DeviceProfiles.identity.abis },
     private val freeBytes: () -> Long = { dirs.root.parentFile?.usableSpace ?: 0L },
     /** Run `libshiinarun.so --self-test`; returns (exit code, output). */
     private val selfTest: suspend () -> Pair<Int, String> = { runSelfTest(dirs) },

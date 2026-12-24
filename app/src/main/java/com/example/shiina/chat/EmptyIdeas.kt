@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.shiina.core.chat.EmptyIdeas
+import com.example.shiina.device.SystemPackages
 import com.example.shiina.settings.SettingsLinks
 import com.example.shiina.ui.theme.ShiinaIcons
 import kotlin.random.Random
@@ -100,7 +101,7 @@ fun loadEmptyIdeas(context: Context, random: Random): List<Idea> {
     fun installed(pkg: String): Boolean = runCatching { pm.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
     fun handler(intent: Intent): String? = runCatching {
         pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            .map { it.activityInfo.packageName }.firstOrNull { it != "android" && !isOwn(context, it) }
+            .map { it.activityInfo.packageName }.firstOrNull { it != SystemPackages.FRAMEWORK && !isOwn(context, it) }
     }.getOrNull()
 
     val library = caseLibrary.mapIndexedNotNull { i, entry ->

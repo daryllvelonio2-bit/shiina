@@ -11,9 +11,8 @@ import java.util.Locale
 /**
  * Real values for Settings › Advanced and Settings › About.
  *
- * Every `android.*` read lives in this file behind a small wrapper that either
- * takes a [Context] or reads a static [Build] field, and every string the UI
- * shows is produced by a pure function here — no Robolectric needed: the tests
+ * Device/OS facts read the one M33 identity (device/DeviceProfiles.identity);
+ * every string the UI shows is produced by a pure function here — no Robolectric needed: the tests
  * call [AppFacts.resolveVersion], [AppFacts.androidCodename],
  * [AppFacts.formatBytes], [AppFacts.dirSize], [AppFacts.storageFromBlocks],
  * [AppFacts.deviceLabel], [AppFacts.osLabel], [AppFacts.storageLabel],
@@ -85,11 +84,12 @@ object AppFacts {
 
     // ------------------------------------------------------------------ os
 
-    /** Reads Build.VERSION: release string, SDK int, plus the pure [androidCodename] mapping. */
+    /** Reads the platform version from the one M33 Build read (device/DeviceProfiles.identity). */
     fun osFacts(): OsFacts = runCatching {
-        val sdkInt = Build.VERSION.SDK_INT
+        val identity = DeviceProfiles.identity
+        val sdkInt = identity.sdk
         OsFacts(
-            release = Build.VERSION.RELEASE?.trim().orEmpty(),
+            release = identity.androidRelease.trim(),
             sdkInt = sdkInt,
             codename = androidCodename(sdkInt),
         )
@@ -236,10 +236,10 @@ object AppFacts {
 /** App identity: [versionName] plus [versionCode] from PackageManager (or a pure fallback). */
 data class AppVersionInfo(val versionName: String, val versionCode: Long)
 
-/** Android platform facts: Build.VERSION release + SDK int and the pure codename. */
+/** Android platform facts: version release + SDK int and the pure codename. */
 data class OsFacts(val release: String, val sdkInt: Int, val codename: String)
 
-/** Hardware facts from the Build fields. */
+/** Hardware facts from the one device identity. */
 data class DeviceFacts(val manufacturer: String, val model: String)
 
 /** Internal storage in bytes (StatFs on the app data partition). */

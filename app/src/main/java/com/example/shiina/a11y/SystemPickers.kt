@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
+import com.example.shiina.device.SystemPackages
 
 /**
  * The package of system UI launched by the target app (permission dialogs, pickers, file and photo pickers): appearing in the foreground does not count as being switched away.
@@ -12,7 +13,7 @@ import android.provider.Settings
  */
 object SystemPickers {
     /** The package of the system built-in picker (ResolverActivity, etc.). */
-    const val SYSTEM_PACKAGE = "android"
+    const val SYSTEM_PACKAGE = SystemPackages.FRAMEWORK
     private const val ACTION_REQUEST_PERMISSIONS = "android.content.pm.action.REQUEST_PERMISSIONS"
 
     fun intents(): List<Intent> = buildList {

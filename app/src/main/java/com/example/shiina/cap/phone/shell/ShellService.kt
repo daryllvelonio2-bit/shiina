@@ -31,6 +31,7 @@ import com.example.shiina.core.device.shell.HelperHandoff
 import com.example.shiina.core.device.shell.KeyInjection
 import com.example.shiina.core.screen.uistate.AppCopies
 import com.example.shiina.device.MainScreen
+import com.example.shiina.device.SystemPackages
 import java.io.File
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
@@ -865,7 +866,7 @@ class ShellService(
 
         // SystemUI convention: a clipboard from shell carrying this suppresses the "copied" overlay (otherwise it pops on the user's main screen).
         internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE" // ClipDescription.EXTRA_IS_SENSITIVE(API 33)
-        internal const val EXTRA_SUPPRESS_CLIPBOARD_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY"
+        internal const val EXTRA_SUPPRESS_CLIPBOARD_OVERLAY = "${SystemPackages.SYSTEM_UI}.SUPPRESS_CLIPBOARD_OVERLAY"
 
         /**
          * Whether a task (packages on the page [taskPackages], owning user [taskUser], null when unreadable) is [packageName]'s copy in [userId]'s user.

@@ -1,8 +1,8 @@
 package com.example.shiina.files.sandbox
 
 import android.content.Context
-import android.os.Build
 import com.example.shiina.core.cap.sandbox.SandboxStatus
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.core.workspace.SandboxTree
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,7 +51,7 @@ class SandboxState internal constructor(
     private val defaultNetworkAllowed: () -> Boolean = { true },
 ) {
     constructor(context: Context, tree: SandboxTree = SandboxTree(), defaultNetworkAllowed: () -> Boolean = { true }) : this(
-        SandboxDirs(context, tree), File(context.filesDir, "sandbox-settings.json"), { Build.SUPPORTED_ABIS.toList() }, defaultNetworkAllowed,
+        SandboxDirs(context, tree), File(context.filesDir, "sandbox-settings.json"), { DeviceProfiles.identity.abis }, defaultNetworkAllowed,
     )
 
     private val recordFile get() = File(dirs.root, "state.json")
