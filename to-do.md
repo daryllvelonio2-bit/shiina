@@ -249,6 +249,7 @@
   - **Problem:** Mutating `systemPrompt` mid-run (`ToolOffer.refresh`) breaks provider prompt caching; `history` + `Shots.recalls` pin 25–60+ MB of Base64/PNGs in RAM; `ScreenSession` captures 4–5 shots per step and `Locator` up to 8 vision calls; `"phone"` `elements` has `Int.MAX_VALUE` cap.  
   - **Improvement:** Put dynamic tool-group notices in trailing `<context>` messages (keeping zone-0 `systemPrompt` stable), spill history images to disk, reuse fresh `ConfirmDecision` snapshots, cap `"phone"` elements (~250–300) + global `ToolDispatcher` output ceiling (24k chars), and cache `overhead`/prefix checks.  
   - **Test (`IMP-035`):** Run a 30-step phone+web task with Anthropic/DeepSeek. **Expected:** >80% cached token hits, <8 MB image heap, and ≥30% lower step latency. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed (partial, IMP-035):** `ScreenSession.kt:40,75-76` caps `"phone"` element reads at `PHONE_MAX_ELEMENTS = 280` (was `Int.MAX_VALUE`); remaining items (zone-0 prompt stability, history image spill, capture reuse, 24k dispatcher ceiling, overhead cache) still open.  
 
 ---
 

@@ -36,6 +36,8 @@ import com.example.shiina.core.tool.okObj
 import com.example.shiina.core.net.UrlHost
 
 internal const val MAX_ELEMENTS = 200
+/** Phone screen reads keep at most this many elements; overflow is reported by the existing truncated count. */
+internal const val PHONE_MAX_ELEMENTS = 280
 /** How many diffs may follow one full screen at most. */
 private const val MAX_CHAIN_DIFFS = 5
 /** Cap on waiting for the UI to settle before reading after a write. */
@@ -70,8 +72,8 @@ internal class ScreenSession(
     vision: VisionService? = null,
     private val adaptiveVision: Boolean = false,
 ) {
-    /** Phone model results are not truncated by element count; web pages keep their own output budget. */
-    private val modelElementsLimit get() = if (surface.id == "phone") Int.MAX_VALUE else MAX_ELEMENTS
+    /** Phone results are capped at [PHONE_MAX_ELEMENTS] so large pages do not flood the prompt; web pages keep [MAX_ELEMENTS]. */
+    private val modelElementsLimit get() = if (surface.id == "phone") PHONE_MAX_ELEMENTS else MAX_ELEMENTS
     val screen: ScreenPort get() = surface.screen
     private var textOnlyDepth = 0
 
