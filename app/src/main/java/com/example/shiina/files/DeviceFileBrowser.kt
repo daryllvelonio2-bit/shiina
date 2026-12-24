@@ -217,6 +217,20 @@ data class TreeChild(
     val mime: String?,
 )
 
+/**
+ * IMP-121: document (or tree) id a URI points at — the document id itself for
+ * document URIs, the tree-root id otherwise. Single source for [TreeBrowser]
+ * navigation and [com.example.shiina.pluginsapp.PluginStore] cycle guards.
+ * Pure id extraction (no provider calls); null only when the URI carries
+ * neither form.
+ */
+fun treeDocumentIdOf(context: Context, treeUri: Uri): String? =
+    (if (DocumentsContract.isDocumentUri(context, treeUri)) {
+        runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
+    } else {
+        null
+    }) ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+
 object TreeBrowser {
     /**
      * Children of [treeUri]. For a tree root this is the root's own children;
@@ -225,13 +239,12 @@ object TreeBrowser {
      * original implementation always called `getTreeDocumentId`, so every
      * subfolder re-listed the root — breaking navigation and, via
      * `PluginStore.copyTree`, recursing the root infinitely. Falls back to
-     * the tree-document id when the URI isn't a document URI.
+     * the tree-document id when the URI isn't a document URI. (IMP-121/IMP-029)
      */
     fun children(context: Context, treeUri: Uri): List<TreeChild> {
         val resolver = context.contentResolver
-        val docId = if (DocumentsContract.isDocumentUri(context, treeUri)) {
-            runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
-        } else null ?: DocumentsContract.getTreeDocumentId(treeUri)
+        val docId = treeDocumentIdOf(context, treeUri)
+            ?: DocumentsContract.getTreeDocumentId(treeUri)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -271,11 +284,7 @@ object TreeBrowser {
      * (breadcrumb segments). Falls back to the trailing document-id segment.
      */
     fun rootName(context: Context, treeUri: Uri): String {
-        val docId: String = (if (DocumentsContract.isDocumentUri(context, treeUri)) {
-            runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
-        } else {
-            null
-        }) ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
+        val docId: String = treeDocumentIdOf(context, treeUri) ?: return treeUri.toString()
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
         runCatching {
             context.contentResolver.query(
@@ -287,6 +296,29 @@ object TreeBrowser {
             }
         }
         return docId.substringAfterLast(':').ifEmpty { docId }
+    }
+
+    /**
+     * Display name of [uri] as providers expose it (`OpenableColumns`
+     * `DISPLAY_NAME`) — the name a non-tree document URI (single-file SAF
+     * pick, e.g. a plugin `.zip`) actually carries. Falls back to the last
+     * path segment, then null. IMP-121: `importZip` on a non-tree URI must
+     * not name the plugin after the whole content URI.
+     */
+    fun displayNameOf(context: Context, uri: Uri): String? {
+        val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)
+        runCatching {
+            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val at = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (at >= 0 && !c.isNull(at)) {
+                        val name = c.getString(at)?.trim()?.takeIf { it.isNotEmpty() }
+                        if (name != null) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /** Persists read (and write, where offered) access for a granted tree. */
@@ -336,7 +368,7 @@ fun DeviceFileBrowserRoot(
             var guard = 0
             while (cursor != null && guard++ < 32) {
                 chain += cursor
-                val docId = runCatching { DocumentsContract.getTreeDocumentId(cursor) }.getOrNull() ?: break
+                val docId = treeDocumentIdOf(context, cursor) ?: break
                 val parentId = docId.substringBeforeLast('/', "")
                 if (parentId.isEmpty() || parentId == docId) break
                 cursor = runCatching {
@@ -373,7 +405,7 @@ fun DeviceFileBrowserRoot(
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             trail.forEachIndexed { i, uri ->
                 val label = trailLabels[uri]
-                    ?: runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                    ?: treeDocumentIdOf(context, uri)
                         ?.substringAfterLast(':')?.ifEmpty { null }
                     ?: uri.toString()
                 val isLast = i == trail.lastIndex
@@ -474,7 +506,7 @@ fun RecentFoldersSection(onOpen: (Uri) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     recentLabels[uri]
-                        ?: runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                        ?: treeDocumentIdOf(context, uri)
                             ?.substringAfterLast(':')?.ifEmpty { null }
                         ?: uri.toString(),
                     style = ShiinaType.Value, color = c.ink, maxLines = 1,

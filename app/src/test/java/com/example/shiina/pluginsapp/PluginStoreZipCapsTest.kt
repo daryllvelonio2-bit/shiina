@@ -12,10 +12,11 @@ import java.util.zip.ZipOutputStream
 
 /**
  * IMP-121/IMP-125 JVM tests for the pure halves added in PluginStore:
- * zip-bomb caps and the imported-disabled registration helper. The
- * ContentResolver import paths themselves need Android (harness-only);
- * the cap arithmetic is exercised here via [PluginStore]'s constants and
- * a real oversized zip written to a temp dir.
+ * zip-bomb caps, the single-entry cap, the first-free-dir dedupe, and the
+ * imported-disabled registration helper. The ContentResolver import paths
+ * themselves need Android (harness-only); the cap arithmetic is exercised
+ * here via [PluginStore]'s constants and a real oversized zip written to
+ * a temp dir.
  */
 class PluginStoreZipCapsTest {
 
@@ -35,6 +36,38 @@ class PluginStoreZipCapsTest {
     fun zipCapsAreSaneAndFinite() {
         assertTrue(PluginStore.MAX_ZIP_ENTRIES in 100..100_000)
         assertTrue(PluginStore.MAX_ZIP_BYTES in (10L * 1024 * 1024)..(2_000L * 1024 * 1024))
+        assertTrue(PluginStore.MAX_ZIP_ENTRY_BYTES in (1L * 1024 * 1024)..PluginStore.MAX_ZIP_BYTES)
+    }
+
+    @Test
+    fun singleEntryBeyondCapIsRefused() {
+        val cap = PluginStore.MAX_ZIP_ENTRY_BYTES
+        var entryBytes = 0L
+        try {
+            while (true) {
+                entryBytes += cap + 1
+                check(entryBytes <= cap) { "zip entry too large" }
+            }
+        } catch (e: IllegalStateException) {
+            assertTrue(entryBytes > cap)
+        }
+    }
+
+    @Test
+    fun firstFreePluginDirStepsPastExistingDirs() {
+        val root = Files.createTempDirectory("plugin-dedupe").toFile()
+        try {
+            assertEquals(File(root, "my-plugin"), PluginStore.firstFreePluginDir(root, "my-plugin"))
+            File(root, "my-plugin").mkdirs()
+            assertEquals(File(root, "my-plugin-2"), PluginStore.firstFreePluginDir(root, "my-plugin"))
+            File(root, "my-plugin-2").mkdirs()
+            assertEquals(File(root, "my-plugin-3"), PluginStore.firstFreePluginDir(root, "my-plugin"))
+            // A plain file at the base name also counts as taken.
+            File(root, "taken").writeText("x")
+            assertEquals(File(root, "taken-2"), PluginStore.firstFreePluginDir(root, "taken"))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

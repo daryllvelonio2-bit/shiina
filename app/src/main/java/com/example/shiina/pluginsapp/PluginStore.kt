@@ -67,9 +67,10 @@ object PluginPrefs {
 }
 
 object PluginStore {
-    /** IMP-121: zip-bomb caps for [importZip] (entries / uncompressed bytes). */
+    /** IMP-121: zip-bomb caps for [importZip] (entries / uncompressed total / single entry). */
     internal const val MAX_ZIP_ENTRIES = 2_000
     internal const val MAX_ZIP_BYTES = 200L * 1024 * 1024
+    internal const val MAX_ZIP_ENTRY_BYTES = 64L * 1024 * 1024
 
     fun pluginsDir(context: Context): File = File(context.filesDir, "plugins").apply { mkdirs() }
 
@@ -134,7 +135,7 @@ object PluginStore {
     fun importTree(context: Context, treeUri: Uri): PluginEntry? = runCatching {
         val rootName = com.example.shiina.files.TreeBrowser.rootName(context, treeUri)
             .substringAfterLast('/').ifBlank { "plugin" }
-        val dest = File(pluginsDir(context), safeDirName(rootName))
+        val dest = firstFreePluginDir(context, safeDirName(rootName))
         copyTree(context, treeUri, dest, depth = 0)
         if (dest.isDirectory) {
             entryFor(dest).also { registerImportedDisabled(context, it.dirName) }
@@ -159,10 +160,19 @@ object PluginStore {
      * its contents land directly in the plugin dir.
      */
     fun importZip(context: Context, uri: Uri): PluginEntry? = runCatching {
-        val display = com.example.shiina.files.TreeBrowser.rootName(context, uri)
+        // IMP-121: name from the picked document's DISPLAY_NAME (single-file
+        // URI), the tree root's name (tree URI), never the raw content URI —
+        // rootName fell back to uri.toString() on non-tree URIs, collapsing
+        // every such import into one garbage-named dir.
+        val display = if (DocumentsContract.isTreeUri(uri)) {
+            com.example.shiina.files.TreeBrowser.rootName(context, uri)
+        } else {
+            com.example.shiina.files.TreeBrowser.displayNameOf(context, uri)
+                ?: com.example.shiina.files.TreeBrowser.rootName(context, uri)
+        }
         val base = display.substringAfterLast('/').removeSuffix(".zip").removeSuffix(".ZIP")
             .ifBlank { "plugin" }
-        val dest = File(pluginsDir(context), safeDirName(base))
+        val dest = firstFreePluginDir(context, safeDirName(base))
         dest.mkdirs()
         val destCanon = dest.canonicalPath
         val resolver = context.contentResolver
@@ -187,10 +197,13 @@ object PluginStore {
                         outFile.parentFile?.mkdirs()
                         outFile.outputStream().use { out ->
                             val buf = ByteArray(8192)
+                            var entryBytes = 0L
                             while (true) {
                                 val n = zip.read(buf)
                                 if (n < 0) break
+                                entryBytes += n
                                 totalBytes += n
+                                check(entryBytes <= MAX_ZIP_ENTRY_BYTES) { "zip entry too large: ${entry.name}" }
                                 check(totalBytes <= MAX_ZIP_BYTES) { "zip expands beyond the size cap" }
                                 out.write(buf, 0, n)
                             }
@@ -256,11 +269,25 @@ object PluginStore {
 
     /** Document id [uri] points at within its tree; null when it cannot be read. */
     private fun docIdOf(context: Context, uri: Uri): String? =
-        if (DocumentsContract.isDocumentUri(context, uri)) {
-            runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
-        } else {
-            runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+        com.example.shiina.files.treeDocumentIdOf(context, uri)
+
+    /**
+     * IMP-121: first free plugin dir for [base] — `base`, then `base-2`,
+     * `base-3`, … A re-import never overwrites/duplicates into an existing
+     * plugin dir; the new copy lands beside it. Pure [File] logic (no
+     * Android): JVM-testable against a temp plugins root.
+     */
+    internal fun firstFreePluginDir(root: File, base: String): File {
+        var candidate = File(root, base)
+        var n = 1
+        while (candidate.exists()) {
+            candidate = File(root, "$base-${++n}")
         }
+        return candidate
+    }
+
+    private fun firstFreePluginDir(context: Context, base: String): File =
+        firstFreePluginDir(pluginsDir(context), base)
 
     internal fun safeDirName(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
