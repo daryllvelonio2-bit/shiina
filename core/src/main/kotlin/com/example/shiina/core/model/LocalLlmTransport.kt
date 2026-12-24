@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -478,36 +480,6 @@ class LocalLlmTransport(
         }
     }.getOrNull()
 
-    private suspend fun post(
-        url: String,
-        jsonBody: String,
-        configure: (Request.Builder) -> Request.Builder,
-    ): Pair<Int, String>? = runCatching {
-        val media = "application/json; charset=utf-8".toMediaType()
-        val request = configure(Request.Builder().url(url).post(jsonBody.toRequestBody(media))).build()
-        http.newCall(request).execute().use { resp ->
-            // IMP-014: capped reads — success at 4 MB, error bodies at 64 KB; never an unbounded body.string().
-            resp.code to (if (resp.code in 200..299) resp.body.readBoundedString().orEmpty() else resp.body.readBoundedErrorString())
-        }
-    }.getOrNull()
-
-    private fun quoted(value: String): String = buildString {
-        append('"')
-        for (ch in value) {
-            when (ch) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                '\b' -> append("\\b")
-                '' -> append("\\f")
-                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
-            }
-        }
-        append('"')
-    }
-
     private fun httpErrorText(status: Int, body: String): String {
         val hint = body.trim().take(240).ifBlank { "no detail from the server" }
         return when (status) {
@@ -535,13 +507,28 @@ class LocalLlmTransport(
                 .callTimeout(8, TimeUnit.SECONDS)
                 .build()
 
+        /**
+         * Chat-call patience: generation on a local server is slow to start
+         * (model load) and slow between tokens, so the read timeout matches
+         * the cloud adapters' 120 s rather than the probe's 5 s, while the
+         * call timeout stays generous but bounded. Used by the factory for
+         * the chat path only; probes keep [probeClient].
+         */
+        fun chatClient(base: OkHttpClient): OkHttpClient =
+            base.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .callTimeout(600, TimeUnit.SECONDS)
+                .build()
+
         /** True for failures that plainly mean "nothing is listening there". Pure. */
         fun isUnreachable(e: Throwable): Boolean = when (e) {
             is ConnectException, is UnknownHostException, is SocketTimeoutException -> true
+            is ModelError.Network -> true
             else -> e.cause?.let { isUnreachable(it) } ?: false
         }
     }
 
-    /** A local-transport failure with a plain, surfaceable reason. */
+    /** A local-transport failure with a plain, surfaceable reason. Kept for source compatibility. */
     class LocalTransportException(message: String) : Exception(message)
 }
