@@ -133,10 +133,15 @@ fun DockedComposer(
     val promptTemplates167 = remember(context, templatesRefresh) {
         runCatching { PromptTemplates.load(context) }.getOrDefault(emptyList())
     }
-    val templates167 = remember(context) {
+    // IMP-167: saved tasks + skills refresh too. The lists are keyed on
+    // the same ticket as the templates, and the palette bumps it whenever
+    // it opens, so a task/skill created or toggled elsewhere shows up
+    // without a restart instead of the palette serving the lists read
+    // once at first composition.
+    val templates167 = remember(context, templatesRefresh) {
         runCatching { com.example.shiina.tasks.SavedTaskStore.load(context) }.getOrDefault(emptyList())
     }
-    val skills167 = remember(context) {
+    val skills167 = remember(context, templatesRefresh) {
         runCatching { com.example.shiina.settings.SkillsRegistry.load(context) }.getOrDefault(emptyList())
     }
     var fillTask167 by remember { mutableStateOf<com.example.shiina.tasks.SavedTask?>(null) }
@@ -509,6 +514,11 @@ fun DockedComposer(
         // removes the token, so the palette closes on its own.
         val slash = if (slashDismissed) null else SlashQuery.parse(state.draft)
         if (slash != null) {
+            // IMP-167: opening the palette (typing "/" or tapping "/ ")
+            // re-reads the stores, so a task/skill/template created or
+            // toggled elsewhere since the composer first composed shows
+            // up live instead of the stale first-composition lists.
+            LaunchedEffect(slash.query) { templatesRefresh++ }
             val hits = SlashQuery.filter(
                 slash.query, templates167, skills167, promptTemplates167,
             )
@@ -532,7 +542,23 @@ fun DockedComposer(
                                 val cursor = SlashQuery.cursorForChoice(
                                     parsed.tokenStart, hit, inserted,
                                 )
-                                setComposerText(inserted, cursor)
+                                // IMP-167 (verify): select the first
+                                // {{blank}} (when the pick carries one) so
+                                // typing replaces it and the first Tab
+                                // advances to the second blank; a pick
+                                // without blanks keeps the caret landing.
+                                val firstBlank = SlashQuery.firstBlankSelection(
+                                    parsed.tokenStart, hit, inserted,
+                                )
+                                if (firstBlank != null) {
+                                    composerValue = TextFieldValue(
+                                        inserted,
+                                        TextRange(firstBlank.first, firstBlank.last + 1),
+                                    )
+                                    state.draft = inserted
+                                } else {
+                                    setComposerText(inserted, cursor)
+                                }
                                 slashDismissed = false
                                 slashDismissedFor = null
                                 if (hit.task != null && com.example.shiina.tasks.BlanksEngine.hasBlanks(hit.insertText)) {
@@ -580,6 +606,26 @@ fun DockedComposer(
             setComposerText(text, at + 1)
             slashDismissed = false
             slashDismissedFor = null
+        }
+        // IMP-167: Tab / Shift-Tab jump between inline {{blank}} markers in
+        // the draft (snippets-tabstop style, wrapping around). The whole
+        // marker is selected so typing replaces it. With no blank in that
+        // direction there is nothing to jump to: the handler still consumes
+        // the key (ComposerField returns true) so a stray Tab never inserts
+        // a tab character or moves focus out of the composer.
+        fun jumpToBlank(forward: Boolean) {
+            val value = composerValue
+            val range = if (forward) {
+                com.example.shiina.tasks.BlanksEngine.nextBlank(
+                    value.text, value.selection.end, wrap = true,
+                )
+            } else {
+                com.example.shiina.tasks.BlanksEngine.prevBlank(
+                    value.text, value.selection.start, wrap = true,
+                )
+            } ?: return
+            composerValue = TextFieldValue(value.text, selection = TextRange(range.first, range.last + 1))
+            state.draft = value.text
         }
         ComposerBar(
             state, onShowPlus, onShowNextTurn, voice,
@@ -971,6 +1017,30 @@ object SlashQuery {
         val at = template.indexOf("{{")
         return if (at >= 0) insertedPrefixLength + at else insertedPrefixLength + template.length
     }
+
+    /**
+     * IMP-167 (verify): selection for a palette pick whose inserted text
+     * carries a `{{blank}}` — the first well-formed marker's full range in
+     * [inserted] (the draft after [applyChoice]), as `start..endExclusive`,
+     * or null when the pick has no blank. Selecting (not merely landing on)
+     * the first marker means typing replaces it at once and the first Tab
+     * (which searches strictly after the caret end) moves to the *second*
+     * blank instead of skipping the first. Pure, so the landing policy is
+     * JVM-testable.
+     */
+    fun firstBlankSelection(tokenStart: Int, hit: Hit, inserted: String): IntRange? {
+        val start = tokenStart.coerceIn(0, inserted.length)
+        val occurrence = com.example.shiina.tasks.BlanksEngine.parse(hit.prefix + hit.insertText)
+            .occurrences.firstOrNull() ?: return null
+        val from = start + occurrence.start
+        val to = start + occurrence.endExclusive
+        if (from !in 0..inserted.length || to !in 0..inserted.length || from >= to) return null
+        // Guard: applyChoice spliced prefix+insertText at tokenStart, so the
+        // offsets above must land on the same marker text in the draft.
+        val marker = (hit.prefix + hit.insertText).substring(occurrence.start, occurrence.endExclusive)
+        if (inserted.substring(from, to) != marker) return null
+        return from until to
+    }
 }
 
 /**
@@ -1204,6 +1274,8 @@ private fun ComposerBar(
     onOpenSlash: () -> Unit = {},
     /** IMP-167: Esc while the palette is open dismisses only the palette. */
     onDismissSlash: () -> Unit = {},
+    /** IMP-167: Tab/Shift-Tab jump between inline `{{blank}}` markers. */
+    onJumpBlank: (forward: Boolean) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
@@ -1246,6 +1318,8 @@ private fun ComposerField(
     composerValue: TextFieldValue? = null,
     onComposerValue: (TextFieldValue) -> Unit = {},
     onDismissSlash: () -> Unit = {},
+    /** IMP-167: Tab (forward) / Shift-Tab (backward) jump to the next/prev inline `{{blank}}`. */
+    onJumpBlank: (forward: Boolean) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -1271,9 +1345,17 @@ private fun ComposerField(
             // Esc drops focus (and the IME with it).
             // IMP-167: while the slash palette is open, Esc dismisses only
             // the palette; a second Esc (palette already shut) drops focus.
+            // IMP-167: Tab / Shift-Tab jump between inline {{blank}} markers
+            // in the draft (selecting the whole marker); with no blank in
+            // that direction jumpToBlank is a no-op but the key is still
+            // consumed, so no tab character is inserted.
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
+                    event.key == Key.Tab -> {
+                        onJumpBlank(!event.isShiftPressed)
+                        true
+                    }
                     event.key == Key.Escape -> {
                         val paletteOpen = SlashQuery.parse(state.draft) != null
                         if (paletteOpen) {

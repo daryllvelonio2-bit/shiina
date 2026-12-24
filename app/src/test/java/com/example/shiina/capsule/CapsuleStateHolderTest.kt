@@ -320,6 +320,46 @@ class CapsuleStateHolderTest {
         assertNull(CapsuleStateHolder.progressFraction(TaskState.Idle))
     }
 
+    // IMP-168 verify: IMP-105 subtask drain is an honest fraction,
+    // zero-total Replay and over-100% Task quantities clamp/null honestly.
+    @Test
+    fun progressFractionMapsSubtasksAndClamps() {
+        assertEquals(
+            0.5f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", subStatus = SubStatus.SubtasksDone(done = 1, total = 2)),
+            ),
+        )
+        assertNull(
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", subStatus = SubStatus.SubtasksDone(done = 1, total = 0)),
+            ),
+        )
+        assertNull(
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Replay(step = 1, total = 0)),
+            ),
+        )
+        assertEquals(
+            1f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Task(name = "List", done = 3, total = 2, boundary = null)),
+            ),
+        )
+        assertEquals(
+            0f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Task(name = "List", done = -1, total = 2, boundary = null)),
+            ),
+        )
+        assertEquals(
+            0f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Replay(step = 1, total = 4)),
+            ),
+        )
+    }
+
     @Test
     fun sendWithImageWiredConsumesImageAndPassesTrimmedText() {
         val staged = CapsulePendingImage(filePath = "/tmp/screen-1.jpg", width = 30, height = 40)

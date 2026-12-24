@@ -212,6 +212,10 @@ class MiniAppStore(
                 throw e
             }
         }
+        // IMP-166 verify: create is a registry change like commit/rollback;
+        // without the bump, MiniAppsRuntime.changes never fires and an
+        // artifact saved from chat stays invisible until a resume/restart.
+        bump(entry.id)
         return entry
     }
 

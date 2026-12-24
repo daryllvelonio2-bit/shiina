@@ -200,4 +200,69 @@ class Imp165166167Test {
         assertTrue(all.none { it.label == "/hidden-off" })
         assertEquals(emptyList<SlashQuery.Hit>(), SlashQuery.filter("zzzznomatch", tasks, skills, promptTemplates, limit = 8))
     }
+
+    // IMP-167: an inserted template's blanks tab-jump inline from its
+    // landing cursor. No Android needed: the ranges come from the pure
+    // BlanksEngine the composer applies to its TextFieldValue selection.
+    @Test
+    fun insertedTemplateBlanksTabJumpInline() {
+        val inserted = "Draft an email to {{who}} about {{what}}"
+        // "Draft an email to " is 18 chars; {{who}} spans 18..25, {{what}} 32..40.
+        val first = com.example.shiina.tasks.BlanksEngine.nextBlank(inserted, caret = 0, wrap = true)
+        assertEquals(18..24, first)
+        assertEquals("{{who}}", inserted.substring(first!!.first, first.last + 1))
+        val second = com.example.shiina.tasks.BlanksEngine.nextBlank(inserted, caret = first.first, wrap = true)
+        assertEquals(32..39, second)
+        assertEquals("{{what}}", inserted.substring(second!!.first, second.last + 1))
+        // Past the last blank, Tab wraps back to the first.
+        assertEquals(18..24, com.example.shiina.tasks.BlanksEngine.nextBlank(inserted, caret = second.first, wrap = true))
+        // Shift-Tab from the second blank lands back on the first.
+        assertEquals(18..24, com.example.shiina.tasks.BlanksEngine.prevBlank(inserted, caret = second.first, wrap = true))
+        // A draft without blanks has nowhere to jump.
+        assertEquals(null, com.example.shiina.tasks.BlanksEngine.nextBlank("plain text", caret = 0, wrap = true))
+        assertEquals(null, com.example.shiina.tasks.BlanksEngine.prevBlank("plain text", caret = 5, wrap = true))
+    }
+
+    // IMP-167 (verify): a pick carrying blanks selects the first marker
+    // (not a collapsed caret on it), so typing replaces it and the first
+    // Tab advances to the second blank instead of skipping the first.
+    @Test
+    fun firstBlankSelectionSelectsFirstMarkerAndTabAdvances() {
+        val hits = SlashQuery.filter("draft-email", tasks, skills, promptTemplates)
+        val hit = hits.first { it.label == "/draft-email" }
+        val inserted = SlashQuery.applyChoice("/draft-email", hit)
+        val selection = SlashQuery.firstBlankSelection(0, hit, inserted)
+        assertEquals(18 until 25, selection)
+        assertEquals("{{who}}", inserted.substring(selection!!.first, selection.last + 1))
+        // First Tab from the selected first blank lands on the second.
+        val second = com.example.shiina.tasks.BlanksEngine.nextBlank(
+            inserted, caret = selection.last + 1, wrap = true,
+        )
+        assertEquals(32..39, second)
+        // Mid-draft splice keeps the offset (prefix "Hi ").
+        val midInserted = SlashQuery.applyChoice("Hi /draft-email", hit)
+        assertEquals(21 until 28, SlashQuery.firstBlankSelection(3, hit, midInserted))
+        // Picks without blanks select nothing (collapsed-caret landing).
+        val explain = SlashQuery.filter("explain", tasks, skills, promptTemplates)
+            .first { it.label == "/explain" }
+        assertNull(SlashQuery.firstBlankSelection(0, explain, SlashQuery.applyChoice("/explain", explain)))
+        val plain = SlashQuery.filter("sum", tasks, skills).first()
+        assertEquals(
+            10 until 19,
+            SlashQuery.firstBlankSelection(0, plain, SlashQuery.applyChoice("/sum", plain)),
+        )
+    }
+
+    @Test
+    fun cursorForChoiceLandsOnFirstBlankNotAfterInsert() {
+        val hits = SlashQuery.filter("draft-email", tasks, skills, promptTemplates)
+        val hit = hits.first { it.label == "/draft-email" }
+        val inserted = SlashQuery.applyChoice("/draft-email", hit)
+        assertEquals("Draft an email to {{who}} about {{what}}", inserted)
+        assertEquals(18, SlashQuery.cursorForChoice(0, hit, inserted))
+        // A pick spliced mid-draft keeps its offset: prefix "Hi " + query.
+        val midInserted = SlashQuery.applyChoice("Hi /draft-email", hit)
+        assertEquals("Hi Draft an email to {{who}} about {{what}}", midInserted)
+        assertEquals(21, SlashQuery.cursorForChoice(3, hit, midInserted))
+    }
 }

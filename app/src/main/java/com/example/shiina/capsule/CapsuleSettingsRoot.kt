@@ -124,7 +124,9 @@ fun CapsulePermissionRoot() {
  * switch (persisted; off = honest note in the chat card and no listening).
  * Middle: the four shortcut slots in persisted order with up/down reorder
  * buttons and a swap-picker dialog (fixed actions + Hide; SAVED_TASK ids
- * are host-assigned and shown as stored). Bottom: honest wiring note.
+ * are host-assigned and shown as stored), then the [CapsuleShortcutsPrefs]
+ * dock tiles (IMP-168) with the same reorder/picker shape writing
+ * [CapsuleShortcutsPrefs.loadDockSlots] instead. Bottom: honest wiring note.
  *
  * The host registers this page behind its Floating capsule route later;
  * nothing here starts the service directly.
@@ -136,8 +138,11 @@ fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
     var enabled by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.isCapsuleEnabled(context)) }
     var holdToTalk by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.isHoldToTalkEnabled(context)) }
     var slots by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.loadSlots(context)) }
+    // IMP-168: quick-action dock tiles (persisted separately from the arc).
+    var dockSlots by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.loadDockSlots(context)) }
     var granted by remember(context) { mutableStateOf(DeviceAccess.overlayGranted(context)) }
     var pickingSlot by remember(context) { mutableStateOf<Int?>(null) }
+    var pickingDockSlot by remember(context) { mutableStateOf<Int?>(null) }
     // Polish (P225 in-page focus): deep-link focus scrolls to the named row.
     var focusY by remember { mutableStateOf<Float?>(null) }
 
@@ -149,6 +154,7 @@ fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
                 enabled = CapsuleShortcutsPrefs.isCapsuleEnabled(context)
                 holdToTalk = CapsuleShortcutsPrefs.isHoldToTalkEnabled(context)
                 slots = CapsuleShortcutsPrefs.loadSlots(context)
+                dockSlots = CapsuleShortcutsPrefs.loadDockSlots(context)
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -248,6 +254,39 @@ fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
+        // IMP-168: quick-action dock tiles. Same editor shape as the arc
+        // (up/down + swap picker, persisted immediately), but writing the
+        // dock list the expanded capsule dock renders. Defaults: Ask
+        // Screen, Voice note, New chat, Clipboard Ask. Stop task is only
+        // auto-added while a task is running, never persisted here.
+        GroupLabel("Quick-action dock")
+        GroupCard {
+            dockSlots.forEachIndexed { index, slotId ->
+                SlotRow(
+                    label = CapsuleShortcutsPrefs.labelFor(slotId),
+                    slotId = slotId,
+                    first = index == 0,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < dockSlots.lastIndex,
+                    onMoveUp = {
+                        CapsuleShortcutsPrefs.moveDockSlot(context, index, -1)
+                        dockSlots = CapsuleShortcutsPrefs.loadDockSlots(context)
+                    },
+                    onMoveDown = {
+                        CapsuleShortcutsPrefs.moveDockSlot(context, index, 1)
+                        dockSlots = CapsuleShortcutsPrefs.loadDockSlots(context)
+                    },
+                    onPick = { pickingDockSlot = index },
+                )
+            }
+        }
+        Text(
+            "These four tiles show when the collapsed capsule is tapped. " +
+                "Defaults are Ask Screen, Voice note, New chat and Clipboard Ask.",
+            style = ShiinaType.Hint, color = c.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+
         // The overlay permission switch itself lives on the Permissions
         // page; the row at the top of this page is the contextual shortcut.
 
@@ -270,6 +309,18 @@ fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
                 CapsuleShortcutsPrefs.setSlot(context, index, slotId)
                 slots = CapsuleShortcutsPrefs.loadSlots(context)
                 pickingSlot = null
+            },
+        )
+    }
+
+    pickingDockSlot?.let { index ->
+        SlotPickerDialog(
+            currentSlotId = dockSlots.getOrNull(index).orEmpty(),
+            onDismiss = { pickingDockSlot = null },
+            onPick = { slotId ->
+                CapsuleShortcutsPrefs.setDockSlot(context, index, slotId)
+                dockSlots = CapsuleShortcutsPrefs.loadDockSlots(context)
+                pickingDockSlot = null
             },
         )
     }

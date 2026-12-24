@@ -2429,8 +2429,14 @@ class ChatState(
         // instance TaskService hands to the center); worker-owned items live
         // in this state's own worker queue file and are appended below.
         val followUps = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
+        // IMP-169: a follow-up whose run is already registered (capacity-
+        // queued in lane 1, or running) keeps its ledger item until
+        // markRunning removes it — list it once, in lane 1, not twice.
+        // Same started-set takeReady() claims against.
+        val startedFollowUpIds = TaskService.liveCenter?.store?.all()
+            ?.mapNotNull { it.followUpId }?.toSet().orEmpty()
         val followItems = followUps?.changes?.value.orEmpty()
-            .filter { !it.workerOwned }
+            .filter { !it.workerOwned && it.id !in startedFollowUpIds }
         followItems.groupBy { it.conversationId }.values.forEach { laneItems ->
             val ordered = laneItems.sortedBy { it.claimed }
             ordered.forEachIndexed { index, item ->
@@ -2486,7 +2492,11 @@ class ChatState(
         // RAM worker jobs (persist-failed fallback) keep their order after
         // the durable ones for that worker, in the same lane numbering.
         workerQueuedRam.forEach { (workerId, jobs) ->
-            val durableCount = workerQueue().pendingFor(workerId).size
+            // IMP-169 (verify): count every durable job for this worker, claimed
+            // included — lane 4 numbers claimed jobs last in the same lane,
+            // so pendingFor (unclaimed only) understated RAM positions/
+            // laneSize and collided with the claimed job's position.
+            val durableCount = workerQueue().changes.value.count { it.conversationId == workerId }
             jobs.forEachIndexed { index, text ->
                 out += QueueEntry(
                     id = "ram:$workerId:$index",

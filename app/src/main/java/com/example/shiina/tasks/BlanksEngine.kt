@@ -91,6 +91,49 @@ object BlanksEngine {
         parse(template).occurrences.firstOrNull { it.fieldIndex == fieldIndex }?.start ?: -1
 
     /**
+     * IMP-167 tab-jumping (inline): the next `{{blank}}` occurrence strictly
+     * after [caret] in [text] — its full `[start, end)` range, so the caller
+     * can select it and typing replaces the whole marker — or null when no
+     * blank starts strictly after the caret. Forward stepping compares
+     * against the caret *end*, so a caret sitting at a blank's start
+     * (just landed there by a previous jump, or an insert) moves to the
+     * following blank instead of re-selecting the same one; a caret inside
+     * a marker (e.g. just typed past its `}}`) likewise moves on. With
+     * [wrap], the search wraps to the first blank in [text] (snippets-tabstop
+     * behaviour). No blanks, or an empty range, yields null — the composer
+     * Tab handler still consumes the key as a no-op in that case.
+     */
+    fun nextBlank(text: String, caret: Int, wrap: Boolean): IntRange? {
+        val occurrences = parse(text).occurrences
+        if (occurrences.isEmpty()) return null
+        val anchor = caret.coerceIn(0, text.length)
+        val next = occurrences.firstOrNull { it.start > anchor } ?: return if (wrap) {
+            val first = occurrences.first()
+            first.start..(first.endExclusive - 1)
+        } else null
+        return next.start..(next.endExclusive - 1)
+    }
+
+    /**
+     * IMP-167 tab-jumping (inline): the previous `{{blank}}` occurrence
+     * strictly before [caret] — its full `[start, end)` range for selection,
+     * mirroring [nextBlank] in reverse. Stepping back uses the caret
+     * *start*, so a caret sitting at a blank's start moves to the previous
+     * blank; a caret at a blank's end (just finished typing past it) goes
+     * back to that blank. With [wrap], wraps to the last blank in [text].
+     */
+    fun prevBlank(text: String, caret: Int, wrap: Boolean): IntRange? {
+        val occurrences = parse(text).occurrences
+        if (occurrences.isEmpty()) return null
+        val anchor = caret.coerceIn(0, text.length)
+        val prev = occurrences.lastOrNull { it.start < anchor } ?: return if (wrap) {
+            val last = occurrences.last()
+            last.start..(last.endExclusive - 1)
+        } else null
+        return prev.start..(prev.endExclusive - 1)
+    }
+
+    /**
      * Fill every blank from [values] (keyed by distinct name). Returns null —
      * never a partial result — when the template has more than [MAX_FIELDS]
      * distinct names or any distinct name has a missing/blank value.

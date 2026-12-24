@@ -42,6 +42,20 @@ class FollowUpQueueReorderTest {
         assertFalse(q.promote("missing"))
     }
 
+    @Test fun movedPausedItemKeepsItsHold() {
+        val q = FollowUpQueue()
+        q.add(item("1")); q.add(item("2")); q.add(item("3"))
+        assertTrue(q.pauseItem("3"))
+        assertTrue(q.move("3", -1))
+        val pending = q.pendingFor("c1")
+        assertEquals(listOf("1", "3", "2"), pending.map { it.id })
+        assertEquals(listOf(false, true, false), pending.map { it.paused })
+        assertTrue(q.promote("3"))
+        assertEquals(listOf("3", "1", "2"), q.pendingFor("c1").map { it.id })
+        // A paused head is skipped, so the lane's first claim is item 1.
+        assertEquals(listOf("1"), q.claimNext(isFree = { true }, onlyConversation = "c1").map { it.id })
+    }
+
     @Test fun moveDoesNotCrossConversations() {
         val q = FollowUpQueue()
         q.add(item("1")); q.add(item("2", conv = "c2")); q.add(item("3"))

@@ -72,10 +72,14 @@ import kotlin.math.sin
  *
  * IMP-168 quick-action dock: [dockOpen] expands a pill row of configurable
  * one-tap tiles (see [CapsuleQuickActionDock]) above the capsule body.
- * A long-press calls [onLongPress] (the host toggles the dock) so the dock
- * is reachable without opening the chat card; when the host does not wire
- * [onLongPress] the long-press falls back to [onTap], which keeps the old
- * one-gesture arc reachable.
+ * Defaults are Ask Screen, Voice note, New chat and Clipboard Ask (plus a
+ * Stop tile while a task runs, prepended by the dock, never persisted).
+ * A plain tap on the collapsed dot opens the dock via [onTap]
+ * ([CapsuleService] wiring); a long-press also calls [onLongPress] (the
+ * host toggles the dock) so it is reachable on expanded surfaces without
+ * opening the chat card. When the host does not wire [onLongPress] the
+ * long-press falls back to [onTap], which keeps the old one-gesture arc
+ * reachable.
  */
 @Composable
 fun CapsuleContent(
@@ -401,7 +405,7 @@ private fun ArcSlotButton(
  * CapsuleService; tap inside the row fires the same slot path as the arc).
  *
  * Tiles come from [CapsuleShortcutsPrefs.loadDockSlots] (persisted member
- * list, defaults New chat / Ask Screen / Voice note / Open Shiina), so the
+ * list, defaults Ask Screen / Voice note / New chat / Clipboard Ask), so the
  * set is user-configurable without code changes. While a task is running
  * ([isRunning]) a Stop task tile is prepended even when not in the
  * persisted list: stopping is the one action that must always be one tap

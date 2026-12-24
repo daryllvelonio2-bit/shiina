@@ -349,8 +349,24 @@ class CapsuleService : Service() {
                         showArc = arcOpen && !collapsed,
                         dockOpen = dockOpen,
                         onTap = {
+                            // IMP-168 (Expansion: "...on single-tap" / Test:
+                            // "tap Capsule for quick actions"): a plain tap on
+                            // the collapsed dot/orb opens the quick-action
+                            // dock directly. The dock sits on the expanded
+                            // body, so collapsing is lifted in the same tap.
+                            // A tap with the dock already open dismisses it
+                            // (and does NOT also expand arc/card that tap).
                             when {
-                                collapsed -> collapsed = false
+                                dockOpen -> {
+                                    dockOpen = false
+                                    cycleResize(SurfaceBranch.Compact)
+                                }
+                                collapsed -> {
+                                    collapsed = false
+                                    arcOpen = false
+                                    dockOpen = true
+                                    cycleResize(SurfaceBranch.Arc)
+                                }
                                 cardOpen -> {
                                     cardOpen = false
                                     cycleResize(SurfaceBranch.Compact)
@@ -370,13 +386,6 @@ class CapsuleService : Service() {
                                     arcOpen = true
                                     cycleResize(SurfaceBranch.Arc)
                                 }
-                            }
-                            // IMP-168: a plain tap dismisses an open dock
-                            // (after the branch above ran) so the dock never
-                            // lingers over the collapsed body.
-                            if (dockOpen) {
-                                dockOpen = false
-                                cycleResize(SurfaceBranch.Compact)
                             }
                         },
                         onLongPress = {
@@ -454,7 +463,15 @@ class CapsuleService : Service() {
                                 dockOpen = false
                                 cardOpen = false
                                 cycleResize(SurfaceBranch.Compact)
-                                CapsuleStateHolder.publishVisualState(CapsuleVisualState.Dot)
+                                // IMP-168 verify: collapsed=true alone renders
+                                // the dot+ring; publishing Dot would overwrite
+                                // a live Working/NeedsYou and kill the ring
+                                // (collectors only republish while Working).
+                                val live = CapsuleStateHolder.visualState.value
+                                if (live !is CapsuleVisualState.Working &&
+                                    live !is CapsuleVisualState.NeedsYou) {
+                                    CapsuleStateHolder.publishVisualState(CapsuleVisualState.Dot)
+                                }
                             } else if (slotId == CapsuleShortcutsPrefs.SLOT_STOP_TASK) {
                                 // IMP-168 dock Stop tile: routes through the
                                 // guarded fireStop seam (host onStop stops

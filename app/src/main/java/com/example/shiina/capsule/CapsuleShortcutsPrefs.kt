@@ -52,36 +52,75 @@ object CapsuleShortcutsPrefs {
      * IMP-168: configurable quick-action dock. The floating capsule's
      * expanded dock shows [DOCK_SLOT_COUNT] tiles; unlike the four-slot arc
      * above, its member list is persisted separately and defaults to the
-     * one-tap set the capsule test names (New chat, Ask Screen, Voice note,
-     * Open Shiina), plus Stop task while a task is running is added by the
-     * UI layer, not persisted here. Duplicates are allowed (the user may
-     * park Hide twice, as with the arc). [loadDockSlots] always returns
-     * exactly [DOCK_SLOT_COUNT] ids: missing entries pad with
-     * [SLOT_OPEN_SHIINA], extras truncate.
+     * four one-tap actions named in the item (Ask Screen, Voice note,
+     * New chat, Clipboard Ask), plus Stop task while a task is running is
+     * added by the UI layer, not persisted here. Duplicates are allowed
+     * (the user may park Hide twice, as with the arc). [loadDockSlots] and
+     * [setDockSlots] always pass through [normaliseDockSlots], so the dock
+     * always renders exactly [DOCK_SLOT_COUNT] ids: missing entries pad
+     * with [SLOT_OPEN_SHIINA], extras truncate.
      */
     const val DOCK_SLOT_COUNT = 4
 
     private const val KEY_DOCK_SLOTS = "dock_slot_ids"
 
-    /** First-run dock defaults: New chat, Ask Screen, Voice note, Open Shiina. */
-    private val DEFAULT_DOCK_SLOTS: List<String> = listOf(
-        SLOT_NEW_CHAT,
+    /**
+     * First-run dock defaults: Ask Screen, Voice note, New chat,
+     * Clipboard Ask — the item's four named one-tap actions. [SLOT_OPEN_SHIINA]
+     * is the pad value for short stored lists, never a first-run default.
+     * Kept in the expansion's order so [normaliseDockSlots] of an empty
+     * stored list reads as the item's sequence.
+     */
+    internal val DEFAULT_DOCK_SLOTS: List<String> = listOf(
         SLOT_ASK_SCREEN,
         SLOT_VOICE_NOTE,
-        SLOT_OPEN_SHIINA,
+        SLOT_NEW_CHAT,
+        SLOT_CLIPBOARD_ASK,
     )
+
+    /**
+     * IMP-168: funneled pad/truncate normalisation for the persisted dock
+     * list, shared by [loadDockSlots]/[setDockSlots] and unit-tested on the
+     * JVM (no Context). Blank or whitespace entries are dropped first, the
+     * remainder is padded with [SLOT_OPEN_SHIINA] and truncated to exactly
+     * [DOCK_SLOT_COUNT]. Pure: no I/O, no android references.
+     */
+    fun normaliseDockSlots(slots: List<String>): List<String> {
+        val cleaned = slots.map { it.trim() }.filter { it.isNotEmpty() }
+        return (cleaned + List(DOCK_SLOT_COUNT) { SLOT_OPEN_SHIINA }).take(DOCK_SLOT_COUNT)
+    }
 
     fun loadDockSlots(context: Context): List<String> {
         val raw = prefs(context).getString(KEY_DOCK_SLOTS, null)
-        val parsed = raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-        if (parsed.isEmpty()) return DEFAULT_DOCK_SLOTS
-        // Always exactly DOCK_SLOT_COUNT slots: pad with Open Shiina, truncate extras.
-        return (parsed + List(DOCK_SLOT_COUNT) { SLOT_OPEN_SHIINA }).take(DOCK_SLOT_COUNT)
+        val parsed = raw?.split(",").orEmpty()
+        // null/blank stored value = never customised -> first-run defaults.
+        // A non-empty stored value normalises through the shared pad/truncate.
+        if (parsed.all { it.isBlank() }) return DEFAULT_DOCK_SLOTS
+        return normaliseDockSlots(parsed)
     }
 
     fun setDockSlots(context: Context, slots: List<String>) {
-        val normalised = (slots + List(DOCK_SLOT_COUNT) { SLOT_OPEN_SHIINA }).take(DOCK_SLOT_COUNT)
+        val normalised = normaliseDockSlots(slots)
         prefs(context).edit().putString(KEY_DOCK_SLOTS, normalised.joinToString(",")).apply()
+    }
+
+    /** IMP-168: set one dock slot's id (settings swap-picker target), persisted immediately. */
+    fun setDockSlot(context: Context, index: Int, slotId: String) {
+        if (index !in 0 until DOCK_SLOT_COUNT) return
+        val slots = loadDockSlots(context).toMutableList()
+        slots[index] = slotId
+        setDockSlots(context, slots)
+    }
+
+    /** IMP-168: move a dock slot up/down by one (settings reorder buttons), persisted. */
+    fun moveDockSlot(context: Context, index: Int, delta: Int) {
+        val slots = loadDockSlots(context).toMutableList()
+        val target = index + delta
+        if (index !in slots.indices || target !in slots.indices) return
+        val tmp = slots[index]
+        slots[index] = slots[target]
+        slots[target] = tmp
+        setDockSlots(context, slots)
     }
 
     private fun prefs(context: Context) =

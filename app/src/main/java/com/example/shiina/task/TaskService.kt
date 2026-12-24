@@ -353,10 +353,13 @@ class TaskService : Service() {
                 val runKey = intent.getStringExtra(EXTRA_RUN)
                 val paused = intent.getBooleanExtra(EXTRA_PAUSED, true)
                 val run = runKey?.let { center.byKey(it) }
-                if (run != null && if (paused) center.pauseQueued(run) else center.resumeQueued(run)) {
-                    Log.i(TAG, "queued run $runKey paused=$paused (IMP-169)")
-                    if (!paused) center.releaseReadyQueued().forEach { beginPromoted(it) }
-                }
+                val applied = run != null && if (paused) center.pauseQueued(run) else center.resumeQueued(run)
+                if (applied) Log.i(TAG, "queued run $runKey paused=$paused (IMP-169)")
+                // IMP-169: the same-process caller (pauseQueued) already
+                // resumed the run directly, so this handler's resume returns
+                // false — still release whatever the freed seat allows, or
+                // the resumed run waits for the next finish to start.
+                if (!paused) center.releaseReadyQueued().forEach { beginPromoted(it) }
             }
             ACTION_PAUSE_QUEUE -> {
                 val paused = intent.getBooleanExtra(EXTRA_PAUSED, true)

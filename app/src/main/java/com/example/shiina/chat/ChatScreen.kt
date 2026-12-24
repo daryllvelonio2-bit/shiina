@@ -1686,9 +1686,20 @@ fun TaskQueueSheet(
             } else {
                 entries.forEach { entry ->
                     val expanded = expandedId == entry.id
-                    val posHint = if (entry.laneSize > 1) " · #${entry.position + 1} of ${entry.laneSize}" else ""
-                    val atTop = entry.position <= 0
-                    val atBottom = entry.position >= entry.laneSize - 1
+                    // IMP-169: QueueEntry.position is 1-based in its lane
+                    // (see ChatState.queueEntries), so the head is position 1.
+                    val posHint = if (entry.laneSize > 1) " · #${entry.position} of ${entry.laneSize}" else ""
+                    // IMP-169 (verify): a RAM worker job at the head of the RAM
+                    // slice cannot move earlier/promote (move/promote refuse
+                    // index 0 there), even when durable jobs ahead of it make
+                    // its lane position > 1; steers and RAM worker jobs have
+                    // no hold (ChatState.setQueuedEntryPaused returns false),
+                    // so they get no Pause button instead of a dead one.
+                    val ramSliceHead = entry.id.startsWith("ram:") &&
+                        entry.id.substringAfterLast(':') == "0"
+                    val atTop = entry.position <= 1 || ramSliceHead
+                    val canPause = !entry.lane.startsWith("steer:") && !entry.id.startsWith("ram:")
+                    val atBottom = entry.position >= entry.laneSize
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .clickable { expandedId = if (expanded) null else entry.id }

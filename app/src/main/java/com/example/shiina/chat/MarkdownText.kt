@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.BasicText
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -132,7 +137,7 @@ fun MarkdownText(
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> MarkdownLinkText(
-                    annotated = inlineAnnotated(block.text, base, c.accent),
+                    annotated = highlighted(inlineAnnotated(block.text, base, c.accent), highlightQuery, c.accentSoft),
                     style = when (block.level) {
                         1 -> ShiinaType.Title.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = base)
                         2 -> ShiinaType.Title.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold, color = base)
@@ -146,7 +151,7 @@ fun MarkdownText(
                     // MessageLongPress long-press still fires; a short tap
                     // resolves the rendered-string URL annotation.
                     MarkdownLinkText(
-                        annotated = inlineAnnotated(block.text, base, c.accent),
+                        annotated = highlighted(inlineAnnotated(block.text, base, c.accent), highlightQuery, c.accentSoft),
                         style = ShiinaType.Body.copy(color = base),
                         modifier = Modifier.padding(vertical = 3.dp),
                     )
@@ -176,7 +181,8 @@ fun MarkdownText(
                                 )
                             }
                             Text(
-                                block.text, style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
+                                highlightedText(block.text, highlightQuery, c.accentSoft),
+                                style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
                                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
                                 maxLines = if (kind != null) 6 else Int.MAX_VALUE,
                             )
@@ -205,14 +211,14 @@ fun MarkdownText(
                     Box(Modifier.width(3.dp).fillMaxHeight().background(c.accent, RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(8.dp))
                     MarkdownLinkText(
-                        annotated = inlineAnnotated(block.text, base, c.accent),
+                        annotated = highlighted(inlineAnnotated(block.text, base, c.accent), highlightQuery, c.accentSoft),
                         style = ShiinaType.Caption.copy(color = c.ink2, fontStyle = FontStyle.Italic),
                     )
                 }
                 is MdBlock.ListItem -> Row(Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp)) {
                     Text(if (block.ordered) "${block.index}." else "•", style = ShiinaType.Body.copy(color = c.ink3), modifier = Modifier.width(20.dp))
                     MarkdownLinkText(
-                        annotated = inlineAnnotated(block.text, base, c.accent),
+                        annotated = highlighted(inlineAnnotated(block.text, base, c.accent), highlightQuery, c.accentSoft),
                         style = ShiinaType.Body.copy(color = base),
                     )
                 }
@@ -223,7 +229,7 @@ fun MarkdownText(
                                 // IMP-046: no weight() inside horizontalScroll
                                 // (it collapsed columns); bounded cell width +
                                 // inline formatting, like other blocks.
-                                MarkdownLinkText(annotated = inlineAnnotated(cell, base, c.accent), style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.widthIn(88.dp, 220.dp).padding(horizontal = 4.dp))
+                                MarkdownLinkText(annotated = highlighted(inlineAnnotated(cell, base, c.accent), highlightQuery, c.accentSoft), style = ShiinaType.Caption.copy(color = if (r == 0) c.ink else c.ink2, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.widthIn(88.dp, 220.dp).padding(horizontal = 4.dp))
                             }
                         }
                     }
@@ -416,28 +422,44 @@ internal fun artifactKind(lang: String, body: String): String? {
     val l = lang.lowercase().trim()
     val b = body.trimStart().lowercase()
     return when {
-        l == "svg" || b.startsWith("<svg") || (b.startsWith("<?xml") && b.contains("<svg")) -> "svg"
-        l == "html" || l == "htm" || l == "xhtml" || b.startsWith("<!doctype html") || b.startsWith("<html") -> "html"
-        l == "mermaid" -> "mermaid"
-        l == "csv" || l == "tsv" || looksLikeDelimited(body) -> "csv"
+        l == "svg" -> "svg"
+        l == "html" || l == "htm" || l == "xhtml" -> "html"
+        l == "mermaid" || l == "mmd" -> "mermaid"
+        l == "csv" || l == "tsv" -> "csv"
+        // A known other language is never sniffed into an artifact.
+        l.isNotEmpty() -> null
+        b.startsWith("<svg") || (b.startsWith("<?xml") && b.contains("<svg")) -> "svg"
+        b.startsWith("<!doctype html") || b.startsWith("<html") -> "html"
+        b.startsWith("graph ") || b.startsWith("flowchart") ||
+            b.startsWith("sequencediagram") || b.startsWith("classdiagram") ||
+            b.startsWith("statediagram") || b.startsWith("erdiagram") ||
+            b.startsWith("gantt") || b.startsWith("journey") ||
+            b.startsWith("pie") || b.startsWith("gitgraph") -> "mermaid"
+        looksLikeDelimited(body) -> "csv"
         else -> null
     }
 }
 
 private fun looksLikeDelimited(body: String): Boolean {
+    // Count fields through parseCsv so quoted commas/newlines do not
+    // inflate a row's separator count (IMP-166 verify: raw counting
+    // rejected "a,b",c / 1,2 whose quoted comma made counts 2 vs 1).
     val lines = body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
     if (lines.size < 2) return false
-    fun shaped(sep: Char) = lines.all { it.count { ch -> ch == sep } >= 1 } &&
-        lines.map { it.count { ch -> ch == sep } }.distinct().size == 1
+    fun shaped(sep: Char): Boolean {
+        val widths = lines.map { parseCsv(it, sep).firstOrNull()?.size ?: 0 }
+        return widths.all { it >= 2 } && widths.distinct().size == 1
+    }
     return shaped(',') || shaped('\t')
 }
 
 /** IMP-166: file name + mime an artifact exports/saves under. */
-internal fun artifactFileName(kind: String): Pair<String, String> = when (kind) {
+internal fun artifactFileName(kind: String): Pair<String, String> = when (kind.lowercase()) {
     "svg" -> "artifact.svg" to "image/svg+xml"
     "mermaid" -> "diagram.mmd" to "text/plain"
     "csv" -> "data.csv" to "text/csv"
-    else -> "artifact.html" to "text/html"
+    "html" -> "artifact.html" to "text/html"
+    else -> "artifact.txt" to "text/plain"
 }
 
 private fun escapeHtml(text: String): String =
@@ -512,6 +534,7 @@ internal fun artifactDocument(kind: String, body: String): String = when (kind) 
 private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Unit) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -536,6 +559,7 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                     modifier = Modifier.fillMaxWidth().height(420.dp)
                         .background(c.fill, RoundedCornerShape(10.dp))
                         .horizontalScroll(rememberScrollState())
+                        .verticalScroll(rememberScrollState())
                         .padding(12.dp)
                         .testTag("chat/artifact-source"),
                 )
@@ -546,7 +570,20 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                             settings.javaScriptEnabled = false
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            settings.allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            settings.allowUniversalAccessFromFileURLs = false
                             settings.domStorageEnabled = false
+                            // IMP-166 verify: keep navigation inside the
+                            // sandboxed preview — a tapped link must not
+                            // turn the sheet into a general browser.
+                            webViewClient = object : android.webkit.WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: android.webkit.WebView,
+                                    request: android.webkit.WebResourceRequest,
+                                ): Boolean = true
+                            }
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -558,7 +595,13 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // IMP-166: actions wrap/scroll instead of clipping off a
+            // 360dp screen (html/svg shows five labels here; a plain Row
+            // pushed the last ones out of reach).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState()).fillMaxWidth(),
+            ) {
                 Text(
                     if (showSource) "Preview" else "Source", style = ShiinaType.Caption, color = c.accent,
                     modifier = Modifier.clickable { showSource = !showSource }
@@ -584,7 +627,14 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                     Text(
                         if (saved) "Saved" else "Save as Mini App", style = ShiinaType.Caption, color = c.accent,
                         modifier = Modifier.clickable {
-                            if (saveArtifactAsMiniApp(context, kind, body)) saved = true
+                            // IMP-166: store write + db init belong off the
+                            // main thread; state flips when the IO save returns.
+                            if (!saved) scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    saveArtifactAsMiniApp(context, kind, body)
+                                }
+                                if (ok) saved = true
+                            }
                         }.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -640,8 +690,16 @@ private fun exportArtifact(context: Context, kind: String, body: String) {
  * small files. Returns false (no fake success) when the store is absent
  * or refuses, and the caller then falls back to a saved task so the
  * snippet is never lost.
+ *
+ * IMP-166 (this pass): go through the process-wide [MiniAppsRuntime]
+ * singleton instead of a second hand-built [MiniAppStore] over the same
+ * root. A second store instance keeps its own db cache/lock and never
+ * fires the singleton's `onChange`, so a saved artifact would not show
+ * up in the open Mini Apps list until restart. The singleton's store
+ * also gets the normal runtime refresh. Must run off the main thread
+ * (disk write + db init); the sheet's click handler launches it on IO.
  */
-private fun saveArtifactAsMiniApp(context: Context, kind: String, body: String): Boolean {
+private suspend fun saveArtifactAsMiniApp(context: Context, kind: String, body: String): Boolean {
     val title = "Artifact ${java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())}"
     val saved = runCatching {
         val page = if (kind == "svg") artifactDocument(kind, body) else body
@@ -651,12 +709,13 @@ private fun saveArtifactAsMiniApp(context: Context, kind: String, body: String):
             forShiina = "A mini app saved from a chat code-block preview ($kind).",
             ui = "ui/index.html",
         )
-        val store = com.example.shiina.core.miniapp.MiniAppStore(
-            java.io.File(context.applicationContext.filesDir, com.example.shiina.miniapps.MiniAppsRuntime.ROOT),
-            com.example.shiina.miniapps.AndroidSqlOpener,
-            System::currentTimeMillis,
+        com.example.shiina.miniapps.MiniAppsRuntime.get(context).store.create(
+            manifest,
+            mapOf("ui/index.html" to page.toByteArray(Charsets.UTF_8)),
+            com.example.shiina.core.miniapp.AppOrigin.Own,
+            null,
+            "Saved from chat preview",
         )
-        store.create(manifest, mapOf("ui/index.html" to page.toByteArray(Charsets.UTF_8)), com.example.shiina.core.miniapp.AppOrigin.Own, null, "Saved from chat preview")
         true
     }.getOrDefault(false)
     if (saved) return true

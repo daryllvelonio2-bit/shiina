@@ -4,11 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * JVM tests for the pure half of [CapsuleShortcutsPrefs]: the slot constants
- * and [CapsuleShortcutsPrefs.labelFor]. Slot load/save/move need
- * SharedPreferences (Android-bound); the pad/truncate normalisation inside
- * them is asserted through the instrumented harness instead — it is not
- * reachable without a Context fake, and faking Android is out of scope.
+ * JVM tests for the pure half of [CapsuleShortcutsPrefs]: the slot constants,
+ * [CapsuleShortcutsPrefs.labelFor] and the IMP-168 dock pad/truncate
+ * normalisation. Slot load/save/move need SharedPreferences (Android-bound);
+ * the normalisation inside them is funnelled through
+ * [CapsuleShortcutsPrefs.normaliseDockSlots] so it is asserted here without
+ * a Context fake — faking Android is out of scope.
  *
  * JVM-safety note: [CapsuleShortcutsPrefs] object init only builds the
  * fixed-slot list; no android.jar stub is called by the members tested.
@@ -19,6 +20,50 @@ import org.junit.Test
  * SettingsPrefsTest.floatingCapsuleMirrorRoundTripsAndDefaultsOff.
  */
 class CapsuleShortcutsPrefsTest {
+
+    // IMP-168: dock normalisation is the pure pad/truncate funnel behind
+    // loadDockSlots/setDockSlots; exactly DOCK_SLOT_COUNT ids out, blanks
+    // dropped, short lists padded with OPEN_SHIINA, long lists truncated.
+    // Duplicates are allowed (parking Hide twice is valid, as with the arc).
+    @Test
+    fun normaliseDockSlotsPadsTruncatesAndDropsBlanks() {
+        assertEquals(
+            listOf("OPEN_SHIINA", "OPEN_SHIINA", "OPEN_SHIINA", "OPEN_SHIINA"),
+            CapsuleShortcutsPrefs.normaliseDockSlots(emptyList()),
+        )
+        assertEquals(
+            listOf("ASK_SCREEN", "OPEN_SHIINA", "OPEN_SHIINA", "OPEN_SHIINA"),
+            CapsuleShortcutsPrefs.normaliseDockSlots(listOf("ASK_SCREEN")),
+        )
+        assertEquals(
+            listOf("ASK_SCREEN", "VOICE_NOTE", "NEW_CHAT", "CLIPBOARD_ASK"),
+            CapsuleShortcutsPrefs.normaliseDockSlots(
+                listOf("ASK_SCREEN", "VOICE_NOTE", "NEW_CHAT", "CLIPBOARD_ASK", "HIDE"),
+            ),
+        )
+        assertEquals(
+            listOf("NEW_CHAT", "ASK_SCREEN", "OPEN_SHIINA", "OPEN_SHIINA"),
+            CapsuleShortcutsPrefs.normaliseDockSlots(
+                listOf("  NEW_CHAT ", "", "   ", "ASK_SCREEN"),
+            ),
+        )
+        assertEquals(
+            listOf("HIDE", "HIDE", "OPEN_SHIINA", "OPEN_SHIINA"),
+            CapsuleShortcutsPrefs.normaliseDockSlots(listOf("HIDE", "HIDE")),
+        )
+    }
+
+    // IMP-168 verify: first-run dock defaults are exactly the four named
+    // one-tap actions in expansion order (Ask Screen, Voice note,
+    // New chat, Clipboard Ask); OPEN_SHIINA is only the pad value.
+    @Test
+    fun defaultDockSlotsAreTheFourNamedActions() {
+        assertEquals(
+            listOf("ASK_SCREEN", "VOICE_NOTE", "NEW_CHAT", "CLIPBOARD_ASK"),
+            CapsuleShortcutsPrefs.DEFAULT_DOCK_SLOTS,
+        )
+        assertEquals(4, CapsuleShortcutsPrefs.DEFAULT_DOCK_SLOTS.size)
+    }
 
     @Test
     fun slotConstantsAreStableIds() {

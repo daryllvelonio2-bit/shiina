@@ -59,6 +59,22 @@ class TaskCenterPauseTest {
         assertFalse(c.pauseQueued(b))
     }
 
+    @Test fun pausedRunStaysHeldAfterPromoteAndMove() {
+        val c = center(max = 1)
+        val a = started(c.tryStart("c1", "a"))
+        val b = queued(c.tryStart("c2", "b"))
+        val d = queued(c.tryStart("c3", "d"))
+        assertTrue(c.pauseQueued(d))
+        assertTrue(c.promoteQueued(d))
+        assertEquals(listOf(d, b), c.queued())
+        assertTrue(c.isPausedQueued(d))
+        // The held head blocks nothing behind it: finishing a starts b.
+        assertEquals(listOf(b), c.onEnded(a))
+        assertEquals(listOf(d), c.queued())
+        assertTrue(c.resumeQueued(d))
+        assertEquals(listOf(d), c.onEnded(b))
+    }
+
     @Test fun pauseAllAndResumeAllRoundTrip() {
         val c = center(max = 1)
         val a = started(c.tryStart("c1", "a"))
