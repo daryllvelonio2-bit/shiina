@@ -142,17 +142,13 @@ fun MiniAppsRoot(
         MiniAppTextField("Search mini apps", search) { search = it }
         GroupCard {
             ListRow(
-                title = "Add mini app", subtitle = "Blank, from this device, from a URL, or from a market repository",
+                title = "Add mini app",
                 icon = ShiinaIcons.Plus, first = true, chevron = true,
                 onClick = { addFor = MiniAppAddMode.Blank },
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Enabled filter", style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
-                    Text(
-                        "Apps are always installed once imported; this only filters the list.",
-                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-                    )
                 }
                 ShiinaSwitch(checked = enabledOnly, onCheckedChange = { enabledOnly = it })
             }
@@ -171,7 +167,7 @@ fun MiniAppsRoot(
         // still opens the app (the row stack below keeps management). The
         // grid is noise while the list is still loading.
         if (!filtered.isEmpty()) {
-            GroupLabel("Your apps")
+            GroupLabel("Mini apps")
             LazyVerticalGrid(
                 // IMP-174: fixed 2-column visual card grid (spec), not
                 // Adaptive: Adaptive can collapse to 1 or grow past 2
@@ -216,14 +212,14 @@ fun MiniAppsRoot(
             }
             Spacer(Modifier.height(8.dp))
         }
-        GroupLabel("Your mini apps")
+        GroupLabel("Manage")
         GroupCard {
             if (list == null) {
                 Text("Loading…", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
                     modifier = Modifier.padding(16.dp))
             } else if (filtered.isEmpty()) {
                 Text(
-                    if (list.isEmpty()) "No mini apps yet. Add one above — blank, from this device, from a URL, or from a market." else "No mini apps match your search.",
+                    if (list.isEmpty()) "No mini apps yet." else "No mini apps match your search.",
                     style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -323,7 +319,6 @@ fun MiniAppsRoot(
                 }
             }
         }
-        FooterNote("Enabled state below is a list preference saved on this device; deleting removes the app's files and data for good.")
     }
 
     addFor?.let { initial ->
