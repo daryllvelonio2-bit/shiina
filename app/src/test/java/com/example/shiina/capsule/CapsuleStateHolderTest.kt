@@ -1,6 +1,7 @@
 package com.example.shiina.capsule
 
 import com.example.shiina.core.agent.RunProgress
+import com.example.shiina.core.agent.SubStatus
 import com.example.shiina.core.agent.TaskState
 import kotlinx.coroutines.launch
 import org.junit.After

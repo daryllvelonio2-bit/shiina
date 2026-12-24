@@ -344,6 +344,28 @@ private const val FILL_ONLY_TASK_ID = "__fill_only__"
 /** Pure result holder so a caller can keep a filled draft out of the composer until confirmed. */
 data class FilledTaskResult(val text: String, val cursorOffset: Int)
 
+/** Where a confirmed blank-fill lands (IMP-103: Fill vs Run-now semantics). */
+enum class FillOutcome {
+    /** Confirm only put the filled text into the composer draft (row tap / Fill). */
+    DraftOnly,
+
+    /** Confirm both filled the blanks AND executed the task immediately (Run). */
+    RunNow,
+}
+
+/**
+ * IMP-103: decide what a confirmed fill does. Pure + testable so the
+ * Run-after-fill behavior does not depend on Compose state.
+ *
+ * [fillForRun] is the intent tracked in `SavedTasksRoot` when the fill
+ * dialog was opened: true only when it came from the row's **Run**
+ * action. A plain row tap (or a dialog re-opened for editing) leaves it
+ * false, so confirming fills the draft only. The executed text is the
+ * filled string itself — Run never re-opens the template.
+ */
+internal fun resolveFillOutcome(fillForRun: Boolean, filledText: String): FillOutcome =
+    if (fillForRun && filledText.isNotBlank()) FillOutcome.RunNow else FillOutcome.DraftOnly
+
 /**
  * "Save as task" from a message (P89): pre-fills title + instructions from
  * the message text. Host wires the long-press action to show this dialog;
@@ -407,6 +429,12 @@ fun SaveAsTaskDialog(
  * 3. When [onRunTask] is non-null, each row also shows a "Run" action that
  *    invokes it with the filled/plain instructions as a [SavedTask] copy;
  *    when null, no run affordance is shown (never faked).
+ *
+ * IMP-103 Fill vs Run-now: opening the fill dialog from a plain row tap
+ * leaves [fillForRun] false (confirm → draft only), while the **Run**
+ * action sets it true so confirming the blanks executes the filled task
+ * immediately via [onRunTask] (see [resolveFillOutcome]). Cancel always
+ * clears the intent without running or drafting anything.
  */
 @Composable
 fun SavedTasksRoot(
@@ -574,10 +602,25 @@ fun SavedTasksRoot(
         TaskFillDialog(
             title = task.title.ifBlank { "Saved task" },
             template = task.instructions,
-            onDismiss = { filling = null },
+            onDismiss = {
+                // IMP-103: cancel never runs and never drafts; the
+                // fill-for-run intent clears with the dialog.
+                filling = null
+                fillForRun = false
+            },
             onFill = { text ->
                 filling = null
-                onFillDraft(text)
+                val forRun = fillForRun
+                fillForRun = false
+                when (resolveFillOutcome(forRun, text)) {
+                    FillOutcome.RunNow -> {
+                        // IMP-103: Run-after-fill executes the FILLED text
+                        // immediately (the host navigates to chat and
+                        // sends); the template itself is never mutated.
+                        onRunTask?.invoke(task.copy(instructions = text)) ?: onFillDraft(text)
+                    }
+                    FillOutcome.DraftOnly -> onFillDraft(text)
+                }
             },
         )
     }
