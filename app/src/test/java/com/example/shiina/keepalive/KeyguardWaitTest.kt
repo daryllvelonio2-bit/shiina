@@ -60,6 +60,13 @@ class KeyguardWaitTest {
         timeZoneId = "UTC",
     )
 
+    /** Live lock check: `awaitRunReady` re-reads it after every wake, so a
+     *  constant-true lambda would loop forever (the unlock wake resumes the
+     *  suspension but readiness never turns true). Mirrors production,
+     *  which passes a live keyguard read. */
+    private fun isLiveLocked(): Boolean =
+        shadowKeyguard().isKeyguardLocked || shadowKeyguard().isDeviceLocked
+
     /** Delivers a broadcast exactly as the watcher's receiver would. */
     private fun deliver(action: String?) {
         DeviceStateWatcher.onStateChanged?.invoke(state(false), action)
@@ -96,8 +103,8 @@ class KeyguardWaitTest {
     @Test
     fun concurrentWaitersBothCompleteAndConsumerIsRestored() = runTest {
         DeviceStateWatcher.onStateChanged = preExisting
-        val first = async { KeyguardWait.awaitUnlocked(app) { true } }
-        val second = async { KeyguardWait.awaitUnlocked(app) { true } }
+        val first = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
+        val second = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
         runCurrent() // both waiters reach their suspension
         setLocked(false)
         deliver(Intent.ACTION_USER_PRESENT)
@@ -110,8 +117,8 @@ class KeyguardWaitTest {
     @Test
     fun olderWaiterCancellingFirstKeepsNewerWaiterWaking() = runTest {
         DeviceStateWatcher.onStateChanged = preExisting
-        val first = async { KeyguardWait.awaitUnlocked(app) { true } }
-        val second = async { KeyguardWait.awaitUnlocked(app) { true } }
+        val first = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
+        val second = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
         runCurrent()
         // The older waiter leaves first: it must remove only itself.
         first.cancel()
@@ -127,7 +134,7 @@ class KeyguardWaitTest {
     @Test
     fun nonUnlockEventsForwardToConsumerWithoutWaking() = runTest {
         DeviceStateWatcher.onStateChanged = preExisting
-        val waiter = async { KeyguardWait.awaitUnlocked(app) { true } }
+        val waiter = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
         runCurrent()
         deliver(Intent.ACTION_SCREEN_ON)
         runCurrent()
@@ -148,7 +155,7 @@ class KeyguardWaitTest {
         // isLocked reports locked on the entry check, but the live
         // keyguard state read after subscription reports unlocked.
         setLocked(false)
-        val waiter = async { KeyguardWait.awaitUnlocked(app) { true } }
+        val waiter = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
         runCurrent()
         waiter.await()
         assertSame(preExisting, DeviceStateWatcher.onStateChanged)
@@ -158,7 +165,7 @@ class KeyguardWaitTest {
     @Test
     fun handlerInstalledOverDispatcherIsNotClobberedOnTeardown() = runTest {
         DeviceStateWatcher.onStateChanged = preExisting
-        val waiter = async { KeyguardWait.awaitUnlocked(app) { true } }
+        val waiter = async { KeyguardWait.awaitUnlocked(app) { isLiveLocked() } }
         runCurrent()
         // A consumer installed over the dispatcher mid-wait owns the slot now.
         val replacement: (DeviceStateWatcher.State, String?) -> Unit = { _, _ -> }
