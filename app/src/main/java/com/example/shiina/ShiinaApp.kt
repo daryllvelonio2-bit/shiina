@@ -355,12 +355,18 @@ fun ShiinaRoot() {
     val sandboxPort = remember(context) { SandboxPortImpl(context.applicationContext) }
     val chat = remember { ChatState(scope, context.applicationContext, sandbox = sandboxPort) }
     // P203 host mount: one RemoteHostHolder over the live ChatState. It
-    // auto-attempts start off-Main at composition (refuses honestly while
-    // no companion token exists) and stops with the composition.
+    // stops with the composition; auto-start is gated by IMP-067 on the
+    // canonical Computer Access pref (SettingsPrefs.connectComputer,
+    // legacy ComputerPrefs read as fallback) so the hub toggle genuinely
+    // gates listening — no token yet still refuses honestly at start().
     val remoteHost = remember(context, chat) {
         com.example.shiina.remoteapp.RemoteHostHolder(context.applicationContext, chat)
     }
-    LaunchedEffect(remoteHost) { withContext(Dispatchers.IO) { remoteHost.start() } }
+    LaunchedEffect(remoteHost) {
+        val computerOn = SettingsPrefs.getConnectComputer(context) ||
+            com.example.shiina.mcpbridge.ComputerPrefs.accessEnabled(context)
+        if (computerOn) withContext(Dispatchers.IO) { remoteHost.start() }
+    }
     // P203: the relay client is holder-owned (app lifetime); start it from
     // the saved relay config so forwarding survives leaving the Relay page.
     LaunchedEffect(remoteHost) {

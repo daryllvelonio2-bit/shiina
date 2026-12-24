@@ -295,7 +295,12 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     // is now mounted as its own destination below (Route.Sandbox).
     SettingsPage.Sandbox -> "Route.Sandbox" to ""
     SettingsPage.EnvVars -> "Route.Feature:Environment variables" to ""
-    SettingsPage.ProactiveDiag -> "Route.Feature:Read notifications" to ""
+    // IMP-066: no separate ProactiveDiagRoot page exists (its body is the
+    // Diagnostics section of the one Read notifications page, ProactiveRoots
+    // `settingsFocus("diagnostics", ...)`); the #focus:diagnostics suffix is
+    // the existing in-page focus pattern (ShiinaApp Route.Feature parsing ->
+    // FeaturePage focusKey), so this lands scrolled to Diagnostics.
+    SettingsPage.ProactiveDiag -> "Route.Feature:Read notifications#focus:diagnostics" to ""
     // Shiina's Recommendations page is the saved-tasks list (RecommendedTasksScreen);
     // Shiina's equivalent is Route.SavedTasks (tasks/SavedTasksRoot). The
     // provider-support RecommendationsRoot is a ModelsHub sub-row with its own

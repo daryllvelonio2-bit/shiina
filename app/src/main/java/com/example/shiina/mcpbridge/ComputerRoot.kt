@@ -48,9 +48,10 @@ import com.example.shiina.ui.theme.ShiinaType
  * Nothing is cached as a fake "paired" claim.
  *
  * The preference switch is NOT here: the hub owns the one unified switch
- * writing both preference stores
- * ([com.example.shiina.mcpbridge.ConnectHubRoot]). The capabilities list
- * and the task-log entry likewise live once on the hub, not here.
+ * (IMP-067 canonical: `SettingsPrefs.connectComputer`, which starts/stops
+ * the RemoteHostHolder; legacy [ComputerPrefs] is read as fallback only).
+ * The capabilities list and the task-log entry likewise live once on the
+ * hub, not here. This section carries no switch of its own.
  *
  * Emits into a plain column (the hub owns the page scaffold).
  */

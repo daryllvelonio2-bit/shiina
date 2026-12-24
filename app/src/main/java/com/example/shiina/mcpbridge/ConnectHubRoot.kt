@@ -54,10 +54,11 @@ import java.util.Locale
  * `open_*` commands keep resolving; only the mount changed.
  *
  * One scroll, top to bottom:
- * 1. the unified preference switch (writes BOTH existing stores —
- *    [ComputerPrefs] and `SettingsPrefs.connectComputer` — and, when the
- *    server is running, restarts it to apply; still preference-only by
- *    itself: it starts nothing on its own),
+ * 1. the unified master switch: canonical pref is `SettingsPrefs.
+ *    connectComputer`; `ComputerPrefs` is legacy fallback (read-only)
+ *    (migration, see below) and no longer written here. ON starts the
+ *    holder, OFF stops it; a refused/bind-failed start surfaces on-page
+ *    and the switch snaps back (never fake-on),
  * 2. the remote path + Add-a-new-AI + Connected AIs ([ConnectAiSection]),
  * 3. the ONE shared Local server card (replaces the three copies the
  *    companion/relay/connect pages each carried),
@@ -74,6 +75,19 @@ import java.util.Locale
  * (ConnectAiSection). Nothing on-disk changes format; no prefs/store/API
  * behaviour changes besides the one dual-write switch.
  *
+ * IMP-067: this hub is the canonical Computer Access screen (Settings,
+ * Feature CONNECT/COMPUTER, drawer ConnectAi/Computer all mount here;
+ * [ComputerSection] carries the former ComputerRoot facts/commands with
+ * no second switch). The switch above is now wired: ON ->
+ * [RemoteHostHolder.start], OFF -> [RemoteHostHolder.stop], and
+ * ShiinaApp's auto-start is gated on the same canonical pref, so the
+ * toggle genuinely gates listening. Pref migration: canonical =
+ * `SettingsPrefs.connectComputer`; legacy `ComputerPrefs` (computer.json)
+ * is read as fallback once at first read (canonical OR legacy), never
+ * written by this screen anymore — both stores are left on disk as-is so
+ * backup/restore of either keeps working. A null holder (previews/tests)
+ * keeps the honest no-holder card and the switch cannot fake-on.
+ *
  * [withoutHolder] (FeaturePage entries have no holder threaded) shows the
  * honest no-holder state while still rendering the computer facts, since
  * those need no holder — matching the old Feature page's behaviour.
@@ -89,11 +103,12 @@ fun ConnectHubRoot(
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
 
-    // Unified preference: AND of both stores (dual-write keeps them equal
-    // after any hub flip; a legacy mismatch reads as off until flipped).
+    // IMP-067 canonical pref: SettingsPrefs.connectComputer. Legacy
+    // ComputerPrefs is a read-once fallback (canonical OR legacy) so a
+    // pre-unification "on" still counts; new writes go to canonical only.
     var prefOn by remember(context) {
         mutableStateOf(
-            ComputerPrefs.accessEnabled(context) && SettingsPrefs.getConnectComputer(context),
+            SettingsPrefs.getConnectComputer(context) || ComputerPrefs.accessEnabled(context),
         )
     }
     var stage by remember(context) { mutableStateOf<RemoteStage?>(null) }
@@ -106,8 +121,8 @@ fun ConnectHubRoot(
     DisposableEffect(owner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                prefOn = ComputerPrefs.accessEnabled(context) &&
-                    SettingsPrefs.getConnectComputer(context)
+                prefOn = SettingsPrefs.getConnectComputer(context) ||
+                    ComputerPrefs.accessEnabled(context)
                 stage = remoteHost?.remoteStage()
             }
         }
@@ -137,18 +152,48 @@ fun ConnectHubRoot(
                 Column(Modifier.weight(1f)) {
                     Text("Connect a computer / other AI", style = ShiinaType.Body, color = c.ink)
                     Text(
-                        "Preference only \u2014 gates nothing by itself: this switch records your choice " +
-                            "and restarts the local server if it is running, but starts nothing. Nothing " +
-                            "connects until a path below is turned on.",
+                        "On starts the local server so a computer or another AI can connect; " +
+                            "Off stops it. Starting refuses honestly (shown below) while no " +
+                            "companion token exists yet.",
                         style = ShiinaType.Caption, color = c.ink3,
                     )
                 }
-                ShiinaSwitch(prefOn, onCheckedChange = { on ->
+                ShiinaSwitch(prefOn, enabled = !hostBusy && remoteHost != null, onCheckedChange = { on ->
                     prefOn = on
-                    ComputerPrefs.setAccessEnabled(context, on)
                     SettingsPrefs.setConnectComputer(context, on)
                     settingsState?.connectComputer = on
-                    restartAfterConfigChange()
+                    val host = remoteHost
+                    if (hostBusy || host == null) {
+                        prefOn = !on
+                        return@ShiinaSwitch
+                    }
+                    hostBusy = true
+                    scope.launch {
+                        if (on) {
+                            val result = withContext(Dispatchers.IO) { host.start() }
+                            message = when (result) {
+                                is RemoteHostStart.Started ->
+                                    "Server started on port ${result.port}."
+                                is RemoteHostStart.AlreadyRunning ->
+                                    "Server already running on port ${result.port}."
+                                is RemoteHostStart.Refused ->
+                                    "Not started: ${result.message}"
+                                is RemoteHostStart.BindFailed ->
+                                    "Bind failed: ${result.message}"
+                            }
+                            if (result is RemoteHostStart.Refused || result is RemoteHostStart.BindFailed) {
+                                prefOn = false
+                                SettingsPrefs.setConnectComputer(context, false)
+                                settingsState?.connectComputer = false
+                            }
+                        } else {
+                            withContext(Dispatchers.IO) { host.stop() }
+                            message = "Server stopped."
+                        }
+                        hostTick++
+                        stage = host.remoteStage()
+                        hostBusy = false
+                    }
                 })
             }
         }

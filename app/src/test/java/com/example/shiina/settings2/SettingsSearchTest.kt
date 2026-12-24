@@ -292,16 +292,17 @@ class SettingsSearchTest {
 
     @Test
     fun proactiveDiagLandsOnTheOneReadNotificationsPage() {
-        // Checklist #85: diagnostics are sections on the one mounted Read
-        // notifications page — both destinations resolve to the same host
-        // target, and the search entry for them keeps its own label/path.
+        // Checklist #85 + IMP-066: diagnostics are a section on the one
+        // mounted Read notifications page; ProactiveDiag carries the
+        // #focus:diagnostics suffix so the host scrolls to that section,
+        // while plain Proactive uses the bare route.
         val byPage = SETTINGS_DESTINATION_INDEX.associateBy { it.page }
         assertEquals(
             "Route.Feature:Read notifications",
             byPage.getValue(SettingsPage.Proactive).hostTarget,
         )
         assertEquals(
-            byPage.getValue(SettingsPage.Proactive).hostTarget,
+            "Route.Feature:Read notifications#focus:diagnostics",
             byPage.getValue(SettingsPage.ProactiveDiag).hostTarget,
         )
         assertEquals("Notification diagnostics", byPage.getValue(SettingsPage.ProactiveDiag).label)

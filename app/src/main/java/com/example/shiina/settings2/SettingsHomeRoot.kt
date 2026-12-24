@@ -24,26 +24,30 @@ import com.example.shiina.ui.theme.ShiinaIcons
  * Memory has no count getter here
  * (MemoryRuntime lives in `memory/`, host-owned) -> honest "—".
  *
- * Taps call [onOpen] with the P227 page name; host maps it (see
- * [SETTINGS_DESTINATION_INDEX]). Default no-op keeps it mountable unwired.
- * The host `SettingsHome` remains the live home until wiring lands.
+ * Taps call [onOpen] with the P227 page name for the 29-page rows (host
+ * maps it, see [SETTINGS_DESTINATION_INDEX]); the six rows whose
+ * destinations live outside that pinned enum call [onOpenHostTarget] with
+ * the same host-target strings the destination/search index uses. Default
+ * no-ops keep it mountable unwired. The host `SettingsHome` remains the
+ * live home until wiring lands.
  *
- * Rows with no entry in Shiina's 29-page [SettingsPage] enum (Models,
- * Providers, Skills, Identity & memory, About — Shiina routes beyond the
- * 29) are INERT here (no click, no chevron): they previously called
- * `onOpen(SettingsPage.Home)`, which pretended to navigate. BLOCKED host
- * piece: add `SettingsPage` entries (or host callbacks) for Models /
- * Providers / Skills / Persona / Memory / About in `ShiinaApp` +
- * `settings2/SettingsDestinationIndex.kt` (host-owned index enum is owned
- * here, but adding enum values changes the pinned 29-page contract and its
- * JVM test — host decision, not taken in this pass). Until then inert is
- * the honest state. Memory's value stays "—": no count getter is reachable
- * from this package (host MemoryRuntime).
+ * IMP-066: every row is wired. Models / Providers / Skills / Identity &
+ * memory / Memory / About have no [SettingsPage] entry (Shiina routes
+ * beyond the 29), so they route via [onOpenHostTarget]: `Route.Models`,
+ * `Route.Providers`, `Route.Feature:Skills`, `Route.Feature:Persona`,
+ * `Route.Feature:Memory`, `Route.About` — the host consumes these with its
+ * existing `openHostTarget`, exactly as `searchHostTarget` does for its
+ * Models/Personas/Memory/Skills/About destinations. No enum values were
+ * added: that would change the pinned 29-page contract and its JVM test.
+ * Memory's value stays "—": no count getter is reachable from this package
+ * (host MemoryRuntime).
  */
 @Composable
 fun SettingsHomeRoot(
     onBack: () -> Unit,
     onOpen: (SettingsPage) -> Unit = {},
+    /** Host targets outside the 29-page enum (`Route.X` / `Route.Feature:<key>`): Models, Providers, Skills, Persona, Memory, About. */
+    onOpenHostTarget: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val mainModel = remember(context) { ProviderStore.loadMainModel(context) }
@@ -60,15 +64,15 @@ fun SettingsHomeRoot(
 
     PlainPage(title = "Settings", onBack = onBack) {
         GroupCard {
-            // No SettingsPage.Models/Providers enum entry exists (see KDoc): inert, not fake-Home.
+            // No SettingsPage.Models enum entry (pinned 29, see KDoc): host target Route.Models.
             ListRow(
                 title = "Models", icon = ShiinaIcons.Sparkles,
-                value = mainModel ?: "Not set", first = true, chevron = false,
-            )
+                value = mainModel ?: "Not set", first = true,
+            ) { onOpenHostTarget("Route.Models") }
             ListRow(
                 title = "Providers", subtitle = providerLabel,
-                icon = ShiinaIcons.Link, chevron = false,
-            )
+                icon = ShiinaIcons.Link,
+            ) { onOpenHostTarget("Route.Providers") }
             ListRow(
                 title = "Web search", icon = ShiinaIcons.Globe, value = webSearch,
             ) { onOpen(SettingsPage.WebSearch) }
@@ -85,8 +89,8 @@ fun SettingsHomeRoot(
                 title = "MCP servers", icon = ShiinaIcons.Link, value = mcpLabel,
             ) { onOpen(SettingsPage.McpServers) }
             ListRow(
-                title = "Skills", icon = ShiinaIcons.Wrench, value = skillsLabel, chevron = false,
-            )
+                title = "Skills", icon = ShiinaIcons.Wrench, value = skillsLabel,
+            ) { onOpenHostTarget("Route.Feature:Skills") }
         }
         GroupCard {
             ListRow(
@@ -99,14 +103,14 @@ fun SettingsHomeRoot(
             ) { onOpen(SettingsPage.ComputerAccess) }
         }
         GroupCard {
-            // No SettingsPage.Persona/Memory enum entry exists (see KDoc): inert.
+            // Value is the persona name, so this row opens Persona (Memory is the next row).
             ListRow(
                 title = "Identity & memory", icon = ShiinaIcons.Person,
-                value = personaName, first = true, chevron = false,
-            )
+                value = personaName, first = true,
+            ) { onOpenHostTarget("Route.Feature:Persona") }
             ListRow(
-                title = "Memory", icon = ShiinaIcons.Book, value = "—", chevron = false,
-            )
+                title = "Memory", icon = ShiinaIcons.Book, value = "—",
+            ) { onOpenHostTarget("Route.Feature:Memory") }
         }
         GroupCard {
             ListRow(
@@ -125,11 +129,10 @@ fun SettingsHomeRoot(
             ListRow(
                 title = "Advanced", icon = ShiinaIcons.Sliders,
             ) { onOpen(SettingsPage.Advanced) }
-            // No SettingsPage.About enum entry exists (see KDoc): inert.
             ListRow(
                 title = "About", icon = ShiinaIcons.Info,
-                value = "Version ${BuildConfig.VERSION_NAME}", chevron = false,
-            )
+                value = "Version ${BuildConfig.VERSION_NAME}",
+            ) { onOpenHostTarget("Route.About") }
         }
     }
 }
