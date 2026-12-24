@@ -176,6 +176,10 @@ and are superseded where they conflict with those sources.
   yourself. Read CI results later only when needed; if a background run fails,
   fix and push again without waiting. Install the APK on the device when the
   run succeeds and a device is connected.
+- **Every subagent prompt must say to read `agents.md` first.** Instruct each
+  subagent (in its task context, as the first instruction) to read
+  `/home/janelle/Documents/GitHub/shiina/agents.md` and follow all rules in it
+  before inspecting or changing any code.
 - **Finish every to-do task before testing.** Implement all pending items in
   the to-do list/TODO state first; only once all implementation items are
   done and CI is green, run the full test pass (unit + device/a11y/E2E as
