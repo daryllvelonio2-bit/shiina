@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
@@ -609,6 +610,130 @@ fun StatusPill(text: String, tone: ValueTone = ValueTone.Plain) {
     }
 }
 
+/**
+ * IMP-037: the one text-field box every settings-style input shares —
+ * [c.fill][com.example.shiina.ui.theme.ShiinaColors.fill] pill background,
+ * a hairline border that turns [accent][com.example.shiina.ui.theme.ShiinaColors.accent]
+ * while focused, and `cursorBrush = SolidColor(c.accent)` so the cursor is
+ * never the invisible black default in dark mode. Inside a `GroupCard` the
+ * fill must stay visible: on a light card [fill] is page-grey, on a plain
+ * dark card it is a step above the surface — the focus border is what makes
+ * the box read in both. Placeholder shows only while empty; [monospace]
+ * swaps the input font only. With [secret] the value is masked
+ * ([PasswordVisualTransformation]); the Show/Hide toggle needs a label
+ * row, so secret callers keep their own label/toggle row (see
+ * [SecretField]) and pass [secret] here only for masking. Presentation
+ * only: callers keep owning value, save and sealing exactly as before.
+ */
+@Composable
+fun ShiinaTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    placeholderStyle: androidx.compose.ui.text.TextStyle = ShiinaType.Body,
+    monospace: Boolean = false,
+    secret: Boolean = false,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minHeight: Dp = 42.dp,
+    cornerRadius: Dp = 10.dp,
+    horizontalPadding: Dp = ShiinaSpacing.base,
+    verticalPadding: Dp = ShiinaSpacing.base,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions =
+        androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions =
+        androidx.compose.foundation.text.KeyboardActions.Default,
+    interactionSource: MutableInteractionSource? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+) {
+    val c = LocalShiinaColors.current
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(cornerRadius)
+    androidx.compose.foundation.text.BasicTextField(
+        value = value, onValueChange = onValueChange,
+        singleLine = singleLine, maxLines = maxLines,
+        enabled = enabled, readOnly = readOnly,
+        interactionSource = source,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        visualTransformation = if (secret) PasswordVisualTransformation() else visualTransformation,
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+        textStyle = ShiinaType.Body.copy(
+            color = c.ink,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+        ),
+        modifier = modifier.heightIn(min = minHeight)
+            .testTag("shiina/text-field")
+            .clip(shape).background(c.fill)
+            .border(1.dp, if (focused) c.accent else c.hair, shape)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty() && placeholder != null) {
+                    Text(placeholder, style = placeholderStyle, color = c.ink3, maxLines = 1)
+                }
+                inner()
+            }
+        },
+    )
+}
+
+/**
+ * IMP-037: [ShiinaTextField] with a `TextFieldValue` value (IME/composer
+ * callers that carry a selection). Same fill, focus border and accent
+ * cursor; no placeholder box of its own — callers that need one keep using
+ * the string overload or their own decorationBox.
+ */
+@Composable
+fun ShiinaTextField(
+    value: androidx.compose.ui.text.input.TextFieldValue,
+    onValueChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    monospace: Boolean = false,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minHeight: Dp = 42.dp,
+    cornerRadius: Dp = 10.dp,
+    horizontalPadding: Dp = ShiinaSpacing.base,
+    verticalPadding: Dp = ShiinaSpacing.base,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions =
+        androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions =
+        androidx.compose.foundation.text.KeyboardActions.Default,
+    interactionSource: MutableInteractionSource? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+) {
+    val c = LocalShiinaColors.current
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(cornerRadius)
+    androidx.compose.foundation.text.BasicTextField(
+        value = value, onValueChange = onValueChange,
+        singleLine = singleLine, maxLines = maxLines,
+        enabled = enabled, readOnly = readOnly,
+        interactionSource = source,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        visualTransformation = visualTransformation,
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+        textStyle = ShiinaType.Body.copy(
+            color = c.ink,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+        ),
+        modifier = modifier.heightIn(min = minHeight)
+            .testTag("shiina/text-field")
+            .clip(shape).background(c.fill)
+            .border(1.dp, if (focused) c.accent else c.hair, shape)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+    )
+}
+
 /** 48dp search field: surface fill on plain-list grey, radius 14, 48dp clear hit area when non-empty. */
 @Composable
 fun SearchField(
@@ -669,7 +794,8 @@ fun SearchField(
  * field shape settings pages repeat (EnvVarsRoot's private EnvField, the
  * MCP/WebSearch inline copies). Plain text by default; [monospace] swaps
  * the input font only. This is presentation only — callers keep owning
- * value, save and sealing exactly as before.
+ * value, save and sealing exactly as before. IMP-037: the field itself
+ * is [ShiinaTextField] (fill + focus border + accent cursor).
  */
 @Composable
 fun LabeledField(
@@ -682,14 +808,13 @@ fun LabeledField(
     val c = LocalShiinaColors.current
     Column(modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md)) {
         Text(label, style = ShiinaType.Caption, color = c.ink3)
-        androidx.compose.foundation.text.BasicTextField(
-            value = value, onValueChange = onValueChange, singleLine = true,
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
-            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+        ShiinaTextField(
+            value = value, onValueChange = onValueChange, monospace = monospace,
+            modifier = Modifier.fillMaxWidth()
                 .testTag("settings/field/${testTagSlug(label)}")
-                .semantics { stateDescription = label }
-                .clip(RoundedCornerShape(10.dp)).padding(horizontal = ShiinaSpacing.base, vertical = ShiinaSpacing.base),
+                .semantics { stateDescription = label },
+            minHeight = 42.dp, cornerRadius = 10.dp,
+            horizontalPadding = ShiinaSpacing.base, verticalPadding = ShiinaSpacing.base,
         )
     }
 }
@@ -700,7 +825,9 @@ fun LabeledField(
  * ([PasswordVisualTransformation]) and shown in monospace when revealed —
  * exactly the EnvVarsRoot/WebSearchRoot value-field shape. Presentation
  * only: the caller owns the plaintext state, the opt-in reveal and all
- * sealing/storage; hiding never clears the value.
+ * sealing/storage; hiding never clears the value. IMP-037: the field
+ * itself is [ShiinaTextField] (fill + focus border + accent cursor);
+ * the toggle above keeps owning the reveal state.
  */
 @Composable
 fun SecretField(
@@ -724,15 +851,14 @@ fun SecretField(
                     .clickable(role = Role.Button) { showValue = !showValue }.padding(ShiinaSpacing.xs),
             )
         }
-        androidx.compose.foundation.text.BasicTextField(
-            value = value, onValueChange = onValueChange, singleLine = true,
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
-            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showValue) FontFamily.Monospace else FontFamily.Default),
-            visualTransformation = if (showValue) VisualTransformation.None else PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+        ShiinaTextField(
+            value = value, onValueChange = onValueChange,
+            monospace = showValue, secret = !showValue,
+            modifier = Modifier.fillMaxWidth()
                 .testTag("settings/secret-field/${testTagSlug(label)}")
-                .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" }
-                .clip(RoundedCornerShape(10.dp)).padding(horizontal = ShiinaSpacing.base, vertical = ShiinaSpacing.base),
+                .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" },
+            minHeight = 42.dp, cornerRadius = 10.dp,
+            horizontalPadding = ShiinaSpacing.base, verticalPadding = ShiinaSpacing.base,
         )
     }
 }

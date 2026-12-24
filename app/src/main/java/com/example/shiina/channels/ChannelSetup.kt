@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,10 +18,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -31,6 +28,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ProgressDots
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
+import com.example.shiina.ui.components.ShiinaTextField
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -577,13 +575,10 @@ private fun ChannelTextField(
     val c = LocalShiinaColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(label, style = ShiinaType.Caption, color = c.ink3)
-        BasicTextField(
+        ShiinaTextField(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
-            cursorBrush = SolidColor(c.accent),
-            textStyle = ShiinaType.Body.copy(color = c.ink),
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            secret = secret,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
     }

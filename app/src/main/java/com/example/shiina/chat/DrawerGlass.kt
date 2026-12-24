@@ -82,6 +82,9 @@ fun DrawerGlass(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
                 Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
+                // IMP-037: bare inline field inside the glass Surface box above;
+                // kept as BasicTextField (accent cursor) because the Surface
+                // already supplies the fill/border and owns the focus callback.
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,

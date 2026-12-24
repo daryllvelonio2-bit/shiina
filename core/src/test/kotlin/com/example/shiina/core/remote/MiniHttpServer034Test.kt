@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * IMP-034: MiniHttpServer threading bounds.
  * - serve() must not starve ConnectionWatch.awaitGone() (dedicated watch pool).
- * - Threads named remote-worker-*/remote-watch-* stay bounded under load.
+ * - Threads named remote-worker / remote-watch stay bounded under load.
  * - Restart on the same instance works (pools are recreated per start).
  */
 class MiniHttpServer034Test {

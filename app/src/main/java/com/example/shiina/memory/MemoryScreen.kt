@@ -17,11 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,10 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +67,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.SearchField
 import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaTextField
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -751,20 +747,13 @@ private fun MemoryInputBox(
     val colors = LocalShiinaColors.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(autofocus) { if (autofocus) runCatching { focusRequester.requestFocus() } }
-    BasicTextField(
-        value = value, onValueChange = onValueChange, singleLine = singleLine,
-        textStyle = ShiinaType.Body.copy(color = colors.ink),
-        cursorBrush = SolidColor(colors.accent),
-        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
-            .focusRequester(focusRequester)
-            .clip(RoundedCornerShape(12.dp)).background(colors.fill)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty()) Text(placeholder, style = ShiinaType.Body, color = colors.ink3)
-                inner()
-            }
-        },
+    ShiinaTextField(
+        value = value, onValueChange = onValueChange,
+        placeholder = placeholder,
+        singleLine = singleLine,
+        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+        minHeight = minHeight, cornerRadius = 12.dp,
+        horizontalPadding = 12.dp, verticalPadding = 10.dp,
     )
 }
 

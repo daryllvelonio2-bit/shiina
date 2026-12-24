@@ -5,10 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,12 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.search.DeepSeekSearch
 import com.example.shiina.core.search.DirectFetch
@@ -51,6 +43,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaTextField
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
@@ -333,20 +326,10 @@ fun WebSearchRoot(onBack: () -> Unit) {
                 if (pickedProvider?.needsEndpoint == true) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text("Endpoint URL", style = ShiinaType.Caption, color = c.ink3)
-                        BasicTextField(
-                            value = endpoint, onValueChange = { endpoint = it; result = null }, singleLine = true,
-                            cursorBrush = SolidColor(c.accent),
-                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
-                            decorationBox = { inner ->
-                                androidx.compose.foundation.layout.Box {
-                                    if (endpoint.isEmpty()) {
-                                        Text("https://…", style = ShiinaType.Body, color = c.ink3)
-                                    }
-                                    inner()
-                                }
-                            },
+                        ShiinaTextField(
+                            value = endpoint, onValueChange = { endpoint = it; result = null },
+                            monospace = true, placeholder = "https://…",
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -388,21 +371,11 @@ fun WebSearchRoot(onBack: () -> Unit) {
                                 modifier = Modifier.clickable { showKey = !showKey }.padding(4.dp),
                             )
                         }
-                        BasicTextField(
-                            value = searchKey, onValueChange = { searchKey = it; savedNote = null }, singleLine = true,
-                            cursorBrush = SolidColor(c.accent),
-                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
-                            decorationBox = { inner ->
-                                androidx.compose.foundation.layout.Box {
-                                    if (searchKey.isEmpty()) {
-                                        Text("Paste the provider key", style = ShiinaType.Body, color = c.ink3)
-                                    }
-                                    inner()
-                                }
-                            },
+                        ShiinaTextField(
+                            value = searchKey, onValueChange = { searchKey = it; savedNote = null },
+                            monospace = true, secret = !showKey,
+                            placeholder = "Paste the provider key",
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,7 +60,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.components.AlertCard
@@ -76,6 +74,7 @@ import com.example.shiina.ui.components.StatusPill
 import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaTextField
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.settings2.SettingsFocusKey
@@ -840,6 +839,8 @@ fun RolePickerPage(
                 Row(Modifier.padding(horizontal = 14.dp, vertical = ShiinaSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
                     Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(ShiinaSpacing.md))
+                    // IMP-037: bare inline field (the Surface above is the box);
+                    // accent cursor stays via BasicTextField cursorBrush.
                     BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
                         cursorBrush = SolidColor(c.accent),
                         textStyle = ShiinaType.Body.copy(color = c.ink),
@@ -1042,11 +1043,10 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
                 GroupCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
-                        BasicTextField(
-                            value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
-                            cursorBrush = SolidColor(c.accent),
-                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                            decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } },
+                        ShiinaTextField(
+                            value = baseUrl, onValueChange = { baseUrl = it }, monospace = true,
+                            placeholder = "https://…",
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -1319,10 +1319,11 @@ fun VendorFormPage(
             // Base URL
             Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
-                BasicTextField(value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
-                    cursorBrush = SolidColor(c.accent),
-                    textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                    decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } })
+                ShiinaTextField(
+                    value = baseUrl, onValueChange = { baseUrl = it }, monospace = true,
+                    placeholder = "https://…",
+                    modifier = Modifier.weight(1f),
+                )
             }
             Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
             if (isLocal) {
@@ -1344,15 +1345,16 @@ fun VendorFormPage(
                     Text(if (showKey) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.clickable { showKey = !showKey }.padding(ShiinaSpacing.xs))
                 }
                 Spacer(Modifier.height(ShiinaSpacing.md))
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fill).padding(ShiinaSpacing.lg)) {
-                    BasicTextField(
-                        value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        cursorBrush = SolidColor(c.accent),
-                        textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showKey) FontFamily.Monospace else FontFamily.Default),
-                        visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        decorationBox = { inner -> Box { if (apiKey.isEmpty()) Text("Paste your API key here (Separate multiple keys with commas or new lines to rotate them automatically)", style = ShiinaType.Caption, color = c.ink3); inner() } },
-                    )
-                }
+                ShiinaTextField(
+                    value = apiKey, onValueChange = { apiKey = it },
+                    placeholder = "Paste your API key here (Separate multiple keys with commas or new lines to rotate them automatically)",
+                    placeholderStyle = ShiinaType.Caption,
+                    monospace = showKey, secret = !showKey,
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    minHeight = 48.dp, cornerRadius = 14.dp,
+                    horizontalPadding = ShiinaSpacing.lg, verticalPadding = ShiinaSpacing.lg,
+                )
                 if (apiKey.isNotBlank()) {
                     Spacer(Modifier.height(ShiinaSpacing.sm))
                     // Checklist #51: count pasted keys (comma/newline pool),
@@ -1365,10 +1367,11 @@ fun VendorFormPage(
             Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
             Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Account nickname", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(140.dp))
-                BasicTextField(value = nickname, onValueChange = { nickname = it }, modifier = Modifier.weight(1f), singleLine = true,
-                    cursorBrush = SolidColor(c.accent),
-                    textStyle = ShiinaType.Body.copy(color = c.ink),
-                    decorationBox = { inner -> Box { if (nickname.isEmpty()) Text("Optional, e.g. Work or Personal", style = ShiinaType.Body, color = c.ink3); inner() } })
+                ShiinaTextField(
+                    value = nickname, onValueChange = { nickname = it },
+                    placeholder = "Optional, e.g. Work or Personal",
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
         // IMP-077: link to the vendor's key page when the catalogue has one.
@@ -1402,18 +1405,10 @@ fun VendorFormPage(
             GroupCard {
                 Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Model", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(72.dp))
-                    BasicTextField(
-                        value = typedModel, onValueChange = { typedModel = it }, modifier = Modifier.weight(1f), singleLine = true,
-                        cursorBrush = SolidColor(c.accent),
-                        textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                        decorationBox = { inner ->
-                            Box {
-                                if (typedModel.isEmpty()) {
-                                    Text(ProviderModelFactory.defaultModelFor(vendorKind(vendor, preset)), style = ShiinaType.Body, color = c.ink3)
-                                }
-                                inner()
-                            }
-                        },
+                    ShiinaTextField(
+                        value = typedModel, onValueChange = { typedModel = it }, monospace = true,
+                        placeholder = ProviderModelFactory.defaultModelFor(vendorKind(vendor, preset)),
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
