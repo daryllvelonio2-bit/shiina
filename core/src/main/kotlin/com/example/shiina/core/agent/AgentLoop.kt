@@ -258,7 +258,8 @@ class AgentLoop(
     @Volatile var stopSummaryText: String? = null
         private set
 
-    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, contextWindowOverride, priceBook)
+    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, contextWindowOverride, priceBook,
+        subStatus = { showSubStatus(it) })
     /** This task's context builder (envelopes, budget, reference material already given). */
     internal var ctx = ContextBuilder()
     /** Screens the user sent in this task (built at the start). */
@@ -294,7 +295,31 @@ class AgentLoop(
         override suspend fun awaitAnswer(prompt: String, options: List<String>?) = user.awaitAnswer(prompt, options)
     }
     init { tools.ctx.ask = askPort }
+    init { tools.ctx.setSubStatus = { showSubStatus(it) } }
     internal val replay = routes?.let { RouteReplay(it, tools, ::awaitGate, { r -> gateState = r; _state.value = r }, ::emit, clock) }
+
+    /**
+     * IMP-105: tag a live [SubStatus] onto the current [TaskState.Running] (same
+     * CAS pattern as `showMcpCall` in AgentLoopBatch.kt); null / non-Running /
+     * stale-step cases are no-ops, so batch children and late retries can never
+     * resurrect a finished step on screen. Called from the model phase
+     * ([ModelCaller] retry/failover) and the tool phase (spawn_agent batch via
+     * [com.example.shiina.core.tool.ToolContext.setSubStatus]).
+     */
+    @Volatile internal var subStatusStep = -1
+    internal fun showSubStatus(status: SubStatus?) {
+        val current = _state.value as? TaskState.Running ?: return
+        // Stale-step guard: a clear (or a late publish) for an older step must
+        // never tag the step now on screen (batch children finish racing the
+        // parent's next step).
+        if (status == null && subStatusStep >= 0 && subStatusStep != current.step) return
+        if (status != null && subStatusStep >= 0 && subStatusStep < current.step) return
+        val next = current.copy(subStatus = status)
+        if (next == current) return
+        if (status != null) subStatusStep = current.step
+        else subStatusStep = -1
+        _state.compareAndSet(current, next)
+    }
 
     @Volatile internal var job: Job? = null
     /** UI state restored after lock-screen / taken-away gate waits (current step, batch, or replay). */
@@ -754,7 +779,7 @@ class AgentLoop(
             }
             if (maxSteps != Int.MAX_VALUE) TurnPolicy.beforeStep(TurnSnapshot(step, maxSteps))?.let { history += ctx.notice(it.source, it.text) }
             appendRuntimeState(history, place, labels, step, progress.pending(step, afterFirstTool = firstToolStep == step - 1))
-            _state.value = TaskState.Running(step, note, progress = progress.state(step))
+            _state.value = TaskState.Running(step, note, progress = progress.state(step), subStatus = (_state.value as? TaskState.Running)?.takeIf { it.step == step }?.subStatus)
             offer.refresh()
             var asked = now()
             // Opening durations are recorded before waiting for the user to hand back control: manual takeover time does not count into opening
@@ -795,7 +820,8 @@ class AgentLoop(
             // Text written alongside a call is a progress note; the live line on screen uses it first
             val narration = text.takeIf { !calls.isEmpty && it.isNotEmpty() }
             _state.value = TaskState.Running(step, note, tool, progress = progress.state(step), reason = reason, narration = narration,
-                preview = text.takeIf { streamReplies && calls.isEmpty && it.isNotEmpty() })
+                preview = text.takeIf { streamReplies && calls.isEmpty && it.isNotEmpty() },
+                subStatus = (_state.value as? TaskState.Running)?.takeIf { it.step == step }?.subStatus)
             // A reply carrying calls is recorded after execution finishes: need to see whether the port reported a password field
             fun recordReply(argsJson: String?) = emit(RunEvent.ModelReply(
                 now(), step, RunEvent.clip(Redactor.text(text)), tool, argsJson,

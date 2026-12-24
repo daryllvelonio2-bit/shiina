@@ -1,6 +1,7 @@
 package com.example.shiina.core.tool
 
 import com.example.shiina.core.safety.gate.ConfirmationRequest
+import java.util.concurrent.atomic.AtomicReference
 import com.example.shiina.core.learn.knowledge.GuideCatalog
 import com.example.shiina.core.learn.memory.Change
 import com.example.shiina.core.learn.memory.MemoryStore
@@ -75,6 +76,7 @@ internal const val MAX_QUIET_MEMORY_REFUSALS = 12
  * What tool runs share: the configuration, the verification material, whatever capabilities put in ([get]), and a little cross-tool
  * state (the declined payment declaration, the links that may be opened, ...). Tools themselves are stateless and take all of it from here.
  * The screen-read state of capabilities with a surface is one of those entries too, taken by the interface state side.
+ * Long-running tools publish sub-status only through [publishSubStatus] (IMP-105).
  */
 internal class ToolContext(
     val config: ToolConfig,
@@ -103,6 +105,24 @@ internal class ToolContext(
     var mcpConnector: String? = null
     /** Notified once when an MCP call starts (the UI marks the task "calling X MCP"); the returned closure is called back when the call ends. */
     var onMcpCallStarted: ((String) -> (() -> Unit))? = null
+    /**
+     * IMP-105: live sub-status hook for long-running tools (spawn_agent batch drain).
+     * The loop publishes a [com.example.shiina.core.agent.SubStatus] onto
+     * [com.example.shiina.core.agent.TaskState.Running]; [setSubStatus] is thread-safe
+     * and null-safe (clearing is a no-op without a loop).
+     * Producers must pair set/clear in try/finally; producers in bg coroutines stay safe
+     * because the loop only applies while the published Running is the current step.
+     */
+    var setSubStatus: ((com.example.shiina.core.agent.SubStatus?) -> Unit)? = null
+    /** The latest sub-status this context published (IMP-105, test seam + race-free dedupe aid). */
+    private val subStatusRef = AtomicReference<com.example.shiina.core.agent.SubStatus?>(null)
+    /** Publish (or clear, with null) the live sub-status for the current tool call. */
+    fun publishSubStatus(status: com.example.shiina.core.agent.SubStatus?) {
+        subStatusRef.set(status)
+        setSubStatus?.invoke(status)
+    }
+    /** The latest sub-status published through this context, or null. */
+    fun currentSubStatus(): com.example.shiina.core.agent.SubStatus? = subStatusRef.get()
     /** Actions inside tools that do not touch the interface themselves (page scripts) come back to the run entry through this; when absent, as in read-only calls and tests, those actions are all skipped. */
     var sub: SubActions? = null
     /** The current consent for self tools; AgentLoop wires in the path that waits for the user's answer, tests swap in a fake. */

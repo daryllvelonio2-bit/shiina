@@ -40,7 +40,8 @@ internal suspend fun AgentLoop.batch(
     // A batch runs on one display only: a batch mixing two displays is not run
     val mixed = parsed?.let { BatchRunner.mixedSurface(it, tools::surfaceOf) }
     val steps = parsed.takeIf { mixed == null }
-    val running = TaskState.Running(step, note, tool, steps?.let { RunProgress.Batch(it.size) }, reason, narration)
+    val running = TaskState.Running(step, note, tool, steps?.let { RunProgress.Batch(it.size) }, reason, narration,
+        subStatus = (_state.value as? TaskState.Running)?.takeIf { it.step == step }?.subStatus)
     if (steps != null) _state.value = running
     val started = now()
     var runner: BatchRunner? = null
