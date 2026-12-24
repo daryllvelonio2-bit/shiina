@@ -252,7 +252,7 @@ class LiveCallTranscription(
                     // IMP-180 (verify): drain the buffer when claiming a
                     // settled utterance, so finish()'s tail-flush can
                     // never re-transcribe it as a duplicate line.
-                    if (pcm.isNotEmpty()) capture.takeOpenUtterance()
+                    if (pcm.isNotEmpty()) { capture.takeOpenUtterance()
                         claim {
                             val text = transcribePcm(pcm)
                             if (!text.isNullOrBlank()) {
