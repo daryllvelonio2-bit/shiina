@@ -1380,27 +1380,10 @@ private fun ChatHeader(
         }
         Spacer(Modifier.weight(1f))
         GlassBlock(glassBackdrop = glassBackdrop) {
-            HeaderIcon(ShiinaIcons.Waveform, "Voice chat") { onVoiceHistory() }
-            // Checklist #5: the two hunted-for destinations earn header
-            // icons (Terminal, Tasks in this chat); the More menu keeps
-            // the same entries for discoverability parity.
+            // Header trimmed (user request): only Terminal + More stay
+            // inline; Voice history, Tasks in this chat, and Task queue
+            // live in the More menu below.
             HeaderIcon(ShiinaIcons.Terminal, "Terminal") { onTerminal() }
-            HeaderIcon(ShiinaIcons.List, "Tasks in this chat") { onTasksInChat() }
-            Box {
-                HeaderIcon(ShiinaIcons.Clock, "Task queue") { onQueue() }
-                if (queueCount > 0) {
-                    Box(
-                        Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
-                            .background(if (queuePaused) c.warn else c.accent, CircleShape)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            queueCount.toString(), style = ShiinaType.Caption,
-                            color = c.surface, maxLines = 1,
-                        )
-                    }
-                }
-            }
             ChatMoreMenu(
                 hasHistory = hasHistory,
                 onNewChat = onNewChat,

@@ -189,7 +189,10 @@ object FallbackChainBuilder {
      * Probe picks for a saved [group]: its resolvable members in stored
      * priority order, including disabled members (a disabled member can
      * still be measured; applying a result re-enables only members that
-     * answered). Unresolvable members are skipped, never invented.
+     * answered). Resolution matches [RoleChoices.resolveMember] exactly
+     * (`provider/model`, bare saved model, saved provider name) so a group
+     * the runtime can use is fully measurable; duplicate picks collapse
+     * to the first. Unresolvable members are skipped, never invented.
      */
     fun picksForGroup(
         group: ModelGroup,
@@ -197,7 +200,8 @@ object FallbackChainBuilder {
     ): List<Pair<StoredProvider, String>> =
         group.members
             .sortedBy { it.priority }
-            .mapNotNull { member -> resolveMemberKey(member.configId, providers) }
+            .mapNotNull { member -> resolveMember(member.configId, providers) }
+            .distinct()
 
     /**
      * [group] reordered by its measurements under [mode]: answered
@@ -206,29 +210,46 @@ object FallbackChainBuilder {
      * and members with no measurement kept last in their stored order,
      * disabled state unchanged. Member fields other than priority,
      * enabled and costRank are preserved; cost ranks come from
-     * [costRanksOf] over the reordered members. A member whose key
-     * cannot be resolved to a measurement keeps its stored cost rank.
+     * [costRanksOf] over the reordered members. Measurement matching
+     * re-resolves each member's configId (the same forms
+     * [RoleChoices.resolveMember] accepts) instead of parsing only
+     * `provider/model`, so bare-model members reorder from their own
+     * probe instead of staying unmeasured; a member that resolves to no
+     * measurement keeps its stored enabled state and cost rank.
+     *
+     * [providers] is the saved list probes were picked from; pass the
+     * list the measurements were taken against.
      */
     fun reorderGroup(
         group: ModelGroup,
         measured: List<Measured>,
         mode: ChainMode = ChainMode.Balanced,
+        providers: List<StoredProvider> = emptyList(),
     ): ModelGroup {
         val byKey = measured.associateBy { it.provider.name to it.model }
+        // Resolve each member once (same forms RoleChoices accepts) so a
+        // bare/provider-name member matches its own probe and its result
+        // row reads `now enabled/disabled` for the member it measured.
+        val memberPicks: List<Pair<StoredProvider, String>?> =
+            group.members.map { resolveMember(it.configId, providers) }
+        val groupKeys = memberPicks.filterNotNull().map { it.first.name to it.second }.toSet()
         val orderedMeasured = suggestOrder(measured, mode)
-            .filter { m -> group.members.any { memberKey(it.configId) == (m.provider.name to m.model) } }
+            .filter { m -> (m.provider.name to m.model) in groupKeys }
         // Take members in suggested order; duplicates of one key drain in
         // stored order, and whatever remains was never measured.
-        val remaining = group.members.toMutableList()
-        val reordered = orderedMeasured.mapNotNull { m ->
-            val idx = remaining.indexOfFirst { memberKey(it.configId) == (m.provider.name to m.model) }
-            if (idx >= 0) remaining.removeAt(idx) else null
+        val remainingIdx = group.members.indices.toMutableList()
+        val reorderedIdx = orderedMeasured.mapNotNull { m ->
+            val idx = remainingIdx.firstOrNull { i ->
+                memberPicks[i]?.let { it.first.name to it.second } == (m.provider.name to m.model)
+            }
+            if (idx != null) { remainingIdx.remove(idx); idx } else null
         }
-        val all = reordered + remaining
+        val allIdx = reorderedIdx + remainingIdx
         val costRanks = costRanksOf(orderedMeasured)
         return group.copy(
-            members = all.mapIndexed { index, member ->
-                val key = memberKey(member.configId)
+            members = allIdx.mapIndexed { index, memberIdx ->
+                val member = group.members[memberIdx]
+                val key = memberPicks[memberIdx]?.let { it.first.name to it.second }
                 val m = key?.let { byKey[it] }
                 member.copy(
                     priority = index,
@@ -246,15 +267,18 @@ object FallbackChainBuilder {
         return if (slash > 0) id.substring(0, slash) to id.substring(slash + 1) else null
     }
 
-    private fun resolveMemberKey(
+    /**
+     * One group member -> its saved probe pick, in the same resolution
+     * order the runtime pool uses ([RoleChoices.resolveMember]):
+     * `provider/model` (provider by name, model exact), then a bare saved
+     * model name, then a saved provider name -> its first saved model.
+     * Delegating keeps the bench, the reorder and the runtime in
+     * agreement on which members exist. Never invents a pick.
+     */
+    fun resolveMember(
         configId: String,
         providers: List<StoredProvider>,
-    ): Pair<StoredProvider, String>? {
-        val (providerName, model) = memberKey(configId) ?: return null
-        val provider = providers.firstOrNull { it.name == providerName } ?: return null
-        if (model !in provider.models) return null
-        return provider to model
-    }
+    ): Pair<StoredProvider, String>? = RoleChoices.resolveMember(configId, providers)
 
     fun summaryLine(m: Measured): String {
         val provider = FreeProvider.displayName(m.provider.name)

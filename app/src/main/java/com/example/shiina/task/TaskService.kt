@@ -299,12 +299,26 @@ class TaskService : Service() {
                 val text = android.app.RemoteInput.getResultsFromIntent(intent)
                     ?.getCharSequence(KEY_REPLY)?.toString()
                     ?: intent.getStringExtra(EXTRA_ANSWER)
+                val trimmed = text?.trim().orEmpty()
                 val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
                 // IMP-129 stale-reply guard: a reply stamped for a superseded
                 // ask (EXTRA_ASK_ID != live askId) answers nothing.
                 val expectedAskId = intent.getStringExtra(ConfirmationNotifier.EXTRA_ASK_ID)
-                if (!text.isNullOrBlank() && run != null) {
-                    serviceScope.launch { run.control?.answer(text.trim(), expectedAskId) }
+                if (trimmed.isNotBlank()) {
+                    if (run != null) {
+                        serviceScope.launch { run.control?.answer(trimmed, expectedAskId) }
+                    } else {
+                        // IMP-191: no live run (finished run's result banner, or
+                        // the service was stopped) — persist the quick-reply
+                        // into the run's conversation + follow-up queue so
+                        // the text is not lost; drained as a new task/chat
+                        // turn on next foreground. Never a fake answer.
+                        persistOrphanReply(
+                            conversationId = intent.getStringExtra(EXTRA_CONVERSATION),
+                            runKey = intent.getStringExtra(EXTRA_RUN),
+                            text = trimmed,
+                        )
+                    }
                 }
             }
             ACTION_STEER -> {
@@ -575,6 +589,17 @@ class TaskService : Service() {
             }
         } else if (notifications?.postResult(run, state) == true) {
             center.markDelivered(run)
+            // IMP-191 verify: the finished run just left the live set;
+            // refresh the unified row from what is actually left so
+            // Home does not keep showing the finished run as running.
+            // Promoted runs below re-post via refreshRunNotification;
+            // this covers the no-promotion case (result visible,
+            // summary honest).
+            notifications?.refreshSummary(
+                TaskNotifications.categoryCounts(
+                    center.runs().map { it.lastState to center.isQueued(it) },
+                ),
+            )
         }
         promoted.forEach { beginPromoted(it) }
         evaluateRelockAfterFinish(run)
@@ -702,8 +727,66 @@ class TaskService : Service() {
     private fun unregister(run: TaskRun) {
         handlers.remove(run.key)
         releaseSlot(run.slot)
-        notifications?.cancelRunNotifications(run)
+        // IMP-191 verify: do NOT cancel the unified summary here when
+        // other runs remain — onRunFinished/abortRun refresh it from the
+        // live snapshot right after. Cancelling unconditionally left a
+        // window with children but no summary (un-collapsed husks) and,
+        // with no later progress tick, a permanently missing group row.
+        // With no runs left the summary must go (no empty husk).
+        val notifier = notifications
+        val remaining = handlers.values.count { !it.isFinished }
+        if (remaining == 0 && handlers.isEmpty()) {
+            notifier?.cancelRunNotifications(run)
+        } else {
+            notifier?.cancelProgressAndAttention(run)
+        }
         if (foregroundKey == run.key) foregroundKey = null
+    }
+
+    // ---------- IMP-191 quick-reply persistence ----------
+
+    /**
+     * IMP-191: a quick-reply typed on a finished run's result banner (or
+     * after the service stopped) has no live ask to answer. Persist it
+     * durably — a user turn in the run's conversation plus a follow-up
+     * queue entry drained as the next task — instead of dropping it.
+     * Returns false (and logs) when there is no conversation to attach
+     * to; the reply action is never faked as answered.
+     */
+    private fun persistOrphanReply(conversationId: String?, runKey: String?, text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return false
+        val target = conversationId?.takeIf { it.isNotBlank() }
+            ?: runKey?.let { center.byKey(it)?.conversationId }
+            ?: return false.also {
+                DiagLog.warn(TAG, "IMP-191 orphan reply dropped: no conversation for run $runKey")
+            }
+        val now = System.currentTimeMillis()
+        val appended = runCatching {
+            ConversationStore.of(applicationContext).appendTurn(
+                target,
+                Turn(trimmed, "", DeskTurn.STATUS, runId = runKey, atMs = now),
+                now,
+            )
+        }.getOrElse {
+            DiagLog.warn(TAG, "IMP-191 orphan reply append failed for $target", it)
+            false
+        }
+        // Queue the same text as the next task of this conversation; the
+        // existing drain (on foreground / next start) runs it for real.
+        // defer() is a synchronous durable write (no suspend), so it runs
+        // inline here — no coroutine needed.
+        val glue = followUpGlue ?: liveGlue
+        val queued = glue?.let {
+            runCatching { it.defer(text = trimmed, conversationId = target) }
+                .getOrElse { e ->
+                    DiagLog.warn(TAG, "IMP-191 orphan reply defer failed for $target", e)
+                    false
+                }
+        } ?: false
+        if (queued) runCatching { drainFollowUps(target) }
+        Log.i(TAG, "IMP-191 orphan reply persisted for $target (appended=$appended queued=$queued)")
+        return appended || queued
     }
 
     // ---------- notifications / foreground ----------
@@ -720,9 +803,27 @@ class TaskService : Service() {
         if (run.key == foregroundKey) {
             runCatching { startForegroundTyped(notifier.progressId(run), notification) }
                 .onFailure { DiagLog.warn(TAG, "foreground notification refresh failed for ${run.key}", it) }
+            // IMP-191 verify: the foreground child alone does not refresh
+            // the unified summary; siblings still collapse under it.
+            // Re-post honest counts here too (no-op cost: one notify).
+            notifier.refreshSummary(
+                TaskNotifications.categoryCounts(
+                    center.runs().map { it.lastState to center.isQueued(it) },
+                ),
+            )
         } else if (!notifier.isSilenced(run.conversationId)) {
-            // IMP-191: grouped posting (summary kept alongside children).
-            notifier.postProgress(run, notification, activeCount = center.running().size)
+            // IMP-191: grouped posting (unified summary + honest category
+            // snapshot from the live center, preserving this run's queued
+            // flag for its child category).
+            val counts = TaskNotifications.categoryCounts(
+                center.runs().map { it.lastState to center.isQueued(it) },
+            )
+            notifier.postProgress(
+                run,
+                notification,
+                categoryCounts = counts,
+                queued = center.isQueued(run),
+            )
         }
         notifier.postAttention(
             run,

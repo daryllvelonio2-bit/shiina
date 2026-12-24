@@ -180,4 +180,134 @@ class SafetyPoliciesEnforcementTest {
         assertEquals(emptyList<String>(), s.taps)
         assertEquals("policy_denied", m.result190(2).s190("error"))
     }
+
+    // IMP-160: autonomous mode must never launch Shiina itself. phone_launch_app
+    // has no GateTarget (needsCheck false), so the old autonomous guard never
+    // fired for it; the unconditional writesScreen self-package check does.
+    @Test fun autonomousLaunchOfSelfIsRefused() = runTest {
+        val s = Screen190("com.gmail")
+        val auto = object : ApprovalSettings {
+            override fun autonomous() = true
+        }
+        val m = FakeModel(launch190("com.shiina.self"), GIVE_UP190)
+        AgentLoop(
+            m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
+            approvals = auto, selfPackage = "com.shiina.self",
+        ).run("open yourself")
+        assertEquals("own_app", m.result190(0).s190("error"))
+        assertEquals("com.gmail", s.app)
+    }
+
+    @Test fun autonomousLaunchOfOtherAppStillRuns() = runTest {
+        val s = Screen190("com.gmail")
+        val auto = object : ApprovalSettings {
+            override fun autonomous() = true
+        }
+        val m = FakeModel(launch190("com.notes"), FINISH190)
+        AgentLoop(
+            m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
+            approvals = auto, selfPackage = "com.shiina.self",
+        ).run("open notes")
+        assertEquals("true", m.result190(0).s190("ok"))
+        assertEquals("com.notes", s.app)
+    }
+
+    // IMP-190: ALWAYS_ASK must hold even in autonomous/Auto mode. The
+    // Notes AUTO_ALLOW app still runs; the Email tap is refused with
+    // confirmation_required (no grant held) instead of silently Clear.
+    @Test fun alwaysAskPausesEvenInAutonomousMode() = runTest {
+        val policies = SafetyPolicies(
+            listOf(
+                SafetyRule("com.gmail", null, SafetyRuleAction.ALWAYS_ASK),
+                SafetyRule("com.notes", null, SafetyRuleAction.AUTO_ALLOW),
+            ),
+        )
+        val auto = object : ApprovalSettings {
+            override fun autonomous() = true
+        }
+        val email = Screen190("com.gmail")
+        val m1 = FakeModel(OBSERVE190, tap190("@e3"), GIVE_UP190)
+        AgentLoop(
+            m1, toolDispatcher(email), "BASE", confirmations = ConfirmationGate(),
+            approvals = auto, selfPackage = "com.shiina.self", safetyPolicies = policies,
+        ).run("note")
+        assertEquals(emptyList<String>(), email.taps)
+        assertEquals("confirmation_required", m1.result190(2).s190("error"))
+
+        val notes = Screen190("com.notes")
+        val m2 = FakeModel(OBSERVE190, tap190("@e3"), FINISH190)
+        AgentLoop(
+            m2, toolDispatcher(notes), "BASE", confirmations = ConfirmationGate(),
+            approvals = auto, selfPackage = "com.shiina.self", safetyPolicies = policies,
+        ).run("note")
+        assertEquals(listOf("@e3"), notes.taps)
+        assertEquals("true", m2.result190(2).s190("ok"))
+    }
+
+    // IMP-190 verify: a matching one-time grant satisfies a forced ALWAYS_ASK
+    // on an irreversible step (previously approve()==null fell through to a
+    // synthetic Required and looped forever). Send tap @e2 in Gmail with
+    // ALWAYS_ASK: request_confirmation(send, target=Inbox title, content,
+    // amount with digit) -> grant -> retry tap executes. Screen190 page has
+    // "Inbox" title text for the send target check.
+    @Test fun alwaysAskIrreversibleTapExecutesAfterGrant() = runTest {
+        val policies = SafetyPolicies(
+            listOf(SafetyRule("com.gmail", null, SafetyRuleAction.ALWAYS_ASK)),
+        )
+        val s = Screen190("com.gmail")
+        val confirm = tools190(
+            call190(
+                "request_confirmation",
+                """{"action":"send","target":"Inbox","content":"hi","amount":"$0","app":"com.gmail"}""",
+            ),
+        )
+        val m = FakeModel(OBSERVE190, tap190("@e2"), confirm, tap190("@e2"), FINISH190)
+        loop(m, s, policies).run("send hi")
+        assertEquals(listOf("@e2"), s.taps)
+    }
+
+    // IMP-190 verify: ALWAYS_ASK/DENY resolve against the launch target
+    // package (phone_launch_app has no GateTarget and no aimed screen), so
+    // launching a denied/asked app is blocked before it opens.
+    @Test fun denyLaunchOfDeniedApp() = runTest {
+        val policies = SafetyPolicies(
+            listOf(SafetyRule("com.bank", null, SafetyRuleAction.DENY)),
+        )
+        val s = Screen190("com.gmail")
+        val m = FakeModel(launch190("com.bank"), GIVE_UP190)
+        loop(m, s, policies).run("open bank")
+        assertEquals("policy_denied", m.result190(0).s190("error"))
+        assertEquals("com.gmail", s.app)
+    }
+
+    @Test fun alwaysAskLaunchOfAskedAppBlocksWithoutGrant() = runTest {
+        val policies = SafetyPolicies(
+            listOf(SafetyRule("com.bank", null, SafetyRuleAction.ALWAYS_ASK)),
+        )
+        val s = Screen190("com.gmail")
+        val m = FakeModel(launch190("com.bank"), GIVE_UP190)
+        loop(m, s, policies).run("open bank")
+        assertEquals("confirmation_required", m.result190(0).s190("error"))
+        assertEquals("com.gmail", s.app)
+    }
+
+    // IMP-190: the MCP tool session is autonomous=true with no gate, so
+    // ALWAYS_ASK there blocks the step (confirmation_required), never Clear.
+    @Test fun mcpSessionAlwaysAskBlocksWithoutGate() = runTest {
+        val policies = SafetyPolicies(
+            listOf(SafetyRule("com.gmail", null, SafetyRuleAction.ALWAYS_ASK)),
+        )
+        val s = Screen190("com.gmail")
+        val server = com.example.shiina.core.mcp.McpServer(
+            assemble = { com.example.shiina.core.assembly.toolDispatcher(s) },
+            tasks = com.example.shiina.core.mcp.McpTaskHost { error("unused") },
+            policies = policies,
+        )
+        val session = server.openToolSession("thread190")
+        session.call("phone_observe", "{}")
+        val tapped = session.call("phone_tap", """{"ref":"@e3","snapshotId":"s1"}""")
+        assertEquals("confirmation_required", tapped.s190("error"))
+        assertEquals(emptyList<String>(), s.taps)
+        session.close()
+    }
 }

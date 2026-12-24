@@ -47,7 +47,7 @@ data class SafetyRule(
             val app = parts[0].trim().ifBlank { return null }
             val action = parts[1].trim().takeIf { it.isNotEmpty() }
             val mode = runCatching { SafetyRuleAction.valueOf(parts[2].trim().uppercase()) }.getOrNull() ?: return null
-            return SafetyRule(app, action, mode).takeIf { mode != SafetyRuleAction.DEFAULT }
+            return SafetyRule(app, action, mode)
         }
 
         fun encode(rule: SafetyRule): String = "${rule.app}|${rule.action.orEmpty()}|${rule.mode.name}"
@@ -58,10 +58,16 @@ data class SafetyRule(
 @Serializable
 data class SafetyPolicies(val rules: List<SafetyRule> = emptyList()) {
     /** The winning mode for ([pkg], [actionName]), or DEFAULT when no rule matches. */
-    fun resolve(pkg: String?, actionName: String? = null): SafetyRuleAction =
-        rules.filter { it.matches(pkg, actionName) }
-            .maxByOrNull { it.specificity() }
-            ?.mode ?: SafetyRuleAction.DEFAULT
+    fun resolve(pkg: String?, actionName: String? = null): SafetyRuleAction {
+        var best: SafetyRule? = null
+        var bestSpec = -1
+        for (rule in rules) {
+            if (!rule.matches(pkg, actionName)) continue
+            val s = rule.specificity()
+            if (s >= bestSpec) { best = rule; bestSpec = s }
+        }
+        return best?.mode ?: SafetyRuleAction.DEFAULT
+    }
 
     /** Whether [mode] should force asking for a step in ([pkg], [actionName]). */
     fun alwaysAsk(pkg: String?, actionName: String? = null): Boolean =

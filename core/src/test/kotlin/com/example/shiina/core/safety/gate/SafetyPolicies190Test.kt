@@ -45,6 +45,28 @@ class SafetyPolicies190Test {
         assertEquals(policies, decoded)
     }
 
+    // IMP-190 verify: DEFAULT rules survive the line codec (explicit reset
+    // to global mode) and win by specificity over broader rules; on a
+    // specificity tie the last declared rule wins.
+    @Test fun defaultRulesSurviveCodecAndWinBySpecificity() {
+        val withDefault = SafetyPolicies(
+            listOf(
+                SafetyRule("com.gmail", null, SafetyRuleAction.DENY),
+                SafetyRule("com.gmail", "send", SafetyRuleAction.DEFAULT),
+            ),
+        )
+        assertEquals(SafetyRuleAction.DEFAULT, withDefault.resolve("com.gmail", "send"))
+        assertEquals(SafetyRuleAction.DENY, withDefault.resolve("com.gmail", "delete"))
+        assertEquals(withDefault, SafetyPolicies.parse(withDefault.encode()))
+        val tied = SafetyPolicies(
+            listOf(
+                SafetyRule("com.gmail", null, SafetyRuleAction.DENY),
+                SafetyRule("com.gmail", null, SafetyRuleAction.ALWAYS_ASK),
+            ),
+        )
+        assertEquals(SafetyRuleAction.ALWAYS_ASK, tied.resolve("com.gmail", "send"))
+    }
+
     @Test fun denyResolvesBySpecificityAndRoundTrips() {
         val withDeny = SafetyPolicies(
             listOf(

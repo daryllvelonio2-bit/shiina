@@ -11,6 +11,21 @@ object QuickAsk {
 
     const val MAX_CHIPS = 4
 
+    /** Max chars of a clipboard preview snippet in the + sheet. */
+    const val PREVIEW_CHARS = 160
+
+    /**
+     * IMP-192: one-line preview snippet of [text] for the sheet's live
+     * clipboard card. Whitespace runs collapse to single spaces and the
+     * result is capped at [PREVIEW_CHARS] (with an ellipsis when cut).
+     * Blank input previews as an empty string.
+     */
+    fun preview(text: String): String {
+        val collapsed = text.trim().replace(Regex("\\s+"), " ")
+        if (collapsed.length <= PREVIEW_CHARS) return collapsed
+        return collapsed.take(PREVIEW_CHARS).trimEnd() + "…"
+    }
+
     private val URL = Regex("https?://\\S+")
 
     fun chips(text: String): List<Chip> {
@@ -41,10 +56,17 @@ object QuickAsk {
         if (Regex("(?i)\\btranslate\\b").containsMatchIn(text)) {
             // The clipboard already asks for a translation; do exactly that.
             out += Chip("Translate", "Translate this:\n\n")
+        } else {
+            // IMP-192 expansion names "Translate" as a standing 1-tap action:
+            // offer it for every non-blank copy, not only when the text
+            // itself mentions translating.
+            out += Chip("Translate", "Translate this:\n\n")
         }
-        if (out.isEmpty() || !text.lines().any { it.isBlank() }) {
-            out += Chip("Summarize", "Summarize this:\n\n")
-        }
+        // IMP-192 expansion names "Summarize" as a standing 1-tap action
+        // (like Translate above): offer it for every non-blank copy,
+        // including multi-paragraph text; the MAX_CHIPS cap still
+        // keeps the most specific chips first.
+        out += Chip("Summarize", "Summarize this:\n\n")
         if (text.lines().size >= 4 && text.length >= 120) {
             out += Chip("Continue writing", "Continue this and keep the same style:\n\n")
         }

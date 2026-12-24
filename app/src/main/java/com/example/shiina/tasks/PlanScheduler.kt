@@ -418,17 +418,39 @@ class PlanAlarmReceiver : BroadcastReceiver() {
 
 /**
  * IMP-194 digest alarm: when a slot is due, posts exactly one grouped card
- * (honest empty card when nothing is queued) via NoticeTalks and stamps the
- * delivered day, then re-arms. Live runtime present: its inbox snapshot,
- * low-priority only (flagged hint keys excluded). Cold start (no runtime in
- * this process): the listener's recorded snapshot through the persisted
- * rules, so a due slot never silently marks the day done with nothing
- * posted. A receiver never writes to the conversation store under alarm
- * pressure beyond that one post.
+ * (honest empty card when nothing is queued) via NoticeTalks, then re-arms.
+ * The slot is claimed BEFORE posting ([DigestPrefs.tryClaimSlot], shared
+ * lock) so this receiver, the runtime catch-up and a manual deliver can
+ * never post the same slot twice; the claim also opens the next slot's
+ * since-last window. Live runtime present: its inbox snapshot,
+ * low-priority only (flagged hint keys excluded). Cold start (no runtime
+ * in this process): the listener's recorded snapshot through the persisted
+ * rules AND the read-apps whitelist (the same gate ingest applies), so a
+ * due slot never cards apps the user did not choose to read, and never
+ * silently marks the day done with nothing posted. A receiver never writes
+ * to the conversation store under alarm pressure beyond that one post.
  */
 class DigestAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val ctx = context?.applicationContext ?: return
+        // goAsync: the claim, PackageManager labels (cold path only) and
+        // the synchronous NoticeTalks disk post must not run on the
+        // broadcast thread — the plan receiver already does this. The
+        // pending result keeps the process alive until the post lands.
+        val pending = goAsync()
+        Thread {
+            try {
+                onDigestDue(ctx)
+            } catch (_: Throwable) {
+                // Never crash a broadcast; the slot stays claimed (honest
+                // exactly-once) and the next slot fires on time.
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+
+    private fun onDigestDue(ctx: Context) {
         runCatching { PlanScheduler.rearmDigest(ctx) }
         runCatching {
             val prefs = com.example.shiina.notifications.DigestPrefs(ctx)

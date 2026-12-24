@@ -414,7 +414,7 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(CHANNEL_ID, "Shiina", NotificationManager.IMPORTANCE_DEFAULT)
-                channel.group = "com.example.shiina.TASKS.self"
+                channel.group = "com.example.shiina.TASKS" // IMP-191 verify: unified task group
                 nm.createNotificationChannel(channel)
             }
             val contentIntent = Intent(ctx, MainActivity::class.java).apply {
@@ -432,21 +432,23 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(pending)
-                // IMP-191: self notifications group by target screen
-                // (or one shared bucket) under a summary row.
-                .setGroup("com.example.shiina.TASKS.self." + (screen?.wire ?: "general"))
+                // IMP-191 verify: self notifications join the ONE unified
+                // task group (GROUP_KEY) under its summary row; the old
+                // TASKS.self.<screen> groups fragmented into husks with
+                // no visible summary once collapsed.
+                .setGroup("com.example.shiina.TASKS") // IMP-191 verify: unified task group
                 .setAutoCancel(true)
                 .build()
             return runCatching {
                 val mgr = NotificationManagerCompat.from(ctx)
                 mgr.notify(screen?.wire.hashCode() ?: 1001, notification)
-                // IMP-191: keep the per-bucket summary posted so
-                // children collapse under it.
+                // IMP-191 verify: keep a summary posted in the unified
+                // group so children collapse under it.
                 val summary = NotificationCompat.Builder(ctx, CHANNEL_ID)
                     .setSmallIcon(ctx.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
                     .setContentTitle("Shiina")
                     .setStyle(NotificationCompat.InboxStyle())
-                    .setGroup("com.example.shiina.TASKS.self." + (screen?.wire ?: "general"))
+                    .setGroup("com.example.shiina.TASKS") // IMP-191 verify: unified task group
                     .setGroupSummary(true)
                     .setContentIntent(pending)
                     .setAutoCancel(true)

@@ -87,7 +87,7 @@ object ProactiveNotifier {
 
     /** Group key used when a bucket summary is wanted; package group is primary. */
     fun bucketSummaryText(pkg: String, count: Int): String =
-        if (count == 1) "1 notice" else "$count notices"
+        if (count == 1) "1 notice from $pkg" else "$count notices from $pkg"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -125,6 +125,9 @@ object ProactiveNotifier {
             DiagLog.record(TAG, "POST_NOTIFICATIONS not granted; ${hints.size} hint(s) stay in-app only")
             return hints.size
         }
+        // IMP-191 verify: track posted rows for stale reconciliation
+        // even when postAll is called directly (not via postHints).
+        postedChildren = postedChildren + hints.associate { it.key to it.packageName }
         val byPkg = hints.groupBy { it.packageName }
         for ((pkg, items) in byPkg) {
             val label = appLabel(app, pkg)
@@ -142,7 +145,11 @@ object ProactiveNotifier {
         hints.filter { !it.seen }.groupBy { it.packageName }.map { it.key to it.value }
 
     fun summaryTitle(label: String, count: Int): String =
-        if (count == 1) "1 new notice" else "$count new notices"
+        if (count == 1) "1 new notice from $label" else "$count new notices from $label"
+
+    /** Summary body: the grouped app + honest child count (no model text). */
+    fun summaryBody(label: String, count: Int): String =
+        if (count == 1) "1 new notice from $label" else "$count new notices from $label"
 
     fun shouldPostHints(appInForeground: Boolean, unseenCount: Int): Boolean =
         !appInForeground && unseenCount > 0
@@ -152,11 +159,57 @@ object ProactiveNotifier {
 
     fun replyIntentKey(pkg: String): String = pkg.take(64)
 
+    /**
+     * IMP-191 verify: pure stale-reconciliation plan. [previouslyPosted]
+     * is the set of (key -> pkg) the shade currently shows; [fresh] is
+     * the current hint list. Returns (keys to cancel, pkgs whose summary
+     * to cancel): a child is stale when its key is gone or now seen; a
+     * summary is stale when its package has no unseen hint left.
+     */
+    fun stalePlan(
+        previouslyPosted: Map<String, String>,
+        fresh: List<NoticeHint>,
+    ): Pair<List<String>, List<String>> {
+        val freshKeys = fresh.filter { !it.seen }.map { it.key }.toSet()
+        val freshPkgs = fresh.filter { !it.seen }.map { it.packageName }.toSet()
+        val cancelKeys = previouslyPosted.keys.filter { it !in freshKeys }
+        val cancelPkgs = previouslyPosted.values.toSet().filter { it !in freshPkgs }
+        return cancelKeys to cancelPkgs
+    }
+
+    /** Shade rows this process has posted (key -> pkg), for stale reconciliation. */
+    @Volatile private var postedChildren: Map<String, String> = emptyMap()
+
     /** Runtime entry point: post unseen flagged hints, silenced while foregrounded. */
     fun postHints(context: Context, hints: List<NoticeHint>, unseenCount: Int = hints.count { !it.seen }) {
+        // IMP-191 verify: reconcile stale shade rows on EVERY refresh —
+        // including foreground-silenced and empty refreshes — or a hint
+        // that became seen/dismissed keeps its banner forever next to a
+        // husk summary. Cancellation is not a banner: it never wakes
+        // the user, so it runs even while silenced.
+        val fresh = hints.filter { !it.seen }
+        val (cancelKeys, cancelPkgs) = stalePlan(postedChildren, hints)
+        if (cancelKeys.isNotEmpty() || cancelPkgs.isNotEmpty()) {
+            val manager = context.applicationContext
+                .getSystemService(NotificationManager::class.java)
+            cancelKeys.forEach { manager?.cancel(childId(it)) }
+            cancelPkgs.forEach { manager?.cancel(summaryId(it)) }
+            postedChildren = postedChildren - cancelKeys.toSet()
+        }
         if (!shouldPostHints(AppForeground.appInForeground, unseenCount)) return
-        postAll(context, hints.filter { !it.seen })
+        // postAll records the rows it actually posts (it re-checks
+        // foreground/permission and may no-op), so the next refresh
+        // reconciles against what the shade really shows.
+        postAll(context, fresh)
     }
+
+    /** Forget one posted row without touching the shade (receiver bookkeeping). */
+    fun forgetPosted(key: String, pkg: String) {
+        if (postedChildren[key] == pkg) postedChildren = postedChildren - key
+    }
+
+    /** Currently tracked posted rows (key -> pkg); test seam. */
+    fun postedSnapshot(): Map<String, String> = postedChildren
 
     /** Drop the banner children+summary of one hint key/package (hint seen or dismissed). */
     fun cancel(context: Context, pkg: String, key: String) {
@@ -164,6 +217,20 @@ object ProactiveNotifier {
             .getSystemService(NotificationManager::class.java) ?: return
         manager.cancel(childId(key))
         manager.cancel(summaryId(pkg))
+        postedChildren = postedChildren - key
+    }
+
+    /**
+     * IMP-191: cancel one package's whole group (children of [keys] +
+     * summary) — used on refresh when the package no longer has unseen
+     * hints, so stale children do not linger next to an empty husk.
+     */
+    fun clearPackage(context: Context, pkg: String, keys: List<String>) {
+        val manager = context.applicationContext
+            .getSystemService(NotificationManager::class.java) ?: return
+        keys.forEach { manager.cancel(childId(it)) }
+        manager.cancel(summaryId(pkg))
+        postedChildren = postedChildren - keys.map { it to pkg }.toMap()
     }
 
     private fun childNotification(app: Context, pkg: String, label: String, hint: NoticeHint): Notification {
@@ -187,14 +254,15 @@ object ProactiveNotifier {
     private fun summaryNotification(app: Context, pkg: String, label: String, count: Int): Notification =
         NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(smallIcon(app))
-            .setContentTitle(label)
-            .setContentText(bucketSummaryText(pkg, count))
+            .setContentTitle(summaryTitle(label, count))
+            .setContentText(summaryBody(label, count))
             .setAutoCancel(true)
             .setGroup(groupKey(pkg))
             .setGroupSummary(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(openPending(app, pkg))
             .setStyle(NotificationCompat.InboxStyle()
+                .addLine(summaryBody(label, count))
                 .setSummaryText("Proactive notices"))
             .build()
 
@@ -304,10 +372,21 @@ class ProactiveReplyReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ProactiveNotifier.ACTION_REPLY -> {
                 val pkg = intent.getStringExtra(ProactiveNotifier.EXTRA_PACKAGE).orEmpty()
-                val text = RemoteInput.getResultsFromIntent(intent)
+                val raw = RemoteInput.getResultsFromIntent(intent)
                     ?.getCharSequence(ProactiveNotifier.KEY_REPLY)?.toString().orEmpty()
-                if (text.isNotBlank()) ProactiveNotifier.submitAsync(app, pkg, text)
-                NotificationManagerCompat.from(app).cancelAllProactiveChildren(pkg)
+                val text = ProactiveNotifier.cleanReplyText(raw)
+                if (text.isNotBlank()) {
+                    ProactiveNotifier.submitAsync(app, pkg, text)
+                    // Cancel the answered child too (the intent data
+                    // carries its hint key); without this a stale child
+                    // would linger next to the summary husk.
+                    val key = intent.data?.lastPathSegment
+                    if (!key.isNullOrBlank()) {
+                        NotificationManagerCompat.from(app).cancel(ProactiveNotifier.childId(key))
+                        ProactiveNotifier.forgetPosted(key, pkg)
+                    }
+                    NotificationManagerCompat.from(app).cancelAllProactiveChildren(pkg)
+                }
             }
             ProactiveNotifier.ACTION_OPEN_HINTS -> {
                 val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)

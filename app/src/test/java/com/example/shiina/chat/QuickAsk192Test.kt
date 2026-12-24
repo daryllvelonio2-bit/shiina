@@ -46,6 +46,27 @@ class QuickAsk192Test {
         assertTrue(QuickAsk.chips(text).size <= 4)
     }
 
+    @Test fun translateChipAlwaysOffered() {
+        // IMP-192 expansion: "Translate" is a standing 1-tap action.
+        assertTrue(QuickAsk.chips("hello world").any { it.label == "Translate" })
+        assertTrue(QuickAsk.chips("see https://example.com").any { it.label == "Translate" })
+    }
+
+    @Test fun summarizeOfferedForMultiParagraph() {
+        // IMP-192 expansion: "Summarize" is a standing 1-tap action,
+        // also for multi-paragraph copies (blank lines between them).
+        val text = "First paragraph of the copied text.\n\nSecond paragraph follows here."
+        assertTrue(QuickAsk.chips(text).any { it.label == "Summarize" })
+    }
+
+    @Test fun previewSnippetsCollapseAndCap() {
+        assertEquals("one two three", QuickAsk.preview("  one\n two\t three  "))
+        assertEquals("", QuickAsk.preview("   "))
+        val long = QuickAsk.preview("word ".repeat(100))
+        assertTrue(long.length <= QuickAsk.PREVIEW_CHARS + 1)
+        assertTrue(long.endsWith("…"))
+    }
+
     @Test fun looksLikeSecretsIgnoresPlainText() {
         // Guard the filter itself: ordinary text and URLs must stay storable.
         assertEquals(false, ClipboardHistory.looksLikeSecret("Meeting notes for Tuesday"))

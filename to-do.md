@@ -1346,30 +1346,40 @@ and overflow paths; added `Imp160`… No. Wait — IMP-158 worker: already lande
   - Fixed (code-only): local preset/form/routing already landed; local chat now true-streams SSE/NDJSON via `HttpSupport.stream`, maps failures to `ModelError` for retry/failover, uses a 120s/600s client, and lists `toolCalls=false`. `LocalLlmTransportTest` and `LocalProvider189Test` added; not device/server-verified.
   - Fixed (verify) 2026-12-25: preset/form/routing, SSE true-streaming, `ModelError` mapping, 120s/600s `chatClient`, and `toolCalls=false` listing already landed; this pass fixed the native Ollama NDJSON path (SSE framer dropped NDJSON lines — now read line-by-line, truncated = `StreamCut`), aligned `capabilitiesForModel` with the built local model (group tool gate), and made local “Can do” read Chat-only. Native NDJSON/truncated/one-shot tests added; not device/server-verified.  
 
-- [ ] **IMP-190** — **Granular Custom Safety Policies (Per-App & Per-Action Risk Rules)**  
+- [~] **IMP-190** targeted by worker-b190 2026-12-24 23:35 — **Granular Custom Safety Policies (Per-App & Per-Action Risk Rules)**  
   - **Where:** `core/safety/gate/IrreversibleDetector.kt`, `core/action/ConfirmDecision.kt`, `settings/`  
   - **Expansion:** Allow users to configure per-app safety overrides (e.g., always require confirmation for Banking/Email apps, allow auto-tap in Calculator/Music) instead of binary global Autonomous vs Confirm.  
   - **Test (`IMP-190`):** Set Email app to *Always ask* and Notes app to *Auto-allow*, then run tasks in both. **Expected:** Notes auto-executes while Email pauses for confirmation. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): policy resolution/store/screen and runner wiring already landed; ALWAYS_ASK now also applies inside the autonomous fast path (matching gate grants allow, otherwise blocked), and `McpServer` threads policies to `ActionExecutor`. Tests added; not device-verified.
+  - Fixed (verify) 2026-12-25: fixed forced ALWAYS_ASK dropping a matching grant (returned Required instead of allow) in ConfirmDecision.kt, launch/open-link package resolution via policyPkg, and DEFAULT rule codec + tie-break in SafetyPolicies.kt; tests added, not device-verified.
 
-- [ ] **IMP-191** — **Unified Notification Grouping, Quick-Reply Actions, & Silence-When-Foregrounded**  
+- [~] **IMP-191** targeted by worker-b191 2026-12-24 23:42 — **Unified Notification Grouping, Quick-Reply Actions, & Silence-When-Foregrounded**  
   - **Where:** `task/TaskNotifications.kt`, `notifications/`  
   - **Expansion:** Group multi-task notifications under a summary notification, suppress result/progress banners when the user is actively viewing that exact chat, and support inline `RemoteInput` quick replies.  
   - **Test (`IMP-191`):** Run 2 background tasks while on Home screen, then run 1 while viewing that chat. **Expected:** Grouped notifications on Home; suppressed when already viewing the chat. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): app-foreground tracking, task silence, and grouped reminders/self-notifications already landed; all task children now share one group with per-category summaries from live counts, result banners carry RemoteInput quick-replies (live or durably parked), and proactive summaries name their app and cancel answered children. Tests added; not device-verified.
+  - Fixed (verify) 2026-12-25: one unified summary owns GROUP_KEY (category summaries no longer posted, stale ones cleared); finish/foreground refresh re-posts honest live counts and unregister keeps the summary while siblings run; reminders + self-notifications join GROUP_KEY (ids moved clear of task summaries) with RemoteInput replies parked via persistOrphanReply; proactive shade rows reconcile on every refresh (seen/gone children + empty summaries cancelled, incl. foreground-silenced). Tests added/extended; not device-verified.  
 
-- [ ] **IMP-192** — **Clipboard History & Smart Quick-Ask Chips in Attachment Sheet**  
+- [~] **IMP-192** targeted by worker-b192 2026-12-24 23:55 — **Clipboard History & Smart Quick-Ask Chips in Attachment Sheet**  
   - **Where:** `chat/ChatComposer.kt` (`AttachmentSheet`), `chat/`  
   - **Expansion:** Show a live preview snippet of the current clipboard (text/image) inside the `+` sheet with 1-tap actions (*"Summarize clipboard"*, *"Translate"*, *"Explain error"*).  
   - **Test (`IMP-192`):** Copy a stack trace or URL, open `+` in Chat, and tap **Explain error**. **Expected:** Attaches clipboard and sends prompt in 1 tap. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): clipboard history and text quick-ask chips already landed; added live clipboard preview card with 160-char snippet, image thumbnail with Attach action, and Translate chip always offered. Tests added; not device-verified.
+  - Fixed (verify) 2026-12-25: verified per bullet — live text snippet + image thumbnail/Attach card, history list/clear/remove/save, secret-safe store, and 1-tap quick-ask send already/working-tree landed; fixed missing Summarize chip for multi-paragraph copies (now always offered like Translate) + test. Kept [~]; not device-verified, no local Gradle, no commits.
 
-- [ ] **IMP-193** — **Smart Model Auto-Fallback Chain Builder & Latency/Cost Benchmark Test**  
+- [~] **IMP-193** targeted by worker-b193 2026-12-25 00:02 — **Smart Model Auto-Fallback Chain Builder & Latency/Cost Benchmark Test**  
   - **Where:** `settings2/ModelsParityRoot.kt`, `settings/SettingsScreens.kt`  
   - **Expansion:** Add a `"Test latency"` button on Providers and Model Groups that measures TTFT (time-to-first-token) across members and suggests optimal primary + fallback ordering.  
   - **Test (`IMP-193`):** Open **Model groups**, tap **Test latency**. **Expected:** Displays real TTFT ms per member and flags any failing key. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): latency benchmark, chain builder, and Fixture group bench already landed; added `picksForGroup`/`reorderGroup`, per-provider and per-Model-Group "Test latency" probes with TTFT/cost/failure flags, and group reorder-save from results. `LatencyBenchmarkTest` cases added; not device-verified.
+  - Fixed (verify) 2026-12-25: re-verified fallback builder + digest; aligned group bench resolution with the runtime resolver (bare-model/provider-name members now probe and reorder; duplicate picks deduped), and guarded both latency probes so a price-table/probe failure clears the busy state with an honest note instead of sticking. Already-landed bullets confirmed in code; not device-verified.
 
-- [ ] **IMP-194** — **Proactive Notification Digest Summary (Morning/Evening Briefing)**  
+- [~] **IMP-194** targeted by worker-b194 2026-12-25 00:08 — **Proactive Notification Digest Summary (Morning/Evening Briefing)**  
   - **Where:** `notifications/ProactiveRuntime.kt`, `tasks/PlanScheduler.kt`
   - **Expansion:** Group low-priority recorded notifications into a scheduled Morning/Evening digest card in Chat instead of waking the user per message.  
   - **Test (`IMP-194`):** Enable Proactive Digest for 8:00 AM, accumulate 10 notifications, and trigger digest. **Expected:** Delivers one grouped summary card with source links. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): digest prefs, slot math, alarm delivery, settings UI, and tests already landed in `6a409c9`; added since-last-delivery windowing and exactly-once slot claim shared by alarm, catch-up, and manual deliver, off-main manual post, and 3 new `ProactiveDigestTest` cases. Not device-verified.
+  - Fixed (verify) 2026-12-25: re-verified digest; moved the alarm receiver work off the broadcast thread (goAsync) and routed cold-start records through dedup + NoticeFilter.sanitize so raw listener text caps/strips like the live inbox. Already-landed bullets confirmed in code; not device-verified.
 
 - [ ] **IMP-195** — **One-Click Diagnostics Bundle Export (Redacted Logs + Device State + Last Failed Run)**  
   - **Where:** `diagnostics/DiagnosticsSheetRoot.kt`, `runrecords/RunRecordsRoot.kt`  

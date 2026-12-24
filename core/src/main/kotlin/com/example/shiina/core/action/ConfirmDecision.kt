@@ -70,6 +70,19 @@ class ConfirmDecision(
     var outwardSite: String? = null
         private set
 
+    /**
+     * IMP-190 verify: the package a policy rule matches against. A launch
+     * tool names its target in "package"; an open-link tool names it in
+     * "package" or in the uri scheme (https links carry no package, so a
+     * per-app rule cannot match them until the foreground screen is read —
+     * the aimed screen package covers taps once the link has landed).
+     */
+    private fun policyPkg(
+        declaredApp: String?, aimedPkg: String?, args: JsonObject,
+    ): String? = declaredApp ?: aimedPkg
+        ?: (args["package"] as? JsonPrimitive)?.contentOrNull
+        ?: (args["uri"] as? JsonPrimitive)?.contentOrNull?.let { SCHEME_PKG.find(it)?.groupValues?.get(1) }
+
     /** Judgment happens after the lock-screen wait: judged on the screen re-read at this moment. */
     suspend fun judge(tool: String, args: JsonObject, origin: Origin): Decision {
         outwardSite = null
@@ -83,16 +96,7 @@ class ConfirmDecision(
         // declared-risk branch and the gate-exists shortcut: a user rule
         // that says never do this in this app must hold in every mode.
         policies?.let { p ->
-            val pkg = when {
-                phoneDeclared?.ask != null -> phoneDeclared.ask.app
-                aim?.aimed?.packageName != null -> aim.aimed.packageName
-                else -> {
-                    val uriPkg = args["package"]?.let { (it as? JsonPrimitive)?.contentOrNull }
-                    val uri = args["uri"]?.let { (it as? JsonPrimitive)?.contentOrNull }
-                    val fromUri = uri?.let { SCHEME_PKG.find(it)?.groupValues?.get(1) }
-                    uriPkg ?: fromUri
-                }
-            }
+            val pkg = policyPkg(phoneDeclared?.ask?.app, aim?.aimed?.packageName, args)
             val hitEarly = if (phoneDeclared?.ask != null) null
                 else if (aim != null && IrreversibleDetector.needsCheck(target, args))
                     IrreversibleDetector.classify(target, checkedEarly, aim.aimed) else null
@@ -104,10 +108,40 @@ class ConfirmDecision(
             }
         }
         if (autonomous || approvals.autonomous()) {
+            // IMP-160: self-protection runs before the autonomous fast
+            // path — autonomous mode must never write to Shiina's own UI.
+            // This is not limited to irreversible-checked steps: a write
+            // tool with no GateTarget (or aim == null when no screen is
+            // attached) can still aim at Shiina via its package/uri args.
+            if (ownApp(tool, args, aim?.aimed)) return Decision.OwnApp
+            // IMP-190: ALWAYS_ASK holds even in autonomous/Auto mode — the
+            // editor promises "pause even in Auto" — but only a grant the
+            // gate already holds can satisfy it here: with no grant the
+            // step is Required (ActionExecutor turns it into
+            // approval_unavailable where the origin cannot ask), never
+            // silently Clear. DENY already returned above; AUTO_ALLOW is
+            // a no-op in this fast path.
+            policies?.let { p ->
+                if (tools.writesScreen(tool)) {
+                    val pkg = policyPkg(phoneDeclared?.ask?.app, aim?.aimed?.packageName, args)
+                    val hitAuto = if (phoneDeclared?.ask != null) null
+                        else if (aim != null && IrreversibleDetector.needsCheck(target, args))
+                            IrreversibleDetector.classify(target, checkedEarly, aim.aimed) else null
+                    val actionName = phoneDeclared?.ask?.action?.name ?: hitAuto?.action?.name
+                    if (p.alwaysAsk(pkg, actionName)) {
+                        val risk = phoneDeclared ?: Risk(ActionRisk.Unknown)
+                        // approve() == null means allowed (grant matched / task-wide):
+                        // fall through to Clear below, never Required.
+                        approve(tool, checkedEarly, origin, hitAuto, risk, aim?.aimed, null, aim?.seen, forceAsk = true)
+                            ?.let { return it }
+                        if (IrreversibleDetector.needsCheck(target, args) && aim != null) {
+                            outwardSite = outward(IrreversibleDetector.classify(target, aim.args, aim.aimed), aim.aimed)
+                        }
+                        return Decision.Clear
+                    }
+                }
+            }
             if (IrreversibleDetector.needsCheck(target, args)) {
-                // IMP-160: self-protection runs before the autonomous fast
-                // path — autonomous mode must never tap Shiina's own UI.
-                if (aim != null && ownApp(tool, args, aim.aimed)) return Decision.OwnApp
                 if (aim != null) outwardSite = outward(IrreversibleDetector.classify(target, aim.args, aim.aimed), aim.aimed)
             }
             return Decision.Clear
@@ -131,26 +165,26 @@ class ConfirmDecision(
             // IMP-190: ALWAYS_ASK still needs an answer with no gate
             // configured (batch/script/MCP origins); forcedRequired below
             // resolves it to Denied instead of letting the step through.
-            val pkg0 = aim?.aimed?.packageName ?: args["package"]?.let { (it as? JsonPrimitive)?.contentOrNull }
+            val pkg0 = policyPkg(null, aim?.aimed?.packageName, args)
             val hit0 = if (aim != null && IrreversibleDetector.needsCheck(target, args))
                 IrreversibleDetector.classify(target, checked, aim.aimed) else null
             val forcedRequired = policies != null && hit0 == null &&
                 policies.alwaysAsk(pkg0, null) && tools.writesScreen(tool)
             if (!forcedRequired) return Decision.Clear
-            val forced = Irreversible(IrrevAction.other, pkg0 ?: tool)
+            // approve() == null is an allow; only a non-null verdict blocks.
             return approve(tool, checked, origin, null, Risk(ActionRisk.Unknown), aim?.aimed, null, null, forceAsk = true)
-                ?: Decision.Required(forced, null)
+                ?: Decision.Clear
         }
         val verb = tools.verb(tool)
         val typing = if (verb == Verb.TypeText) (args["text"] as? JsonPrimitive)?.contentOrNull else null
         // IMP-190: ALWAYS_ASK on a step with no irreversible wording still
         // asks, but only for a write on screen; reads never need consent.
         if (aim == null || !IrreversibleDetector.needsCheck(target, args)) {
-            val pkg0 = aim?.aimed?.packageName ?: args["package"]?.let { (it as? JsonPrimitive)?.contentOrNull }
+            val pkg0 = policyPkg(null, aim?.aimed?.packageName, args)
             if (policies != null && aim != null && tools.writesScreen(tool) && policies.alwaysAsk(pkg0, null)) {
-                val forced = Irreversible(IrrevAction.other, pkg0 ?: tool)
+                // approve() == null is an allow; only a non-null verdict blocks.
                 return approve(tool, checked, origin, null, Risk(ActionRisk.Unknown), aim.aimed, null, null, forceAsk = true)
-                    ?: Decision.Required(forced, null)
+                    ?: Decision.Clear
             }
             return Decision.Clear
         }

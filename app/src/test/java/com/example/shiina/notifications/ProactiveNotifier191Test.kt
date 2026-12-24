@@ -36,8 +36,12 @@ class ProactiveNotifier191Test {
     }
 
     @Test fun summaryTitlesCountChildren() {
-        assertEquals("1 new notice", ProactiveNotifier.summaryTitle("App", 1))
-        assertEquals("3 new notices", ProactiveNotifier.summaryTitle("App", 3))
+        assertEquals("1 new notice from App", ProactiveNotifier.summaryTitle("App", 1))
+        assertEquals("3 new notices from App", ProactiveNotifier.summaryTitle("App", 3))
+        assertEquals("1 new notice from App", ProactiveNotifier.summaryBody("App", 1))
+        assertEquals("3 new notices from App", ProactiveNotifier.summaryBody("App", 3))
+        assertEquals("1 notice from com.a", ProactiveNotifier.bucketSummaryText("com.a", 1))
+        assertEquals("2 notices from com.a", ProactiveNotifier.bucketSummaryText("com.a", 2))
     }
 
     @Test fun shouldPostFalseWhenForegroundedOrUnseenEmpty() {
@@ -52,6 +56,31 @@ class ProactiveNotifier191Test {
         assertEquals("", ProactiveNotifier.cleanReplyText(null))
         val long = "x".repeat(ProactiveNotifier.MAX_REPLY_CHARS + 10)
         assertEquals(ProactiveNotifier.MAX_REPLY_CHARS, ProactiveNotifier.cleanReplyText(long).length)
+    }
+
+    @Test fun stalePlanCancelsSeenGoneChildrenAndEmptySummaries() {
+        // IMP-191 verify: a hint that became seen (opened) must lose its
+        // banner; a package with no unseen left must lose its summary.
+        val posted = mapOf("k1" to "com.a", "k2" to "com.a", "k3" to "com.b")
+        val fresh = listOf(
+            hint("k1", "com.a"),                       // still unseen
+            hint("k2", "com.a", seen = true),          // opened -> seen
+            // k3 gone entirely (dismissed)
+        )
+        val (cancelKeys, cancelPkgs) = ProactiveNotifier.stalePlan(posted, fresh)
+        assertEquals(listOf("k2", "k3"), cancelKeys)
+        assertEquals(listOf("com.b"), cancelPkgs)
+    }
+
+    @Test fun stalePlanKeepsLiveRowsAndSummaries() {
+        val posted = mapOf("k1" to "com.a")
+        val (cancelKeys, cancelPkgs) = ProactiveNotifier.stalePlan(posted, listOf(hint("k1", "com.a")))
+        assertTrue(cancelKeys.isEmpty())
+        assertTrue(cancelPkgs.isEmpty())
+        // Empty refresh (feature off / all seen) cancels everything posted.
+        val (allKeys, allPkgs) = ProactiveNotifier.stalePlan(posted, emptyList())
+        assertEquals(listOf("k1"), allKeys)
+        assertEquals(listOf("com.a"), allPkgs)
     }
 
     @Test fun replyIntentKeyEncodesPackageAndTruncates() {

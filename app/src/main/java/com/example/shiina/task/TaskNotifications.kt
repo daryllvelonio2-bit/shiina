@@ -120,7 +120,7 @@ class TaskNotifications(private val context: Context) {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
+            .setGroup(unifiedGroupKey(channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run, runId = run.runnerRunId, openTakeover = state is TaskState.WaitingTakeover))
         if (activeCount >= 2) builder.setSubText("$activeCount tasks running")
         if (state is TaskState.WaitingInput) {
@@ -131,16 +131,26 @@ class TaskNotifications(private val context: Context) {
     }
 
     /**
-     * IMP-191: the summary notification that collapses every running task
-     * into one shade entry ("N tasks running"). Posted alongside the
-     * per-run progress notifications by [postProgress]; with a single run
-     * it still appears, which is how Android groups children under it.
+     * IMP-191: unified group ("Shiina tasks") collapsing every task
+     * notification in this build — progress/attention/result and channel
+     * runs share ONE summary row (posted separately per category below),
+     * so the shade never fragments into per-bucket husks on Home.
      */
-    fun summaryNotification(activeCount: Int): Notification =
-        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+    fun summaryNotification(counts: Map<String, Int>): Notification {
+        val title = summaryTitle(counts)
+        val body = summaryBody(counts)
+        return NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(smallIcon())
-            .setContentTitle("Shiina tasks")
-            .setContentText(if (activeCount == 1) "1 task running" else "$activeCount tasks running")
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(
+                NotificationCompat.InboxStyle()
+                    .addLine(body)
+                    .apply {
+                        val detail = categoryLines(counts).joinToString("\n")
+                        if (detail.isNotBlank()) addLine(detail)
+                    }
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setGroup(GROUP_KEY)
@@ -163,7 +173,7 @@ class TaskNotifications(private val context: Context) {
             .setContentTitle(categorySummaryTitle(category, count))
             .setContentText(categorySummaryBody(category, count))
             .setStyle(NotificationCompat.InboxStyle())
-            .setGroup(groupKeyFor(category))
+            .setGroup(unifiedGroupKey())
             .setGroupSummary(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(contentIntent())
@@ -194,7 +204,7 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
+            .setGroup(unifiedGroupKey(channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run, runId = run.runnerRunId, openTakeover = state is TaskState.WaitingTakeover))
         when (state) {
             is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
@@ -234,28 +244,69 @@ class TaskNotifications(private val context: Context) {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setGroup(groupKeyFor(category, channel = run.channelPeer != null))
+            .setGroup(unifiedGroupKey(channel = run.channelPeer != null))
             .setContentIntent(contentIntent(run, runId = run.runnerRunId))
+            // IMP-191 quick-reply on the result banner: the run is over,
+            // so there is no live ask to answer; TaskService routes the
+            // text into the run's conversation as a new turn (FollowUp).
+            .addAction(replyAction(run, options = null, askId = null))
+            .addAction(serviceAction(run, "Stop", TaskService.ACTION_CANCEL, REQUEST_CANCEL))
             .build()
         manager.notify(resultId(run), notification)
         return true
     }
 
+    /**
+     * IMP-191 verify: re-post the unified summary (and clear stale
+     * category summaries) from a live-count snapshot. Called after a
+     * run finishes/cancels so the group row never keeps showing
+     * "running" for a terminal run, and after unregister when no runs
+     * remain the caller cancels instead (see cancelRunNotifications).
+     * No-op when nothing is left to show.
+     */
+    fun refreshSummary(counts: Map<String, Int>) {
+        val manager = nm ?: return
+        for (c in CATEGORIES) runCatching { manager.cancel(categorySummaryId(c)) }
+        if (counts.values.sum() <= 0) {
+            manager.cancel(summaryId())
+            return
+        }
+        manager.notify(summaryId(), summaryNotification(counts))
+    }
+
     fun postProgress(run: TaskRun, notification: Notification, activeCount: Int = 1) {
+        postProgress(run, notification, categoryCounts = mapOf(CATEGORY_RUNNING to activeCount))
+    }
+
+    /**
+     * IMP-191: post a child + refresh the unified summary and the
+     * matching per-category summary, all in ONE group key so Home shows
+     * a single "Shiina tasks" row. [categoryCounts] is the service's
+     * snapshot of live runs by category (honest counts, not the child
+     * count); when empty, the single running child is the count.
+     */
+    fun postProgress(
+        run: TaskRun,
+        notification: Notification,
+        categoryCounts: Map<String, Int>,
+        queued: Boolean = false,
+    ) {
         // IMP-191: silenced while the user views this run's conversation.
         if (isSilenced(run.conversationId)) {
             nm?.cancel(progressId(run))
             return
         }
         nm?.notify(progressId(run), notification)
-        // Keep the group summary posted so children collapse under it.
-        // IMP-191 per-category: also refresh the matching category
-        // summary so "needs you" vs "running" collapse separately.
-        nm?.notify(summaryId(), summaryNotification(activeCount))
-        val category = categoryOf(run.lastState, queued = false)
-        runCatching {
-            nm?.notify(categorySummaryId(category), categorySummaryNotification(category, activeCount))
-        }
+        val counts = categoryCounts.ifEmpty { mapOf(CATEGORY_RUNNING to 1) }
+        // IMP-191 verify: ONE group summary owns GROUP_KEY. Category
+        // summaries are no longer posted here — Android shows only the
+        // last-posted summary per group, so posting both made the
+        // per-bucket row hide the unified "N tasks" row (and vice versa).
+        // Per-bucket detail still rides the unified summary's InboxStyle
+        // (summaryNotification/categoryLines). Clear any stale category
+        // summaries from older builds so they cannot linger as husks.
+        nm?.notify(summaryId(), summaryNotification(counts))
+        for (c in CATEGORIES) runCatching { nm?.cancel(categorySummaryId(c)) }
     }
 
     fun postAttention(run: TaskRun, notification: Notification?) {
@@ -269,10 +320,16 @@ class TaskNotifications(private val context: Context) {
         if (notification == null) manager.cancel(attentionId(run)) else manager.notify(attentionId(run), notification)
     }
 
-    fun cancelRunNotifications(run: TaskRun) {
+    /** IMP-191 verify: cancel only this run's children, keeping the unified summary for the runs that remain. */
+    fun cancelProgressAndAttention(run: TaskRun) {
         val manager = nm ?: return
         manager.cancel(progressId(run))
         manager.cancel(attentionId(run))
+    }
+
+    fun cancelRunNotifications(run: TaskRun) {
+        val manager = nm ?: return
+        cancelProgressAndAttention(run)
         // IMP-191: with no runs left the summary goes too (callers that
         // still have runs re-post it on the next progress refresh).
         manager.cancel(summaryId())
@@ -339,6 +396,10 @@ class TaskNotifications(private val context: Context) {
             .setAction(TaskService.ACTION_ANSWER)
             .setData(android.net.Uri.parse(ConfirmationNotifier.replyData(askId)))
             .putExtra(TaskService.EXTRA_RUN, run.key)
+            // IMP-191: carry the conversation so an orphan reply (finished
+            // run) can still be persisted into its chat when no live run
+            // remains to answer.
+            .putExtra(TaskService.EXTRA_CONVERSATION, run.conversationId)
             .apply { if (askId != null) putExtra(ConfirmationNotifier.EXTRA_ASK_ID, askId) }
         val pending = PendingIntent.getService(
             context,
@@ -449,6 +510,63 @@ class TaskNotifications(private val context: Context) {
 
         fun groupKeyFor(category: String, channel: Boolean = false): String =
             if (channel) GROUP_KEY + "." + CATEGORY_CHANNEL else GROUP_KEY + "." + category
+
+        /**
+         * IMP-191 unified grouping: every task child (progress /
+         * attention / result, channel or not) collapses under ONE summary
+         * row keyed [GROUP_KEY]. Category summaries detail each bucket
+         * inside that same group — they are not separate groups, or the
+         * shade fragments into per-bucket husks.
+         */
+        fun unifiedGroupKey(channel: Boolean = false): String = GROUP_KEY
+
+        /** Pure: honest per-category counts from a live-run snapshot. */
+        fun categoryCounts(
+            runs: List<Pair<TaskState?, Boolean>>,
+        ): Map<String, Int> {
+            val counts = mutableMapOf<String, Int>()
+            for ((state, queued) in runs) {
+                val c = categoryOf(state, queued)
+                counts[c] = (counts[c] ?: 0) + 1
+            }
+            return counts
+        }
+
+        /** Unified summary title from a category-count snapshot. */
+        fun summaryTitle(counts: Map<String, Int>): String {
+            val total = counts.values.sum()
+            val needs = counts[CATEGORY_NEEDS_YOU] ?: 0
+            return when {
+                needs == 1 -> "1 task needs you"
+                needs > 1 -> "$needs tasks need you"
+                total == 1 -> "1 task"
+                total == 0 -> "Shiina tasks"
+                else -> "$total tasks"
+            }
+        }
+
+        /** Unified summary body: total + per-bucket detail, honest only. */
+        fun summaryBody(counts: Map<String, Int>): String {
+            val total = counts.values.sum()
+            if (total == 0) return "No tasks"
+            val parts = categoryLines(counts)
+            val head = if (total == 1) "1 task" else "$total tasks"
+            return if (parts.isEmpty()) head else "$head · ${parts.joinToString(", ")}"
+        }
+
+        /** One short line per non-empty bucket, in category order. */
+        fun categoryLines(counts: Map<String, Int>): List<String> =
+            CATEGORIES.mapNotNull { c ->
+                val n = counts[c] ?: 0
+                if (n <= 0) null else when (c) {
+                    CATEGORY_RUNNING -> if (n == 1) "1 running" else "$n running"
+                    CATEGORY_NEEDS_YOU -> if (n == 1) "1 needs you" else "$n need you"
+                    CATEGORY_QUEUED -> if (n == 1) "1 queued" else "$n queued"
+                    CATEGORY_RESULT -> if (n == 1) "1 result" else "$n results"
+                    CATEGORY_CHANNEL -> if (n == 1) "1 channel task" else "$n channel tasks"
+                    else -> if (n == 1) "1 task" else "$n tasks"
+                }
+            }
 
         fun categorySummaryTitle(category: String, count: Int): String = when (category) {
             CATEGORY_NEEDS_YOU -> if (count == 1) "Answer needed" else "$count tasks need you"

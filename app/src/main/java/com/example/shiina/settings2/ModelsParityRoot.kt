@@ -135,23 +135,33 @@ fun ModelsParityRoot(
         latencyBusy = true
         latencyNote = null
         scope.launch {
-            val results = withContext(Dispatchers.IO) {
-                val tariffs = picks.mapNotNull { (p, _) ->
-                    ProviderModelFactory.costTariffFor(p)?.let { p.name to it }
-                }.toMap()
-                val tables = if (tariffs.isEmpty()) emptyMap() else LatencyBenchmark.priceTablesFor(
-                    picks = picks,
-                    tariffs = tariffs,
-                ) { tariff ->
-                    tariff.source(ProviderModelFactory.httpClient()).table()
+            try {
+                val results = withContext(Dispatchers.IO) {
+                    val tariffs = picks.mapNotNull { (p, _) ->
+                        ProviderModelFactory.costTariffFor(p)?.let { p.name to it }
+                    }.toMap()
+                    val tables = if (tariffs.isEmpty()) emptyMap() else LatencyBenchmark.priceTablesFor(
+                        picks = picks,
+                        tariffs = tariffs,
+                    ) { tariff ->
+                        tariff.source(ProviderModelFactory.httpClient()).table()
+                    }
+                    LatencyBenchmark.measureAll(picks, tariffs = tariffs, priceTables = tables)
                 }
-                LatencyBenchmark.measureAll(picks, tariffs = tariffs, priceTables = tables)
+                latencyResults = results
+                chainOrder = FallbackChainBuilder.suggestOrder(results, chainMode)
+                    .filter { it.ok }
+                    .map { it.provider.name to it.model }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A price-table fetch or probe build blew up: say so and
+                // leave no half-results. The finally still clears busy so
+                // Test latency can never stick "Testing…" forever.
+                latencyNote = "Latency test failed before any answer: ${e.javaClass.simpleName}. ${e.message?.take(200).orEmpty()}"
+            } finally {
+                latencyBusy = false
             }
-            latencyResults = results
-            chainOrder = FallbackChainBuilder.suggestOrder(results, chainMode)
-                .filter { it.ok }
-                .map { it.provider.name to it.model }
-            latencyBusy = false
         }
     }
     fun moveChainAt(from: Int, to: Int) {
@@ -205,30 +215,37 @@ fun ModelsParityRoot(
         groupLatencyBusyId = group.id
         groupLatencyNote = null
         scope.launch {
-            val results = withContext(Dispatchers.IO) {
-                val tariffs = picks.mapNotNull { (p, _) ->
-                    ProviderModelFactory.costTariffFor(p)?.let { p.name to it }
-                }.toMap()
-                val tables = if (tariffs.isEmpty()) emptyMap() else LatencyBenchmark.priceTablesFor(
-                    picks = picks,
-                    tariffs = tariffs,
-                ) { tariff ->
-                    tariff.source(ProviderModelFactory.httpClient()).table()
+            try {
+                val results = withContext(Dispatchers.IO) {
+                    val tariffs = picks.mapNotNull { (p, _) ->
+                        ProviderModelFactory.costTariffFor(p)?.let { p.name to it }
+                    }.toMap()
+                    val tables = if (tariffs.isEmpty()) emptyMap() else LatencyBenchmark.priceTablesFor(
+                        picks = picks,
+                        tariffs = tariffs,
+                    ) { tariff ->
+                        tariff.source(ProviderModelFactory.httpClient()).table()
+                    }
+                    LatencyBenchmark.measureAll(picks, tariffs = tariffs, priceTables = tables)
                 }
-                LatencyBenchmark.measureAll(picks, tariffs = tariffs, priceTables = tables)
+                groupLatencyResults = groupLatencyResults + (group.id to results)
+                val current = ModelGroupStore.load(context).firstOrNull { it.id == group.id } ?: group
+                val reordered = FallbackChainBuilder.reorderGroup(current, results, chainMode, providers)
+                ModelGroupStore.save(context, reordered)
+                groupsVersion++
+                val answered = results.count { it.ok }
+                groupLatencyNote = if (answered == 0) {
+                    "“${group.name.ifBlank { group.id }}” tested: no member answered, so every measured member is now disabled."
+                } else {
+                    "“${group.name.ifBlank { group.id }}” reordered: $answered of ${results.size} member(s) answered and lead the group in ${chainMode.label.lowercase()} order."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                groupLatencyNote = "“${group.name.ifBlank { group.id }}” test did not finish: ${e.javaClass.simpleName}. ${e.message?.take(200).orEmpty()}"
+            } finally {
+                groupLatencyBusyId = null
             }
-            groupLatencyResults = groupLatencyResults + (group.id to results)
-            val current = ModelGroupStore.load(context).firstOrNull { it.id == group.id } ?: group
-            val reordered = FallbackChainBuilder.reorderGroup(current, results, chainMode)
-            ModelGroupStore.save(context, reordered)
-            groupsVersion++
-            val answered = results.count { it.ok }
-            groupLatencyNote = if (answered == 0) {
-                "“${group.name.ifBlank { group.id }}” tested: no member answered, so every measured member is now disabled."
-            } else {
-                "“${group.name.ifBlank { group.id }}” reordered: $answered of ${results.size} member(s) answered and lead the group in ${chainMode.label.lowercase()} order."
-            }
-            groupLatencyBusyId = null
         }
     }
     // Checklist #48: provider removal kept its confirm (the former

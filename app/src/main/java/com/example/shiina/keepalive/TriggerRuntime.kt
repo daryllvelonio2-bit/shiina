@@ -392,9 +392,12 @@ object TriggerRuntime {
             .setContentText(reminder)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder))
             .setAutoCancel(true)
-            // IMP-191: reminders join the task result group so multiple
-            // reminders collapse under one summary row.
-            .setGroup(TaskNotifications.GROUP_KEY + "." + TaskNotifications.CATEGORY_RESULT)
+            // IMP-191 verify: reminders join the ONE unified task group
+            // (GROUP_KEY). The old GROUP_KEY.result group had no summary
+            // of its own in that key, so reminders fragmented into their
+            // own husk instead of collapsing under the task row.
+            .setGroup(TaskNotifications.GROUP_KEY)
+            .addAction(reminderReplyAction(app, def))
             .build()
         val nm = NotificationManagerCompat.from(app)
         nm.notify(REMINDER_ID_BASE + (def.id.hashCode() and 0x3FF), notification)
@@ -405,13 +408,45 @@ object TriggerRuntime {
         false
     }
 
-    /** IMP-191: shared reminder group summary (collapsed row). */
+    /**
+     * IMP-191 verify: inline RemoteInput quick-reply on a reminder.
+     * Routes through TaskService ACTION_ANSWER with EXTRA_CONVERSATION
+     * (the reminder's thread) and no live run, so persistOrphanReply
+     * parks the text as a user turn + follow-up in that chat — the same
+     * durable path result banners use. MUTABLE PendingIntent (system
+     * fills RemoteInput results into it).
+     */
+    private fun reminderReplyAction(app: Context, def: TriggerDefinition): NotificationCompat.Action {
+        val input = RemoteInput.Builder(TaskService.KEY_REPLY).setLabel("Reply").build()
+        val intent = Intent(app, TaskService::class.java)
+            .setAction(TaskService.ACTION_ANSWER)
+            .setData(Uri.parse("shiina-reminder://reply/" + def.id.hashCode()))
+            .putExtra(TaskService.EXTRA_CONVERSATION, def.threadId)
+            .putExtra(TaskService.EXTRA_RUN, "reminder-" + def.id)
+        val pending = PendingIntent.getService(
+            app,
+            70_000 + (def.id.hashCode() and 0x3FF),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return NotificationCompat.Action.Builder(0, "Reply", pending).addRemoteInput(input).build()
+    }
+
+    /**
+     * IMP-191 verify: reminder rows collapse under the unified task
+     * summary (GROUP_KEY) so a reminder-only shade still collapses.
+     * Android shows one summary per group (last posted wins): when
+     * tasks are also live, the next task progress/result refresh
+     * (TaskNotifications.refreshSummary) re-posts the honest task
+     * counts over this row, so the transient "Reminders" title never
+     * sticks while tasks run.
+     */
     private fun reminderSummary(app: Context): android.app.Notification =
         NotificationCompat.Builder(app, TaskNotifications.CHANNEL_RESULT)
             .setSmallIcon(app.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
             .setContentTitle("Reminders")
             .setStyle(NotificationCompat.InboxStyle())
-            .setGroup(TaskNotifications.GROUP_KEY + "." + TaskNotifications.CATEGORY_RESULT)
+            .setGroup(TaskNotifications.GROUP_KEY)
             .setGroupSummary(true)
             .setAutoCancel(true)
             .build()
@@ -454,8 +489,10 @@ object TriggerRuntime {
 
     private val NOOP_HANDLER: (Context, TriggerDefinition, TriggerWindow) -> Boolean = { _, _, _ -> false }
 
-    private const val REMINDER_ID_BASE = 27_000
-    private const val REMINDER_SUMMARY_ID = 27_500
+    // IMP-191 verify: 29_000-range, clear of TaskNotifications summaries
+    // (27_000 unified + 27_100-based category ids) and self (28_000).
+    private const val REMINDER_ID_BASE = 29_000
+    private const val REMINDER_SUMMARY_ID = 29_500
 }
 
 /**
