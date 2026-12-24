@@ -179,7 +179,11 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         private val CLIENT = Regex("[0-9A-Fa-f.:/]{0,64}")
         private fun relayPath(path: String) = path == "/mcp" || path == "/api/v1" || path.startsWith("/api/v1/") ||
             path == CompanionPage.PATH || path == "${CompanionPage.PATH}/" ||
-            path == "/history" || path.startsWith("/history/")
+            path == "/history" || path.startsWith("/history/") ||
+            // IMP-149: OAuth discovery/registration/authorize/token must
+            // transit the relay or web AIs can never start the flow; the
+            // gateway only passes them through, RemoteOAuth answers.
+            RemoteOAuth.owns(path)
         private fun validHeaders(headers: Map<String, String>): Boolean = headers.size <= 16 &&
             headers.entries.sumOf { it.key.length + it.value.length } <= 8192 &&
             headers.all { (k, v) -> k in REQUEST_HEADERS && '\r' !in v && '\n' !in v }

@@ -274,6 +274,10 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
             endpoints = endpoints,
             protocol = McpEndpoint,
             grants = tokenClients::grantFor,
+            // IMP-149: accept OAuth access tokens at this door too, so
+            // Relay/Tailscale calls already proved upstream are not 401'd
+            // by a second, oauth-less check.
+            oauth = oauth,
         )
         try {
             host.start()

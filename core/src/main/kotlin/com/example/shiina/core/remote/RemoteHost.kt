@@ -35,8 +35,10 @@ class RemoteHost(
     private val endpoints: RemoteEndpoints = RemoteEndpoints(tasks, serverVersion, clock, device, history, records, protocol = protocol),
     /** The per-AI tokens ([TokenClients.grantFor]); when null only [token] and [loopbackToken] are accepted. */
     grants: ((String) -> String?)? = null,
+    /** IMP-149: the OAuth service whose access tokens gate web AIs. When set, [RemoteAccess] accepts them here too — without it, Relay/Tailscale paths that already verified an OAuth token upstream re-authenticated with oauth=null and returned 401 (double-auth). */
+    oauth: RemoteOAuth? = null,
 ) {
-    private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken, protocol = protocol, grants = grants)
+    private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken, oauth = oauth, protocol = protocol, grants = grants)
     val activity get() = endpoints.activity
     private var server: MiniHttpServer? = null
 
