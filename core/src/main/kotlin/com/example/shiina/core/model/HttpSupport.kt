@@ -236,6 +236,10 @@ internal object HttpSupport {
         }
     }
 
+    /** Same bounded line read for the local NDJSON transport, which is not SSE-framed. */
+    internal fun readBoundedLineForLocal(source: BufferedSource, maxBytes: Long): String? =
+        readBoundedLine(source, maxBytes)
+
     /** Read one line without buffering past [maxBytes]; an over-long line is a stream error, never a silent truncation. */
     private fun readBoundedLine(source: BufferedSource, maxBytes: Long): String? {
         val buffer = Buffer()

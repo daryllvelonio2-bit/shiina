@@ -132,4 +132,70 @@ class LocalProvider189Test {
         )
         assertEquals(listOf("system" to "be brief", "user" to "hi"), wire)
     }
+
+    @Test fun localChatTimeoutsAllowGeneration() {
+        // IMP-189: probe keeps its short patience; chat gets generation time.
+        val base = okhttp3.OkHttpClient()
+        assertEquals(120_000, com.example.shiina.core.model.LocalLlmTransport.chatClient(base).readTimeoutMillis)
+        assertEquals(5_000, com.example.shiina.core.model.LocalLlmTransport.probeClient(base).readTimeoutMillis)
+    }
+
+    @Test fun capabilitiesForModelMatchesBuiltLocalModel() {
+        // IMP-189: the group gate reads capabilitiesForModel; it must agree
+        // with the actually-built plain-text local model (no tools/vision),
+        // or a local member passes the main-role tool gate and never calls.
+        val p = ProviderModelFactory.localProvider()
+        val caps = ProviderModelFactory.capabilitiesForModel(p, "llama3.1")
+        assertFalse(caps.toolCalls)
+        assertEquals(0, caps.maxImages)
+        val built = ProviderModelFactory.build(p, "llama3.1")
+        assertEquals(built.capabilities.toolCalls, caps.toolCalls)
+        assertEquals(built.capabilities.maxImages, caps.maxImages)
+    }
+
+    @Test fun localGroupFailsMainRoleToolGate() {
+        val group = com.example.shiina.core.model.ModelGroup(
+            id = "g-local",
+            name = "Local",
+            members = listOf(
+                com.example.shiina.core.model.GroupMember("Local / On-device/llama3.1"),
+            ),
+        )
+        val providers = listOf(ProviderModelFactory.localProvider())
+        assertFalse(
+            com.example.shiina.settings.ModelGroupStore.usable(
+                group,
+                com.example.shiina.core.model.ModelRole.Main,
+                providers,
+            ),
+        )
+    }
+
+    @Test fun localCanDoLineIsChatOnly() {
+        assertEquals("Chat", ProviderModelFactory.canDoFor(ProviderModelFactory.localProvider()))
+        assertEquals(
+            "Chat",
+            ProviderModelFactory.canDoFor(
+                ProviderModelFactory.LOCAL_PROVIDER_NAME,
+                ProviderModelFactory.LOCAL_BASE_URL,
+                ProviderModelFactory.KIND_LOCAL,
+            ),
+        )
+        assertEquals("Chat · Images", ProviderModelFactory.canDoFor())
+        val localInfo = ProviderInfo(
+            ProviderModelFactory.LOCAL_PROVIDER_NAME,
+            listOf("llama3.1"),
+            baseUrl = ProviderModelFactory.LOCAL_BASE_URL,
+            kind = ProviderModelFactory.KIND_LOCAL,
+        )
+        assertEquals("Chat", localInfo.canDo)
+    }
+
+    @Test fun localCatalogRowDoesNotClaimTools() {
+        // The static role-picker catalog must not advertise tools for the
+        // plain-text local transport (IMP-189).
+        val row = CATALOG.firstOrNull { it.provider == "Local models" }
+        assertTrue(row != null)
+        assertFalse(row!!.tags.contains("Tools"))
+    }
 }

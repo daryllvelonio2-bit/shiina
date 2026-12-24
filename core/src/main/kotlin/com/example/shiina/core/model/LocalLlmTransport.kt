@@ -25,21 +25,34 @@ import java.util.concurrent.TimeUnit
  * endpoint the user runs themselves. Nothing here needs a key, a cloud
  * account, or a new dependency: only the OkHttp client the app already has.
  *
- * The transport is deliberately narrower than [OpenAiCompatModel]:
+ * Chat completions use the native streaming endpoint when the server offers
+ * one (Ollama `POST /api/chat`, llama.cpp server OpenAI-compatible
+ * `POST /v1/chat/completions` with `stream: true`). The compat reply is read
+ * as a true stream through [HttpSupport.stream] (SSE frames delivered as they
+ * arrive). [HttpSupport.stream] frames SSE only, so the Ollama NDJSON reply
+ * is read line-by-line on that path instead — still delivered as each line
+ * arrives, never after a whole-body read. A server that ignores
+ * `stream: true` and answers one JSON object is still accepted (the one-shot
+ * shape), and so is a buffered SSE body (some endpoints send it even when
+ * streaming was not requested).
  *
- * - Chat completions use the native streaming endpoint when the server
- *   offers one (Ollama `POST /api/chat`, llama.cpp server OpenAI-compatible
- *   `POST /v1/chat/completions` with `stream: true`), falling back to the
- *   non-streamed OpenAI-compatible request. Ollama's native `/api/chat`
- *   is preferred when the base URL is the default Ollama loopback port,
- *   because its reply shape (`message.content`, NDJSON stream) is stable
- *   across Ollama versions; every other base URL uses the OpenAI-compatible
- *   wire shape that llama.cpp and LM Studio both speak.
- * - [health] probes `GET /api/version` (Ollama) or `GET /v1/models`
- *   (llama.cpp / LM Studio / generic) and [listModels] reads the same
- *   listings. When nothing answers, the failure says so plainly — the
- *   transport never invents a reply, a model list, or a "connected"
- *   state that did not happen.
+ * [health] probes `GET /api/version` (Ollama) or `GET /v1/models`
+ * (llama.cpp / LM Studio / generic) and [listModels] reads the same
+ * listings. When nothing answers, the failure says so plainly — the
+ * transport never invents a reply, a model list, or a "connected" state
+ * that did not happen.
+ *
+ * Failures are [ModelError]s, exactly like every other adapter: an
+ * unreachable loopback server is [ModelError.Network] (classified refused /
+ * timeout / DNS), an HTTP error goes through the shared
+ * [ModelHttp.openAiError] mapping (404 model-not-found, 5xx server, 401/403
+ * auth, 429 rate-limited), an empty or unreadable reply is
+ * [ModelError.BadResponse], and a stream that ends without its terminal
+ * marker is [ModelError.StreamCut]. That is what lets [ModelCaller] retry a
+ * missing local server and fail over to a fallback model instead of
+ * stranding the run on a bare exception. ([LocalTransportException] is kept
+ * for source compatibility; the chat path no longer throws it for ordinary
+ * transport failures, and [ProviderModelFactory.probeReason] still maps it.)
  *
  * This class does not bundle a GGUF or MediaPipe runtime. The
  * `sandbox` transport seam in `ProviderModelFactory` stays honest about
@@ -161,34 +174,50 @@ class LocalLlmTransport(
      * the core adapters use; the reply is accumulated text — tool calls
      * and reasoning channels are intentionally not interpreted here (see
      * the class note). [onText] receives the full visible text so far,
-     * matching [StreamingChatModel.completeStreaming].
+     * matching [StreamingChatModel.completeStreaming], as each streamed
+     * chunk arrives.
      *
-     * Throws [LocalTransportException] with a plain reason when nothing
-     * answers, the server errors, or the reply cannot be read. Callers
-     * surface that text; nothing is retried silently forever (#189: a
-     * missing server must look missing).
+     * Throws a [ModelError] with a plain reason when nothing answers
+     * ([ModelError.Network]), the server errors ([ModelHttp.openAiError]
+     * mapping), the reply cannot be read ([ModelError.BadResponse]), or
+     * the stream ends without its terminal marker ([ModelError.StreamCut]).
+     * Callers surface that text; nothing is retried silently forever (#189: a
+     * missing server must look missing — and must fail over like any other
+     * provider).
      */
     suspend fun completeChat(
         system: String,
         messages: List<Message>,
         model: String,
         onText: (String) -> Unit = {},
-    ): String = withContext(Dispatchers.IO) {
+    ): String {
         val modelId = model.trim()
-        if (modelId.isEmpty()) throw LocalTransportException("No local model was named. Pick a model the local server lists, or type one.")
+        if (modelId.isEmpty()) {
+            throw ModelError.BadResponse("No local model was named. Pick a model the local server lists, or type one.")
+        }
         val wire = wireMessages(system, messages)
         if (prefersOllamaNative) {
-            runCatching { ollamaChat(modelId, wire, onText) }.getOrElse { nativeError ->
+            try {
+                return ollamaChat(modelId, wire, onText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (nativeError: Throwable) {
                 // Ollama also serves the OpenAI-compatible shape; a native
                 // failure (for example an older Ollama build) falls back
-                // once to /v1 before giving up — the error stays honest if
-                // that fails too.
-                runCatching { compatChat(modelId, wire, onText) }
-                    .getOrElse { throw nativeError }
+                // once to /v1 before giving up — the native error stays
+                // honest if that fails too.
+                try {
+                    return compatChat(modelId, wire, onText)
+                } catch (compatError: Throwable) {
+                    // Prefer the compat error only when it is the more
+                    // specific one (a real HTTP verdict); a plain network
+                    // failure on both paths means the same missing server,
+                    // so keep the native wording.
+                    throw if (nativeError is ModelError.Network && compatError !is ModelError.Network) compatError else nativeError
+                }
             }
-        } else {
-            compatChat(modelId, wire, onText)
         }
+        return compatChat(modelId, wire, onText)
     }
 
     /** Plain-text messages in wire order: system first (when non-blank), then each history message's text. */
@@ -202,113 +231,238 @@ class LocalLlmTransport(
         return out
     }
 
+    /**
+     * Ollama native streaming: `POST /api/chat` with `stream: true`; the
+     * reply is NDJSON (one JSON object per line, `message.content` deltas,
+     * a final line with `done: true`). [HttpSupport.stream] would drop these
+     * lines (it frames SSE `data:` only), so this path reads the body
+     * line-by-line and delivers each chunk as its line arrives.
+     */
     private suspend fun ollamaChat(
         model: String,
         wire: List<Pair<String, String>>,
         onText: (String) -> Unit,
     ): String {
-        val body = buildString {
-            append("{\"model\":"); append(quoted(model))
-            append(",\"stream\":true,\"messages\":[")
-            wire.forEachIndexed { i, (role, text) ->
-                if (i > 0) append(',')
-                append("{\"role\":"); append(quoted(role)); append(",\"content\":"); append(quoted(text)); append('}')
+        val payload = buildJsonObject {
+            put("model", model)
+            put("stream", true)
+            putJsonArray("messages") {
+                for ((role, text) in wire) {
+                    add(buildJsonObject { put("role", role); put("content", text) })
+                }
             }
-            append("]}")
         }
-        val (status, text) = post("$root/api/chat", body) { req -> req }
-            ?: throw LocalTransportException(unreachableText("$root/api/chat"))
-        if (status !in 200..299) throw LocalTransportException(httpErrorText(status, text))
-        // NDJSON: one JSON object per line; the cumulative text is the
-        // concatenation of every line's message.content.
+        val request = Request.Builder()
+            .url("$root/api/chat")
+            .header("Accept", "application/x-ndjson, application/json")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        // NDJSON is one JSON object per line, not SSE: HttpSupport.stream
+        // frames only `data:` lines (SseFramer), so feeding it NDJSON would
+        // buffer it all to EOF. Read this path line-by-line instead (still
+        // cancelling-safe via the call), mapping failures the same way.
         val acc = StringBuilder()
-        for (line in text.lineSequence()) {
-            val t = line.trim()
-            if (t.isEmpty()) continue
-            val chunk = runCatching {
-                val obj = ShiinaJson.lenientKeys.parseToJsonElement(t).jsonObject
-                ((obj["message"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
-            }.getOrNull().orEmpty()
-            if (chunk.isNotEmpty()) {
-                acc.append(chunk)
-                onText(acc.toString())
-            }
+        var sawDone = false
+        var sawAny = false
+        suspendCancellableCoroutine { cont: CancellableContinuation<Unit> ->
+            val call = http.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (cont.isActive) cont.resumeWithException(HttpSupport.networkError(http, request, e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    response.use {
+                        try {
+                            if (response.code !in 200..299) {
+                                val bodyText = response.body?.readBoundedErrorString().orEmpty()
+                                if (cont.isActive) {
+                                    cont.resumeWithException(mapHttpError(response.code, response.header("retry-after"), bodyText, model))
+                                }
+                                return
+                            }
+                            val body = response.body ?: throw ModelError.BadResponse("The local server answered with no body. Check that model '$model' is installed there.")
+                            val contentType = response.header("Content-Type").orEmpty()
+                            if (contentType.contains("application/json", ignoreCase = true) && !contentType.contains("ndjson", ignoreCase = true)) {
+                                // One-shot JSON reply ({message:{content}}) — accepted as-is.
+                                val single = ollamaChunkText(body.readBoundedString().orEmpty().trim())
+                                if (single.isBlank()) {
+                                    throw ModelError.BadResponse("The local server answered with no text. Check that model '$model' is installed there.")
+                                }
+                                acc.append(single)
+                                onText(LeakedToolMarkup.stripMarkup(single))
+                                sawAny = true
+                                sawDone = true
+                            } else {
+                                val source = body.source()
+                                while (true) {
+                                    val rawLine = HttpSupport.readBoundedLineForLocal(source, HttpSupport.MAX_SSE_LINE_BYTES) ?: break
+                                    val t = rawLine.trim()
+                                    if (t.isEmpty()) continue
+                                    sawAny = true
+                                    val chunk = ollamaChunkText(t)
+                                    if (chunk.isNotEmpty()) {
+                                        acc.append(chunk)
+                                        onText(LeakedToolMarkup.stripMarkup(acc.toString()))
+                                    }
+                                    val done = runCatching {
+                                        ShiinaJson.lenientKeys.parseToJsonElement(t).jsonObject["done"]?.let { (it as? JsonPrimitive)?.contentOrNull }
+                                    }.getOrNull()
+                                    if (done == "true") {
+                                        sawDone = true
+                                        break
+                                    }
+                                }
+                            }
+                            if (cont.isActive) cont.resume(Unit)
+                        } catch (e: CancellationException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        } catch (e: ModelError) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        } catch (e: Exception) {
+                            if (cont.isActive) {
+                                cont.resumeWithException(if (e is java.io.IOException) ModelError.Network(e) else e)
+                            }
+                        }
+                    }
+                }
+            })
         }
-        val done = acc.toString()
-        if (done.isBlank()) {
-            // Some Ollama builds answer non-streamed despite stream:true in
-            // odd proxy setups; accept a single-object reply shape too.
-            val single = runCatching {
-                val obj = ShiinaJson.lenientKeys.parseToJsonElement(text).jsonObject
-                ((obj["message"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
-            }.getOrNull()
-            if (!single.isNullOrBlank()) {
-                onText(single)
-                return single
-            }
-            throw LocalTransportException("The local server answered with no text. Check that model '$model' is installed there.")
+        // Gap G2: a stream that produced frames but never its terminal
+        // `done:true` frame is truncated — same rule as the compat path
+        // (was `!sawDone && !sawAny`, which never fired once text arrived).
+        if (acc.isBlank()) {
+            throw ModelError.BadResponse("The local server answered with no text. Check that model '$model' is installed there.")
         }
-        return done
+        if (!sawDone && sawAny) throw ModelError.StreamCut()
+        return acc.toString()
     }
 
+    /** `message.content` of one Ollama NDJSON line (or one-shot body); empty when absent/unreadable. Pure. */
+    internal fun ollamaChunkText(line: String): String = runCatching {
+        val obj = ShiinaJson.lenientKeys.parseToJsonElement(line.trim()).jsonObject
+        ((obj["message"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull.orEmpty()
+    }.getOrDefault("")
+
+    /**
+     * OpenAI-compatible streaming: `POST {base}/chat/completions` with
+     * `stream: true`; the reply is SSE `data:` frames ending in `[DONE]`.
+     * Read through [HttpSupport.stream]; a buffered SSE body and a one-shot
+     * JSON reply are both still accepted (see [finishCompat]).
+     */
     private suspend fun compatChat(
         model: String,
         wire: List<Pair<String, String>>,
         onText: (String) -> Unit,
     ): String {
-        val body = buildString {
-            append("{\"model\":"); append(quoted(model))
-            append(",\"stream\":true,\"messages\":[")
-            wire.forEachIndexed { i, (role, text) ->
-                if (i > 0) append(',')
-                append("{\"role\":"); append(quoted(role)); append(",\"content\":"); append(quoted(text)); append('}')
+        val payload = buildJsonObject {
+            put("model", model)
+            put("stream", true)
+            putJsonArray("messages") {
+                for ((role, text) in wire) {
+                    add(buildJsonObject { put("role", role); put("content", text) })
+                }
             }
-            append("]}")
         }
-        val (status, text) = post("$base/chat/completions", body) { req -> req }
-            ?: throw LocalTransportException(unreachableText("$base/chat/completions"))
-        if (status !in 200..299) throw LocalTransportException(httpErrorText(status, text))
+        val request = Request.Builder()
+            .url("$base/chat/completions")
+            .header("Accept", "text/event-stream, application/json")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
         val acc = StringBuilder()
-        var sawStream = false
-        for (rawLine in text.lineSequence()) {
-            val line = rawLine.trim().removePrefix("data:").trim()
-            if (line.isEmpty() || line == "[DONE]") continue
-            sawStream = true
-            val chunk = runCatching {
-                val obj = ShiinaJson.lenientKeys.parseToJsonElement(line).jsonObject
-                val choices = obj["choices"] as? JsonArray
-                val first = choices?.firstOrNull() as? JsonObject
-                val delta = first?.get("delta") as? JsonObject
-                (delta?.get("content") as? JsonPrimitive)?.contentOrNull
-                    ?: ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
-            }.getOrNull().orEmpty()
+        var sawDone = false
+        var sawAny = false
+        val raw = HttpSupport.stream(http, request) { event ->
+            val data = event.trim()
+            if (data.isEmpty()) return@stream false
+            if (data == "[DONE]") {
+                sawDone = true
+                return@stream true
+            }
+            sawAny = true
+            val chunk = compatChunkText(data)
             if (chunk.isNotEmpty()) {
                 acc.append(chunk)
-                onText(acc.toString())
+                onText(LeakedToolMarkup.stripMarkup(acc.toString()))
             }
+            false
         }
-        if (!sawStream) {
-            // One-shot JSON reply ({choices:[{message:{content}}]}).
-            val single = runCatching {
-                val obj = ShiinaJson.lenientKeys.parseToJsonElement(text).jsonObject
-                val choices = obj["choices"] as? JsonArray
-                val first = choices?.firstOrNull() as? JsonObject
-                ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
-                    ?: (first?.get("text") as? JsonPrimitive)?.contentOrNull
-            }.getOrNull()
-            if (!single.isNullOrBlank()) {
-                onText(single)
-                return single
-            }
+        if (raw.status !in 200..299) throw mapHttpError(raw.status, raw.retryAfter, raw.body, model)
+        if (raw.body.isNotEmpty()) {
+            // One-shot JSON reply ({choices:[{message:{content}}]}), or a
+            // buffered body that still carries SSE frames.
+            return finishCompat(raw.body, acc, onText, model, sawDone, sawAny)
         }
-        val done = acc.toString()
-        if (done.isBlank()) {
-            throw LocalTransportException("The local server answered with no text. Check that model '$model' is installed there.")
-        }
-        return done
+        return finishCompat(null, acc, onText, model, sawDone, sawAny)
     }
 
-    // -- minimal HTTP helpers (OkHttp already on the classpath) -------------
+    /**
+     * Turn a finished compat read into the reply text: streamed chunks win;
+     * a buffered body is replayed as SSE frames first, then as one-shot
+     * JSON. An empty result is a bad reply; a stream that produced frames
+     * without `[DONE]` is a cut stream. Pure apart from [onText].
+     */
+    internal fun finishCompat(
+        bufferedBody: String?,
+        acc: StringBuilder,
+        onText: (String) -> Unit,
+        model: String,
+        sawDone: Boolean,
+        sawAny: Boolean,
+    ): String {
+        if (bufferedBody != null && bufferedBody.isNotBlank()) {
+            for (rawLine in bufferedBody.lineSequence()) {
+                val line = rawLine.trim().removePrefix("data:").trim()
+                if (line.isEmpty() || line == "[DONE]") continue
+                val chunk = compatChunkText(line)
+                if (chunk.isNotEmpty()) {
+                    acc.append(chunk)
+                    onText(LeakedToolMarkup.stripMarkup(acc.toString()))
+                }
+            }
+            val doneText = acc.toString()
+            if (doneText.isNotBlank()) return doneText
+            val single = compatOneShotText(bufferedBody)
+            if (single.isNotBlank()) {
+                onText(LeakedToolMarkup.stripMarkup(single))
+                return single
+            }
+            throw ModelError.BadResponse("The local server answered with no text. Check that model '$model' is installed there.")
+        }
+        val doneText = acc.toString()
+        if (doneText.isBlank()) {
+            throw ModelError.BadResponse("The local server answered with no text. Check that model '$model' is installed there.")
+        }
+        if (!sawDone && sawAny) throw ModelError.StreamCut()
+        return doneText
+    }
+
+    /** `choices[0].delta.content` (or `message.content`) of one compat SSE frame. Pure. */
+    internal fun compatChunkText(frame: String): String = runCatching {
+        val obj = ShiinaJson.lenientKeys.parseToJsonElement(frame.trim()).jsonObject
+        val choices = obj["choices"] as? JsonArray
+        val first = choices?.firstOrNull() as? JsonObject
+        val delta = first?.get("delta") as? JsonObject
+        (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+            ?: ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
+            ?: ""
+    }.getOrDefault("")
+
+    /** `choices[0].message.content` / `text` of a one-shot compat body. Pure. */
+    internal fun compatOneShotText(body: String): String = runCatching {
+        val obj = ShiinaJson.lenientKeys.parseToJsonElement(body.trim()).jsonObject
+        val choices = obj["choices"] as? JsonArray
+        val first = choices?.firstOrNull() as? JsonObject
+        ((first?.get("message") as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
+            ?: (first?.get("text") as? JsonPrimitive)?.contentOrNull
+            ?: ""
+    }.getOrDefault("")
+
+    private fun mapHttpError(status: Int, retryAfter: String?, body: String, model: String): ModelError =
+        ModelHttp.openAiError(status, retryAfter, body, model)
+
+    // -- minimal HTTP helpers for probes/listings (OkHttp already on the classpath) -------------
 
     private suspend fun get(url: String): Pair<Int, String>? = runCatching {
         val request = Request.Builder().url(url).get().build()

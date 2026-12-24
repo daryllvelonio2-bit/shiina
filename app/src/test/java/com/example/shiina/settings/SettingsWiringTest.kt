@@ -32,6 +32,16 @@ class SettingsWiringTest {
         assertEquals("Chat · Images", ProviderInfo("Work NIM", listOf("m"), kind = "").canDo)
         assertEquals("Chat · Images", ProviderInfo("Custom", listOf("m"), kind = "", baseUrl = "https://integrate.api.nvidia.com/v1").canDo)
         assertEquals("Chat · Images", ProviderInfo("Custom", listOf("m"), kind = "", baseUrl = "https://api.openai.com/v1").canDo)
+        // IMP-189: the loopback local row is chat-only (plain-text transport).
+        assertEquals(
+            "Chat",
+            ProviderInfo(
+                ProviderModelFactory.LOCAL_PROVIDER_NAME,
+                listOf("llama3.1"),
+                baseUrl = ProviderModelFactory.LOCAL_BASE_URL,
+                kind = ProviderModelFactory.KIND_LOCAL,
+            ).canDo,
+        )
     }
 
     // --- SettingsState default ---

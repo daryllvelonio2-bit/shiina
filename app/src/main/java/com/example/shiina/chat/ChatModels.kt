@@ -25,6 +25,7 @@ import com.example.shiina.core.agent.RunProgress
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.agent.UserWords
+import com.example.shiina.core.agent.matchesResumeSend
 import com.example.shiina.core.assembly.DeskToolIndex
 import com.example.shiina.core.frontdesk.DeskAttribution
 import com.example.shiina.core.frontdesk.DeskBrain
@@ -1773,11 +1774,15 @@ class ChatState(
             tasksById[session.taskId] = session
             val goal = if (note.isBlank()) words else "$words\n\n${note.trim()}"
             // IMP-188: a pending resume joins only when this desk dispatch is
-            // the resume send (same conversation, same goal); any other desk
-            // dispatch is a fresh task and leaves the pending checkpoint.
-            val resume = pendingResumeCheckpoint?.takeIf {
-                it.conversationId == session.conversationId && it.goal == goal
-            }
+            // the resume send (same conversation, same goal — the desk words
+            // may ride inside a quoted result or carry a note suffix, see
+            // AgentCheckpoint.matchesResumeSend); any other desk dispatch is
+            // a fresh task and leaves the pending checkpoint.
+            val resume = pendingResumeCheckpoint?.takeIf { it.matchesResumeSend(session.conversationId, goal) }
+            // IMP-188: consume the claimed resume so a later send in this
+            // conversation cannot re-join the same checkpoint; a
+            // non-matching dispatch leaves it pending.
+            if (resume != null) pendingResumeCheckpoint = null
             startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId), resumeFrom = resume)
             // P58: the chat's thinking choice applied to this task only.
             consumeNextTaskEffort()
@@ -3397,15 +3402,17 @@ class ChatState(
             UUID.randomUUID().toString(), title = title, words = goal,
             conversationId = convId, generation = generation,
             altOriginTurnIndex = altOriginTurnIndex,
+            altPendingTurnIndex = altPendingTurnIndex,
         )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
         // IMP-188: a pending resume checkpoint joins this task when it is
         // the resume send's own conversation; every other send clears it.
         val resume = pendingResumeCheckpoint?.takeIf { it.conversationId == convId }
-        if (pendingResumeCheckpoint != null && pendingResumeCheckpoint?.conversationId != convId) {
-            pendingResumeCheckpoint = null
-        }
+        // IMP-188: the claimed resume is consumed by this send (matching
+        // conversation joins it, any other conversation drops it), so no
+        // later send can re-join the same checkpoint.
+        if (pendingResumeCheckpoint != null) pendingResumeCheckpoint = null
         startTaskRunner(
             session, resolved.chatModel, goal, buildPriorTurns(session.conversationId),
             goalImageFiles, resumeFrom = resume,

@@ -52,7 +52,14 @@ fun interface PriceSource {
 }
 
 object Tariffs {
-    val all: List<Tariff> = listOf(DeepSeekTariff)
+    val all: List<Tariff> = listOf(
+        DeepSeekTariff,
+        OpenAiTariff,
+        AnthropicTariff,
+        GeminiTariff,
+        XaiTariff,
+        OpenRouterTariff,
+    )
 
     fun forEndpoint(baseUrl: String): Tariff? = all.firstOrNull { it.matches(baseUrl) }
 }
@@ -104,6 +111,7 @@ class RunCost {
     fun tariffsWithUsage(): Set<String> = calls.keys.mapTo(linkedSetOf()) { it.tariff }
 
     /** IMP-187: whether any call was left uncounted (no tariff, no usage, mixed currency...). */
+    @Synchronized
     fun isPartial(): Boolean = partial
 
     /** [tables]: tariff -> price table (null when unavailable). Null when no tariffed provider was used. */

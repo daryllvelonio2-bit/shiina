@@ -138,7 +138,7 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
                 cursorBrush = SolidColor(c.accent),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             )
-            Text("Run cost budget (CNY):", style = ShiinaType.Caption, color = c.ink2)
+            Text("Run cost budget CNY (DeepSeek official only):", style = ShiinaType.Caption, color = c.ink2)
             BasicTextField(
                 value = costBudget,
                 onValueChange = { v ->

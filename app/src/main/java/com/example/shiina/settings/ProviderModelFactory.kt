@@ -291,7 +291,17 @@ object ProviderModelFactory {
         // network adapter that would mislabel the failure.
         if (provider.kind == LOCAL_TRANSPORT_SANDBOX) throw LocalRuntimeUnavailable(LOCAL_TRANSPORT_SANDBOX)
         val kind = kindOf(provider)
-        return capabilitiesFor(kind, baseUrlFor(kind, provider.baseUrl), model)
+        val caps = capabilitiesFor(kind, baseUrlFor(kind, provider.baseUrl), model)
+        // IMP-189: the plain-text local model actually built for this row
+        // carries no tools/vision (see [localCapabilities]); the group gate
+        // must see that same answer, or a local member passes the main-role
+        // tool gate and then never calls a tool. (A reasoning-effort build
+        // rides the compat adapter instead, but this gate has no effort.)
+        return if (kind == KIND_LOCAL && localTransportOf(provider) == LOCAL_TRANSPORT_LOOPBACK) {
+            localCapabilities(caps)
+        } else {
+            caps
+        }
     }
 
     /**
@@ -582,6 +592,31 @@ object ProviderModelFactory {
     fun canDoFor(): String = "Chat · Images"
 
     /**
+     * IMP-189: the capability line for one provider row. The plain-text
+     * local transport is chat-only — [localCapabilities] claims no vision
+     * and no tools — so a local row must not read "Chat · Images" like
+     * every keyed kind. Every other row keeps [canDoFor].
+     */
+    fun canDoFor(provider: StoredProvider): String =
+        if (isLocalProvider(provider) && localTransportOf(provider) == LOCAL_TRANSPORT_LOOPBACK) {
+            "Chat"
+        } else {
+            canDoFor()
+        }
+
+    /** Same line for the settings-form [ProviderInfo] row. Pure. */
+    fun canDoFor(name: String, baseUrl: String, kind: String): String =
+        canDoFor(
+            StoredProvider(
+                name = name,
+                baseUrl = baseUrl,
+                apiKey = "",
+                models = emptyList(),
+                kind = kind,
+            ),
+        )
+
+    /**
      * Fetches the provider's live model list through the core [ModelCatalog]
      * (GET {base}/models for NIM), then fills each listed model's missing
      * capability fields (context/vision/tools/reasoning) from the bundled
@@ -599,8 +634,11 @@ object ProviderModelFactory {
         if (kind == KIND_LOCAL) {
             val listed = listLocalModels(baseUrl)
             if (listed.isNotEmpty()) {
+                // IMP-189: the plain-text local transport claims no tools,
+                // so a fetched local model must not be listed as tool-capable
+                // (the reasoning-effort compat path is the only tool route).
                 return ModelListResult.Ok(
-                    listed.map { id -> ListedModel(id = id, toolCalls = true, chat = true) },
+                    listed.map { id -> ListedModel(id = id, toolCalls = false, chat = true) },
                 )
             }
             val health = probeLocal(baseUrl)

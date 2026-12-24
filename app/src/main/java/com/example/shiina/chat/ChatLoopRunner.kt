@@ -421,8 +421,11 @@ class ChatLoopRunner(
             // Persistent worker session: whole transcript, untrimmed (see ctor).
             fullHistory = fullHistory,
             // IMP-187: per-run + monthly budgets from Settings (blank = none).
+            // IMP-187 verify: the Settings cost field is denominated in CNY,
+            // so the cap is currency-scoped and never trips on USD estimates.
             tokenBudget = SettingsPrefs.getRunTokenBudget(appCtx),
             costBudget = SettingsPrefs.getRunCostBudget(appCtx),
+            costBudgetCurrency = "CNY",
             monthlyTokensBefore = runCatching {
                 com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appCtx).tokensThisMonth()
             }.getOrDefault(0L),
@@ -1105,9 +1108,12 @@ class ChatLoopRunner(
                     // IMP-188: children checkpoint beside the parent's, keyed
                     // by their own run id, so a killed long child run can be
                     // resumed as its own task instead of repeating steps.
-                    checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
-                    // IMP-187: children share the parent cost cap + prices.
-                    priceBook = { emptyMap() },
+                    // Guest children never checkpoint either.
+                    checkpointDir = if (childSpec.guest) null else java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
+                    // IMP-187 verify: children share the parent cost cap AND
+                    // the parent's price book. (Was { emptyMap() }, so child
+                    // runs could never trip the cost cap at all.)
+                    priceBook = { runCostPriceBook(appCtx.applicationContext) },
                     sink = childMediaSink,
                     contextWindowOverride = sessionContextWindow,
                 )
@@ -1318,6 +1324,25 @@ class ChatLoopRunner(
         val speedFlags: SpeedFlags,
     )
 
+    /**
+     * IMP-187 verify: the one shared price book for cost caps. Built once
+     * per runner (cached), so DeepSeek's hourly price cache actually
+     * survives across checks — [Tariff.source] built a fresh cache per
+     * fetch before, meaning every check refetched. Returns emptyMap when
+     * no per-run cost cap is set (no fetch). Price fetching is best-effort:
+     * failures yield null tables, and the cap stays fail-open.
+     */
+    @Volatile private var sharedPriceBook: PriceBook? = null
+
+    private suspend fun runCostPriceBook(ctx: Context): Map<String, com.example.shiina.core.model.usage.PriceTable?> {
+        if (SettingsPrefs.getRunCostBudget(ctx) == null) return emptyMap()
+        val book = sharedPriceBook ?: PriceBook(ProviderModelFactory.httpClient()).also { sharedPriceBook = it }
+        val ids = ProviderStore.load(ctx)
+            .mapNotNull { p -> ProviderModelFactory.costTariffFor(p)?.let { it.id to it } }
+            .distinctBy { it.first }
+        return ids.associate { (id, _) -> id to runCatching { book.table(id) }.getOrNull() }
+    }
+
     private fun buildAgentLoop(
         tools: com.example.shiina.core.tool.ToolDispatcher,
         basePrompt: String,
@@ -1464,21 +1489,14 @@ class ChatLoopRunner(
             safetyPolicies = SafetyPolicyStore.load(context.applicationContext),
             // IMP-188: step checkpoints under filesDir/run-checkpoints so an
             // interrupted run offers "Resume from step N" on relaunch.
-            checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
+            // Guest runs carry no checkpoint store (they never resume).
+            checkpointDir = if (guest) null else java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
             // IMP-187: when a per-run cost cap is set, lazy price tables for
             // the tariffs that match official endpoints; no cap = no fetch.
-            priceBook = {
-                if (SettingsPrefs.getRunCostBudget(appCtx) == null) emptyMap()
-                else {
-                    val http = ProviderModelFactory.httpClient()
-                    ProviderStore.load(appCtx)
-                        .mapNotNull { p -> ProviderModelFactory.costTariffFor(p)?.let { it.id to it } }
-                        .distinctBy { it.first }
-                        .associate { (id, tariff) ->
-                            id to (runCatching { tariff.source(http).table() }.getOrNull())
-                        }
-                }
-            },
+            // IMP-187 verify: one shared PriceBook (see runCostPriceBook) so
+            // DeepSeek's hourly-cached table survives across checks and
+            // child runs instead of refetching on every call.
+            priceBook = { runCostPriceBook(appCtx.applicationContext) },
             // consumes resumeFrom once and continues after the stored step).
             resumeFrom = resumeFrom,
             knowledge = knowledgeStore,

@@ -26,7 +26,7 @@ data class VendorCatalogEntry(
     val filter: String,
 ) {
     /** "Can do: …" from the factory, so directory and providers list agree. */
-    val canDoLine: String get() = "Can do: ${ProviderModelFactory.canDoFor()}"
+    val canDoLine: String get() = "Can do: ${ProviderModelFactory.canDoFor(name, baseUrl, kind)}"
 
     /** Official base URL the vendor form presets for this kind. */
     val baseUrl: String get() = ProviderModelFactory.defaultBaseUrlForKind(kind)

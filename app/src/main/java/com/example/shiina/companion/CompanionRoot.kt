@@ -160,6 +160,32 @@ fun CompanionSection(
                 }
             })
         }
+        // IMP-186: the owner switch for the read-only history sync surface
+        // (/history/* + the canonical /api/v1/history/*). Off answers every
+        // history route 403 — checked per request off the prefs file, so no
+        // restart is needed: the holder reads historyEnabled on each request.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Allow history viewing", style = ShiinaType.Body, color = c.ink)
+                Text(
+                    "Serve /history (conversations, runs, bodies) to the web console and CLI. " +
+                        "Off blocks it (403)",
+                    style = ShiinaType.Caption, color = c.ink3,
+                )
+            }
+            ShiinaSwitch(config.historyEnabled, onCheckedChange = { on ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        CompanionPrefs.setHistoryEnabled(context, on)
+                    }
+                    config = CompanionPrefs.load(context)
+                    message = "History viewing ${if (on) "on" else "off"} — applies to the next request (no restart needed)."
+                }
+            })
+        }
         // IMP-154: cleartext LAN HTTP carries no encryption — warn wherever the LAN listener is
         // on, and gate CGNAT (100.64/10, carrier-shared space) behind the explicit Tailscale opt-in.
         if (config.lanEnabled) {
@@ -233,25 +259,78 @@ fun CompanionSection(
             Text(portError!!, style = ShiinaType.Caption, color = androidx.compose.ui.graphics.Color(0xFFE5483D),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
-        val lanIp = remember(context) { lanIpv4(context) }
+        val lanIps = remember(context) { lanIpv4s(context) }
+        val lanIp = lanIps.firstOrNull()
         ListRow(
             "LAN URL",
-            value = if (lanIp != null) "http://$lanIp:${config.port}" else "No LAN address",
+            value = if (lanIps.isEmpty()) {
+                "No LAN address"
+            } else {
+                lanIps.joinToString(" \u00b7 ") { "http://$it:${config.port}" }
+            },
             chevron = false,
         )
+        // IMP-186: the browser console URL (token-free, like the page load
+        // itself; paste the bearer token on the page). Loopback variant
+        // always works while the host runs; LAN variants appear only when
+        // an address exists and the listener is bound to all interfaces.
+        ListRow(
+            "Web console (loopback)",
+            value = "http://127.0.0.1:${config.port}/companion",
+            chevron = false,
+        )
+        // IMP-186 (verify): copyable console URL (no token in it — paste the
+        // token on the page, where it lives in page memory only). Always
+        // shown: previously it sat inside the LAN-address block, so a
+        // loopback-only (USB/adb) install had the URL row but no copy button.
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            ShiinaButton(
+                "Copy console URL",
+                {
+                    copyToClipboard(
+                        context, "Shiina web console",
+                        if (config.lanEnabled && lanIp != null) "http://$lanIp:${config.port}/companion"
+                        else "http://127.0.0.1:${config.port}/companion",
+                    )
+                    message = "Console URL copied — open it in a browser and paste the token on the page."
+                },
+                large = false,
+            )
+        }
+        if (lanIp != null && config.lanEnabled) {
+            ListRow(
+                "Web console (LAN)",
+                value = "http://$lanIp:${config.port}/companion",
+                chevron = false,
+            )
+        }
         if (lanIp != null) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                ShiinaButton(
-                    "Copy connect command",
-                    {
-                        copyToClipboard(
-                            context, "Shiina connect",
-                            "shiina connect http://$lanIp:${config.port} --token ${config.token.orEmpty()}",
-                        )
-                        message = "Connect command copied (includes the token \u2014 keep it private)."
-                    },
-                    large = false,
-                )
+                Row {
+                    ShiinaButton(
+                        "Copy connect command",
+                        {
+                            copyToClipboard(
+                                context, "Shiina connect",
+                                CompanionInstall.connectCommand(lanIp, config.port, config.token),
+                            )
+                            message = "Connect command copied (includes the token \u2014 keep it private)."
+                        },
+                        large = false,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    ShiinaButton(
+                        "Copy QR payload",
+                        {
+                            copyToClipboard(
+                                context, "Shiina QR payload",
+                                CompanionInstall.qrPayload(lanIp, config.port, config.token),
+                            )
+                            message = "QR payload copied (includes the token \u2014 encode as QR to share)."
+                        },
+                        large = false,
+                    )
+                }
             }
         }
         ListRow(

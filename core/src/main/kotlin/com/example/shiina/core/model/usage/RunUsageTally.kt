@@ -26,6 +26,13 @@ class RunUsageTally(
      */
     val monthlyTokensBefore: Long = 0,
     val monthlyTokenBudget: Long? = null,
+    /**
+     * IMP-187 verify: currency the [costBudget] amount is denominated in.
+     * The cap only ever compares against an estimate in the same currency;
+     * null = legacy behavior (any estimate currency counts, as the old
+     * single-tariff-deep world assumed). Settings always passes "CNY".
+     */
+    val costBudgetCurrency: String? = null,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<RunUsageTally> {
         /** IMP-187: percent at which the model is told to wrap up instead of spending to the hard cap. */
@@ -36,6 +43,8 @@ class RunUsageTally(
         require(tokenBudget == null || tokenBudget > 0)
         require(monthlyTokenBudget == null || monthlyTokenBudget > 0)
         require(costBudget == null || costBudget.toBigDecimalOrNull()?.signum()?.let { it > 0 } == true)
+        require(costBudget == null || costBudgetCurrency == null || costBudgetCurrency.isNotBlank())
+        require(monthlyTokensBefore >= 0)
     }
 
     private val logicalCalls = AtomicInteger()
@@ -90,32 +99,48 @@ class RunUsageTally(
      * IMP-187: cached cost estimate for the soft/hard checks. The estimate
      * needs price tables, which are fetched over the network, so it is
      * computed lazily: [tables] returns each tariff's table (null when
-     * unavailable) and the result is cached for the run. Null when no
-     * tariffed provider was used or the cap's currency differs.
+     * unavailable) and the result is cached. Null when no tariffed
+     * provider was used.
      *
-     * The cache is invalidated whenever usage is booked ([add] below), so
-     * successive checks re-priced with the fresh tables see the run's new
-     * calls; the tables themselves are cached by the price source, so this
-     * only recomputes arithmetic, never a network fetch by itself.
+     * IMP-187 verify: the cache is keyed by the exact tables map and is
+     * invalidated whenever usage is booked ([add] below), so a failed
+     * fetch (empty/null tables) or a fresh fetch reprices instead of
+     * sticking for the whole run. Tables themselves are cached by the
+     * price source/book, so repricing only recomputes arithmetic.
      */
     @Volatile private var cachedEstimate: TaskCost? = null
-    @Volatile private var estimateComputed: Boolean = false
+    @Volatile private var cachedFor: Map<String, PriceTable?>? = null
 
     fun costEstimate(tables: Map<String, PriceTable?>): TaskCost? {
-        if (estimateComputed) return cachedEstimate
         val runCost = cost ?: return null
+        // IMP-187 verify: only reuse the cached estimate for the exact
+        // tables it was computed with. A failed (empty/null) fetch must not
+        // stick for the whole run; the next check with real tables reprices.
+        if (cachedEstimate != null && cachedFor === tables) return cachedEstimate
         if (runCost.tariffsWithUsage().isEmpty()) return null
-        val estimate = runCost.estimate(tables)
-        estimateComputed = true
+        val estimate = runCost.estimate(tables) ?: return null
+        // IMP-187 verify: a tables-miss estimate (max null, partial) is not
+        // cached either — it carries no amount to compare against the cap.
+        if (estimate.max == null) return estimate
         cachedEstimate = estimate
+        cachedFor = tables
         return estimate
     }
 
     /** IMP-187: drop the cached cost estimate (new usage was booked). */
     fun invalidateCostEstimate() {
         cachedEstimate = null
-        estimateComputed = false
+        cachedFor = null
     }
+
+    /**
+     * IMP-187 verify: the cap amount and the estimate must be in the same
+     * currency. A CNY-labelled cap must never trip (soft or hard) on a USD
+     * estimate by raw-number comparison. Null [costBudgetCurrency] =
+     * legacy any-currency behavior.
+     */
+    fun costCapCurrencyMatches(estimate: TaskCost): Boolean =
+        costBudgetCurrency == null || estimate.currency.equals(costBudgetCurrency, ignoreCase = true)
 
     /**
      * IMP-187: soft cost threshold (80% of the cost cap, high end). False
@@ -125,6 +150,7 @@ class RunUsageTally(
     fun softCostReached(tables: Map<String, PriceTable?>): Boolean {
         val limit = costBudget ?: return false
         val estimate = costEstimate(tables) ?: return false
+        if (!costCapCurrencyMatches(estimate)) return false
         val high = estimate.max?.toBigDecimalOrNull() ?: return false
         val cap = limit.toBigDecimalOrNull() ?: return false
         return high * 100.toBigDecimal() >= cap * SOFT_PERCENT.toBigDecimal()
@@ -150,6 +176,7 @@ class RunUsageTally(
     fun checkCost(tables: Map<String, PriceTable?>) {
         val limit = costBudget ?: return
         val estimate = costEstimate(tables) ?: return
+        if (!costCapCurrencyMatches(estimate)) return
         val high = estimate.max?.toBigDecimalOrNull() ?: return
         val cap = limit.toBigDecimalOrNull() ?: return
         if (high >= cap) throw ModelError.TaskCostBudgetExceeded(limit, estimate.max.orEmpty(), estimate.currency)

@@ -53,7 +53,7 @@ class PhoneHistory(
         return buildJsonObject {
             putJsonArray("conversations") {
                 for (c in page.take(limit)) addJsonObject {
-                    put("id", c.id); put("title", c.title.take(TEXT_LIMIT))
+                    put("id", c.id); put("title", Redactor.text(c.title).take(TEXT_LIMIT))
                     put("updated_at_ms", c.updatedAtMs)
                     put("archived", c.archived)
                 }

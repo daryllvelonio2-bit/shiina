@@ -65,12 +65,20 @@ data class RunSpec(
      * untraced. Null = untraced (the default for every non-child run).
      */
     val childTrace: com.example.shiina.core.run.trace.RunTrace? = null,
+    /**
+     * IMP-187 verify: currency [costBudget] is denominated in (Settings
+     * passes "CNY"). The cap only compares against a same-currency
+     * estimate; null = legacy any-currency behavior.
+     */
+    val costBudgetCurrency: String? = null,
 ) {
     init {
         require(goal.isNotBlank() && threadId.isNotBlank())
         require(tokenBudget == null || tokenBudget > 0)
         require(monthlyTokenBudget == null || monthlyTokenBudget > 0)
         require(costBudget == null || costBudget.toBigDecimalOrNull()?.signum()?.let { it > 0 } == true)
+        require(costBudget == null || costBudgetCurrency == null || costBudgetCurrency.isNotBlank())
+        require(monthlyTokensBefore >= 0)
     }
 }
 

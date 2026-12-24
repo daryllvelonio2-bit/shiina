@@ -360,7 +360,7 @@ class AgentLoop(
             // The app installs a shared tally outside the whole run so subtasks share it; entering via the core entry directly, this ensures the RunSpec budget applies.
             if (spec.tokenBudget == null && spec.costBudget == null && spec.monthlyTokenBudget == null ||
                 currentCoroutineContext()[RunUsageTally] != null) return start()
-            return withContext(RunUsageTally(spec.tokenBudget, com.example.shiina.core.model.usage.RunCost().takeIf { spec.costBudget != null }, spec.costBudget, spec.monthlyTokensBefore, spec.monthlyTokenBudget)) { start() }
+            return withContext(RunUsageTally(spec.tokenBudget, com.example.shiina.core.model.usage.RunCost().takeIf { spec.costBudget != null }, spec.costBudget, spec.monthlyTokensBefore, spec.monthlyTokenBudget, spec.costBudgetCurrency)) { start() }
         } finally {
             fullHistory = false
             activeRunId = null
@@ -368,8 +368,18 @@ class AgentLoop(
         }
     }
 
-    suspend fun run(task: String, priorTurns: List<Turn> = emptyList()): TaskState =
-        runInternal(task, priorTurns, null, RunProvenance(), "local")
+    suspend fun run(task: String, priorTurns: List<Turn> = emptyList()): TaskState {
+        // IMP-188: the legacy entry has no RunSpec; synthesize a run id so
+        // this run's checkpoints are written (and retired at a terminal
+        // end) instead of silently never persisting.
+        val syntheticId = "local-${java.util.UUID.randomUUID()}"
+        activeRunId = syntheticId
+        try {
+            return runInternal(task, priorTurns, null, RunProvenance(), "local")
+        } finally {
+            if (activeRunId == syntheticId) activeRunId = null
+        }
+    }
 
     internal suspend fun runInternal(
         task: String, priorTurns: List<Turn>, inbox: RunInbox?, runProvenance: RunProvenance, threadId: String,
@@ -441,7 +451,10 @@ class AgentLoop(
             // succeeded, failed, or user-cancelled — so a finished run is
             // never offered as a stale resume. Only a process kill (no
             // finally ever runs) leaves one behind for the resume offer.
-            if (end is TaskState.Terminal) {
+            // IMP-188: no end means the run died by a non-cancellation
+            // crash; retire its checkpoint too (it would otherwise be
+            // offered as a stale resume of a run that already failed).
+            if (end is TaskState.Terminal || end == null) {
                 val dir = checkpointDir
                 val runId = activeRunId
                 if (dir != null && runId != null) {
@@ -620,11 +633,25 @@ class AgentLoop(
         val resumed = pending?.takeIf { it.step in 1 until maxSteps }
         if (pending != null && resumed == null) {
             emit(RunEvent.State(now(), "checkpoint_ignored", pending.step.toString()))
+            // IMP-188: an ignored checkpoint is dead — clear its file so the
+            // resume card does not keep offering it forever.
+            val baseDir = checkpointDir
+            if (baseDir != null && pending.runId != activeRunId) {
+                runCatching { AgentCheckpointCodec.clear(checkpointDir(base = baseDir, runId = pending.runId)) }
+            }
         }
         if (resumed != null) {
             history.clear()
             history += resumedHistory(resumed)
             emit(RunEvent.State(now(), "checkpoint_resumed", resumed.step.toString()))
+            // IMP-188: retire the interrupted run's checkpoint now that this
+            // run has taken it — the resumed run gets a fresh run id, so the
+            // terminal clear below (keyed by the new id) would leave the old
+            // file behind to be offered again.
+            val baseDir = checkpointDir
+            if (baseDir != null && resumed.runId != activeRunId) {
+                runCatching { AgentCheckpointCodec.clear(checkpointDir(base = baseDir, runId = resumed.runId)) }
+            }
         }
         return LoopSession(opening, offer, allToolNames, guards, recorder, executor, history, labels, inbox, resumed?.step ?: 0).run()
     }
@@ -746,9 +773,13 @@ class AgentLoop(
             val costTally = currentCoroutineContext()[RunUsageTally]
             if (costTally != null && costTally.costBudget != null) {
                 val cost = costTally.cost
-                if (cost != null && !cost.isPartial()) {
+                // IMP-187 verify: no !isPartial() gate here — isPartial() is
+                // set by any retry (httpAttempts > 1), so gating on it
+                // disabled the hard cap for the rest of the run. The
+                // counted-part rule in RunUsageTally.checkCost applies.
+                if (cost != null) {
                     val estimate = cost.estimate(runCatching { priceBook() }.getOrDefault(emptyMap()))
-                    if (estimate != null) {
+                    if (estimate != null && costTally.costCapCurrencyMatches(estimate)) {
                         val high = estimate.max?.toBigDecimalOrNull()
                         val cap = costTally.costBudget.toBigDecimalOrNull()
                         if (high != null && cap != null && high >= cap) {
@@ -765,14 +796,28 @@ class AgentLoop(
             // cap), tell the model to wrap up with a closing summary instead
             // of spending to the hard cap and being cut off mid-tool. Once
             // per run; the hard caps in RunUsageTally still abort past 100%.
+            // IMP-187 (remaining scope): the per-run COST budget gets the same
+            // soft notice — fetch price tables only when a cost cap is set
+            // (refused again on fetch failure, so the run stays uncapped).
             if (!budgetWrapUpNudged) {
                 val tally = currentCoroutineContext()[RunUsageTally]
-                if (tally != null && (tally.softBudgetReached() || tally.softMonthlyReached())) {
+                val softTokens = tally != null && (tally.softBudgetReached() || tally.softMonthlyReached())
+                val softCost = tally != null && tally.costBudget != null && tally.cost != null &&
+                    tally.softCostReached(runCatching { priceBook() }.getOrDefault(emptyMap()))
+                if (softTokens || softCost) {
                     budgetWrapUpNudged = true
                     emit(RunEvent.State(now(), "budget_wrap_up", RunUsageTally.SOFT_PERCENT.toString()))
+                    // IMP-187 verify: name the budget that actually tripped;
+                    // cost-only runs must not be told they spent "tokens".
+                    val budgetLabel = when {
+                        softTokens && tally != null && tally.tokenBudget != null -> "token budget"
+                        softTokens && tally != null && tally.monthlyTokenBudget != null -> "monthly token budget"
+                        softCost -> "cost budget"
+                        else -> "budget"
+                    }
                     history += ctx.notice(
                         "token_budget",
-                        "You have used about ${RunUsageTally.SOFT_PERCENT}% of this task's token budget. " +
+                        "You have used about ${RunUsageTally.SOFT_PERCENT}% of this task's $budgetLabel. " +
                             "Wrap up now: give a closing summary of what is done and what remains, instead of starting new steps.",
                     )
                 }
@@ -982,6 +1027,10 @@ class AgentLoop(
                         stuckAdvice(v, typed)
                     })
                 if (end != null) return end
+                // IMP-188: a completed batch is a completed tool round, but
+                // this branch bypasses run()'s post-step checkpoint — write
+                // it here so a kill in the closing turn still resumes after it.
+                checkpoint(step)
                 if (progress.plan.complete) return finalTurn(task, history, offer.current, step + 1, labels, place, recorder, facts(), inbox, progress, Closeout.Completed)
                 return null
             }
@@ -1106,8 +1155,16 @@ class AgentLoop(
                 // The same knowledge is never injected twice
                 is KnowledgeLookup.Site -> if (visitedSites.add(lookup.host)) injectKnowledge(history, knowledge?.byDomain(lookup.host), null)
             }
-            if (progress.plan.complete) return finalTurn(task, history, offer.current, step + 1, labels, place, recorder, facts(), inbox, progress, Closeout.Completed)
-            if (noNewData) return finalTurn(task, history, offer.current, step + 1, labels, place, recorder, facts(), inbox, progress, Closeout.NoNewData)
+            if (progress.plan.complete || noNewData) {
+                // IMP-188: this tool round completed, but the run now ends
+                // via finalTurn — checkpoint first so a kill during the
+                // closing turn still resumes after this step.
+                checkpoint(step)
+                return finalTurn(
+                    task, history, offer.current, step + 1, labels, place, recorder, facts(), inbox, progress,
+                    if (progress.plan.complete) Closeout.Completed else Closeout.NoNewData,
+                )
+            }
             return null
         }
     }

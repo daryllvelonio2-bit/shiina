@@ -173,8 +173,11 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         const val MAX_BODY = 1_048_576
         private const val MAX_FRAME = 2 * MAX_BODY
         private val json = ShiinaJson.noDefaults
-        private val REQUEST_HEADERS = setOf("authorization", "origin", "x-shiina-client", "content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", "mcp-session-id", "last-event-id")
-        private val RESPONSE_HEADERS = setOf("content-type", "allow", "retry-after", "www-authenticate", "mcp-protocol-version")
+        // IMP-149: form-encoded OAuth authorize/token posts and the
+        // user-agent the connection identity is keyed on, plus the
+        // Location a 302 consent redirect must survive the relay.
+        private val REQUEST_HEADERS = setOf("authorization", "origin", "x-shiina-client", "content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", "mcp-session-id", "last-event-id", "user-agent", "host")
+        private val RESPONSE_HEADERS = setOf("content-type", "allow", "retry-after", "www-authenticate", "mcp-protocol-version", "location")
         /** The caller as seen by the gateway: an IPv4 address or the /64 prefix of an IPv6 address; empty when the gateway does not provide it, and those callers share one cooldown. */
         private val CLIENT = Regex("[0-9A-Fa-f.:/]{0,64}")
         private fun relayPath(path: String) = path == "/mcp" || path == "/api/v1" || path.startsWith("/api/v1/") ||

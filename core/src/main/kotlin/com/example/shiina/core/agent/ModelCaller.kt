@@ -338,7 +338,10 @@ internal class ModelCaller(
         // leaves the run uncapped for cost. Token/monthly caps are enforced
         // read-only in the tally before every request (see MeteredModel).
         val tally = currentCoroutineContext()[RunUsageTally]
-        if (tally != null && tally.costBudget != null && tally.cost != null && !tally.cost.isPartial()) {
+        // IMP-187 verify: checkCost's counted-part rule applies even when the
+        // estimate is partial (e.g. after a retry); gating on !isPartial()
+        // here would disable the hard cap for the rest of the run.
+        if (tally != null && tally.costBudget != null && tally.cost != null) {
             val tables = runCatching { priceBook() }.getOrDefault(emptyMap())
             tally.checkCost(tables)
         }

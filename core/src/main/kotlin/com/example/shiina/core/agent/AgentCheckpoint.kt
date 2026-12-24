@@ -88,6 +88,15 @@ fun agentCheckpoint(
     note: String = "",
 ): AgentCheckpoint = AgentCheckpoint(runId, conversationId, goal, step, history.toList(), atMs, note)
 
+/** IMP-188: does [cp] belong to the send now starting? The desk brain
+ * dispatches the user's words, which may ride inside a quoted earlier
+ * result ([QuoteMessage]) and/or the words plus a `note` suffix, so any
+ * of those textual shapes counts — but a different conversation never does. */
+fun AgentCheckpoint.matchesResumeSend(conversationId: String?, goal: String): Boolean =
+    conversationId != null && conversationId == this.conversationId &&
+        (goal == this.goal || goal.startsWith("${this.goal}\n\n") ||
+            UserWords.saidToDesk(goal) == this.goal || UserWords.saidToDesk(goal).startsWith("${this.goal}\n\n"))
+
 /** Seed history for a resumed run: the stored history plus a system note saying this is a resume. */
 fun resumedHistory(cp: AgentCheckpoint): List<Message> =
     cp.history + Message(

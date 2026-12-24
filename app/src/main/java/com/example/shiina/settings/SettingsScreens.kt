@@ -112,7 +112,7 @@ data class ProviderInfo(
      * fixed string.
      */
     val canDo: String
-        get() = ProviderModelFactory.canDoFor()
+        get() = ProviderModelFactory.canDoFor(name, baseUrl, kind)
 }
 
 data class CatalogModel(val id: String, val provider: String, val tags: String)
@@ -127,7 +127,7 @@ val CATALOG = listOf(
     CatalogModel("nvidia/llama-3.3-nemotron-super-49b-v1.5", "NVIDIA NIM", "Tools · Reasoning · 128K"),
     CatalogModel("nvidia/llama-3.1-nemotron-ultra-253b-v1", "NVIDIA NIM", "Tools · Reasoning · 128K"),
     CatalogModel("deepseek-ai/deepseek-v3.2", "NVIDIA NIM", "Tools · Reasoning · 128K"),
-    CatalogModel("llama-3.3-70b", "Local models", "Tools · 128K"),
+    CatalogModel("llama-3.3-70b", "Local models", "Chat · Ollama/llama.cpp · 128K"),
 )
 
 /**
@@ -1332,7 +1332,7 @@ fun VendorFormPage(
                     },
                     chevron = false,
                 )
-                ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
+                ListRow("${ProviderModelFactory.canDoFor(vendor, baseUrl, vendorKind(vendor, preset))} · ${savedModels.size}", chevron = false)
             }
             trial?.let { FooterNote(it) }
             Spacer(Modifier.height(ShiinaSpacing.lg))

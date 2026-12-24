@@ -864,7 +864,7 @@ private fun TokenUsagePage(context: Context, onBack: () -> Unit) {
             val c = com.example.shiina.ui.theme.LocalShiinaColors.current
             ListRow("Per-run token budget (blank = none)", value = runBudget.ifBlank { "—" }, chevron = false, first = true)
             ListRow("Monthly token budget (blank = none)", value = monthlyBudget.ifBlank { "—" }, chevron = false)
-            ListRow("Per-run cost budget, CNY (blank = none)", value = costBudget.ifBlank { "—" }, chevron = false)
+            ListRow("Per-run cost budget CNY (blank = none)", value = costBudget.ifBlank { "—" }, chevron = false)
             BasicTextField(
                 value = runBudget,
                 onValueChange = { v ->
@@ -900,9 +900,9 @@ private fun TokenUsagePage(context: Context, onBack: () -> Unit) {
                 cursorBrush = SolidColor(c.accent),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            Text("Per-run cost budget in CNY (DeepSeek tariffs only)", style = com.example.shiina.ui.theme.ShiinaType.Caption, color = c.ink2)
+            Text("Per-run cost budget in CNY (DeepSeek official tariffs only; USD providers are not capped by it)", style = com.example.shiina.ui.theme.ShiinaType.Caption, color = c.ink2)
         }
-        FooterNote("At 80% of a per-run token budget the model is told to wrap up with a summary. Budgets count reported tokens; the cost cap uses the DeepSeek price range (high end) and is skipped for unpriced models. Monthly sends stop at the cap. A local tally only; Shiina has no billing or usage server.")
+        FooterNote("At 80% of a per-run token budget the model is told to wrap up with a summary. Budgets count reported tokens; the cost cap uses the DeepSeek price range (high end), only applies to CNY DeepSeek-official usage, and is skipped for unpriced models. Monthly sends stop at the cap. A local tally only; Shiina has no billing or usage server.")
     }
 }
 

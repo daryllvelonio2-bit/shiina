@@ -621,6 +621,9 @@ class ChatRemoteTasks private constructor(
                 history = PhoneHistory(
                     app,
                     com.example.shiina.chat.ConversationStore.of(app),
+                    traces = com.example.shiina.core.run.trace.TraceStore(
+                        com.example.shiina.runrecords.OtlpExport.traceDirectory(app)
+                    ),
                     enabledPref = { CompanionPrefs.load(app).historyEnabled },
                 ),
                 companion = RemoteConversationReader(

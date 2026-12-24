@@ -99,6 +99,57 @@ class CompanionPage186Test {
         assertTrue(body.contains("Authorization"))
     }
 
+    @Test fun pageHistoryFetchesUseTopLevelAliasNotApiRoot() {
+        // IMP-186: the console is served at /companion, so history must be
+        // fetched same-origin top-level (/history/…), never under the API
+        // root — the /api/v1/history address space is behind the same
+        // endpoints but the page's API base is /api/v1, which would
+        // rewrite any bare /history fetch away from the alias if the
+        // prefix were not separated (and a custom apiRoot must not leak
+        // into the top-level alias).
+        for (root in listOf("/api/v1", "/api/v2", "")) {
+            val page = CompanionPage.html(root)
+            assertTrue("root=$root", page.contains("HIST = \"$root\"") || page.contains("HIST = \"\""))
+            // History fetches are routed through historyPath(), not concatenated with the API base.
+            assertTrue("root=$root", page.contains("function historyPath("))
+            assertTrue("root=$root", page.contains("startsWith('/history')"))
+            assertTrue("root=$root", page.contains("historyPath(p)"))
+            // The default mount maps history to the top-level alias: empty prefix.
+            if (root == "/api/v1") assertTrue(page.contains("const HIST = \"\";"))
+            // No fetch may build /api/v1/history by string concatenation.
+            assertTrue("root=$root", !page.contains("API + '/history"))
+            assertTrue("root=$root", !page.contains("API + \"/history"))
+        }
+        // A custom apiRoot keeps history beside it, under that root (never silently dropped).
+        val custom = CompanionPage.html("/api/v2")
+        assertTrue(custom.contains("const HIST = \"/api/v2\";"))
+        assertTrue(custom.contains("const API = \"/api/v2\";"))
+    }
+
+    @Test fun pageTaskFilesPickerUsesTaskListFiles() {
+        // IMP-186: the file-download affordance lists tasks (GET /tasks?limit=50,
+        // whose status carries files[]) and offers a chunked download per
+        // file, with the manual id fields kept only as a fallback.
+        val body = CompanionPage.html()
+        assertTrue(body.contains("loadTaskFiles"))
+        assertTrue(body.contains("get('/tasks?limit=50')"))
+        assertTrue(body.contains("t.files"))
+        assertTrue(body.contains("downloadChunked"))
+        assertTrue(body.contains("id=\"refreshFiles\""))
+        assertTrue(body.contains("id=\"taskFiles\""))
+    }
+
+    @Test fun pagePollsRunningListWhileOpen() {
+        // IMP-186: live-refresh — after a Load, the running list re-fetches
+        // every 10s (guarded against overlap, silent on failure so the last
+        // snapshot stays readable); manual Load always re-renders immediately.
+        val body = CompanionPage.html()
+        assertTrue(body.contains("setInterval(pollRunning, 10000)"))
+        assertTrue(body.contains("pollRunning"))
+        assertTrue(body.contains("runningBusy"))
+        assertTrue(body.contains("startRunningPoll"))
+    }
+
     @Test fun historyAliasServesListAndTurns() {
         val ep = endpoints(history())
         assertEquals(200, ep.handle(req("/history")).status)
@@ -138,6 +189,39 @@ class CompanionPage186Test {
         assertTrue(check("/companion", method = "POST", origin = "http://phone.local:8765", host = "phone.local:8765") is RemoteAccess.Verdict.Reject)
         // No Origin host mismatch on API calls stays rejected (no Host, no browser admission).
         assertTrue(check("/api/v1/conversations", origin = "http://phone.local:8765") is RemoteAccess.Verdict.Reject)
+    }
+
+    @Test fun consolePageOnlyServedWhenCompanionWired() {
+        // IMP-186 (verify): a host without a RemoteCompanion must not serve
+        // a console whose /conversations and /running then 404.
+        val bare = RemoteEndpoints(
+            tasks = object : RemoteTasks {
+                override fun start(goal: String, conversation: String?, requestId: String?, attachments: List<String>) =
+                    StartOutcome.Refused("test")
+                override fun get(id: String): RemoteTask? = null
+                override fun list(limit: Int) = emptyList<RemoteTask>()
+                override fun answer(id: String, text: String) = false
+                override fun steer(id: String, text: String): String? = null
+                override fun cancel(id: String) = false
+            },
+            serverVersion = "test",
+            protocol = null,
+        )
+        assertEquals(404, bare.handle(req("/companion")).status)
+        assertEquals(200, endpoints().handle(req("/companion")).status)
+    }
+
+    @Test fun pageRunDetailFetchesSpanBodies() {
+        // IMP-186 (verify): run rows carry the 16-hex span id; the console
+        // fetches its body through the paginated bodies route.
+        val body = CompanionPage.html()
+        assertTrue(body.contains("/bodies/"))
+        assertTrue(body.contains("next_offset"))
+        assertTrue(body.contains("limit=3000"))
+        // Upload half of the expansion: POST /uploads then chunked appends.
+        assertTrue(body.contains("uploadFile"))
+        assertTrue(body.contains("'/uploads'"))
+        assertTrue(body.contains("id=\"up\""))
     }
 
     @Test fun pageLoadNeedsNoTokenButDataDoes() {

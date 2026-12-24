@@ -6,6 +6,8 @@ import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.Role
 import com.example.shiina.core.assembly.toolDispatcher
 import com.example.shiina.core.model.StopReason
+import com.example.shiina.core.model.ChatModel
+import com.example.shiina.core.model.ToolSpec
 import com.example.shiina.core.run.RunId
 import com.example.shiina.core.run.RunInbox
 import com.example.shiina.core.run.RunSpec
@@ -109,6 +111,38 @@ class AgentCheckpoint188Test {
         assertTrue(events.any { it is RunEvent.State && it.name == "checkpoint_resumed" && it.detail == "1" })
     }
 
+    @Test fun resumedRunRetiresOldCheckpointFile() {
+        // IMP-188: the resumed run runs under a fresh run id, so the
+        // terminal clear (keyed by the new id) cannot retire the
+        // interrupted run's file — consuming the checkpoint must.
+        val base = Files.createTempDirectory("ckpt188retire").toFile()
+        val stored = agentCheckpoint(
+            runId = "r1", conversationId = "chat-1", goal = "do the thing", step = 1,
+            history = listOf(
+                Message(Role.User, listOf(Part.Text("do the thing")), Author.User),
+                Message(Role.Assistant, listOf(Part.Text("step 1 done")), Author.Shiina),
+            ),
+            atMs = 1L,
+        )
+        assertNotNull(AgentCheckpointCodec.save(checkpointDir(base, "r1"), stored))
+        val model = FakeModel(answerReply("resumed done"))
+        val events = mutableListOf<RunEvent>()
+        // A fresh loop under a NEW run id resumes from r1's checkpoint.
+        val end = kotlinx.coroutines.runBlocking {
+            AgentLoop(
+                model, toolDispatcher(FakeScreen()), "BASE",
+                checkpointDir = base,
+                resumeFrom = stored,
+                sink = object : RunSink { override fun event(e: RunEvent) { events += e } },
+            ).run(spec("r2"), RunInbox())
+        }
+        assertTrue(end is TaskState.Succeeded)
+        assertTrue(events.any { it is RunEvent.State && it.name == "checkpoint_resumed" && it.detail == "1" })
+        // Neither the consumed checkpoint nor the fresh run's own remains.
+        assertNull(AgentCheckpointCodec.load(checkpointDir(base, "r1")))
+        assertNull(AgentCheckpointCodec.load(checkpointDir(base, "r2")))
+    }
+
     @Test fun checkpointPastBudgetIsIgnored() {
         val base = Files.createTempDirectory("ckpt188stale").toFile()
         val stored = agentCheckpoint(
@@ -122,5 +156,90 @@ class AgentCheckpoint188Test {
         assertTrue(end is TaskState.Succeeded)
         assertTrue(events.any { it is RunEvent.State && it.name == "checkpoint_ignored" })
         assertFalse(events.any { it is RunEvent.State && it.name == "checkpoint_resumed" })
+    }
+
+    // IMP-188 (verify): the legacy run(task) entry has no RunSpec, so it
+    // never wrote checkpoints before; it now synthesizes a run id and
+    // persists (and the terminal end retires the file again).
+    @Test fun legacyEntryWritesAndRetiresCheckpoint() {
+        val base = Files.createTempDirectory("ckpt188legacy").toFile()
+        val end = kotlinx.coroutines.runBlocking {
+            AgentLoop(
+                FakeModel(observeNext(), answerReply("all done")), toolDispatcher(FakeScreen()), "BASE",
+                checkpointDir = base,
+            ).run("do the thing")
+        }
+        assertTrue(end is TaskState.Succeeded)
+        val left = base.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() }
+        assertTrue("legacy entry left a checkpoint behind: $left", left.isEmpty())
+    }
+
+    // IMP-188 (verify): a tool round that completes the plan ends via
+    // finalTurn, bypassing run()'s post-step checkpoint; the loop now
+    // checkpoints that round first, so a kill during the closing turn
+    // still resumes after it. A delegating spy records the checkpoint
+    // visible on disk at each model call (FakeModel itself only serves
+    // scripted replies verbatim).
+    @Test fun completedToolRoundCheckpointsBeforeFinalTurn() {
+        val base = Files.createTempDirectory("ckpt188final").toFile()
+        val seen = mutableListOf<AgentCheckpoint?>()
+        val inner = FakeModel(
+            ModelReply(
+                listOf(
+                    Part.Text("<task_progress>{\"criteria\":[\"done\"],\"metric\":{\"name\":\"m\",\"done\":1,\"total\":1}}</task_progress> observing"),
+                    Part.ToolCall("c-observe", "phone_observe", "{}"),
+                ),
+                StopReason.ToolUse, null,
+            ),
+            answerReply("all done"),
+        )
+        val spy = object : com.example.shiina.core.model.ChatModel by inner {
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                seen += AgentCheckpointCodec.load(checkpointDir(base, "r-final"))
+                return inner.complete(system, messages, tools)
+            }
+        }
+        val end = kotlinx.coroutines.runBlocking {
+            AgentLoop(spy, toolDispatcher(FakeScreen()), "BASE", checkpointDir = base)
+                .run(spec("r-final"), RunInbox())
+        }
+        assertTrue(end is TaskState.Succeeded)
+        // Call 1 (the observing step) saw no checkpoint; the closing
+        // turn (call 2) saw step 1's — written before finalTurn ran.
+        assertEquals(2, seen.size)
+        assertNull(seen[0])
+        assertNotNull("completed round before finalTurn left no checkpoint", seen[1])
+        assertEquals(1, seen[1]!!.step)
+        // And the terminal end retired it again.
+        assertNull(AgentCheckpointCodec.load(checkpointDir(base, "r-final")))
+    }
+
+    // IMP-188 (verify): the desk dispatch goal may carry the user's words
+    // inside a quoted earlier result and/or a note suffix; the resume
+    // match must still claim it (and never across conversations).
+    @Test fun resumeSendMatchingCoversQuoteAndNoteShapes() {
+        val stored = cp(4)
+        assertTrue(stored.matchesResumeSend("chat-1", "do the thing"))
+        assertTrue(stored.matchesResumeSend("chat-1", "do the thing\n\nsome note"))
+        assertTrue(stored.matchesResumeSend("chat-1", "> [Quoting your earlier reply]\n> a result\n\ndo the thing"))
+        assertTrue(stored.matchesResumeSend("chat-1", "> [Quoting my earlier message]\n> do the thing\n\nmore"))
+        assertFalse(stored.matchesResumeSend("chat-1", "a different task"))
+        assertFalse(stored.matchesResumeSend("other-chat", "do the thing"))
+        assertFalse(stored.matchesResumeSend(null, "do the thing"))
+    }
+
+    // IMP-188 (verify): a checkpoint stamped past this loop's budget is
+    // ignored AND its file cleared, so the card stops offering it.
+    @Test fun ignoredCheckpointFileIsCleared() {
+        val base = Files.createTempDirectory("ckpt188ignored").toFile()
+        val stored = agentCheckpoint(
+            runId = "r1", conversationId = "chat-1", goal = "do the thing", step = 999_999,
+            history = listOf(Message(Role.User, listOf(Part.Text("do the thing")), Author.User)),
+            atMs = 1L,
+        )
+        assertNotNull(AgentCheckpointCodec.save(checkpointDir(base, "r1"), stored))
+        val end = runLoop(FakeModel(answerReply("fresh done")), base, resumed = stored)
+        assertTrue(end is TaskState.Succeeded)
+        assertNull(AgentCheckpointCodec.load(checkpointDir(base, "r1")))
     }
 }

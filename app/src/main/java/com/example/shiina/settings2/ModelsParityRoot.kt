@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.companion.CompanionPrefs
 import com.example.shiina.core.model.KeyPoolManager
+import com.example.shiina.core.model.ModelGroup
 import com.example.shiina.core.model.ModelRole
 import com.example.shiina.core.model.chatgpt.SignInException
 import com.example.shiina.core.model.decision.DecisionConfig
@@ -122,6 +123,11 @@ fun ModelsParityRoot(
     var latencyBusy by remember { mutableStateOf(false) }
     var latencyResults by remember { mutableStateOf<List<FallbackChainBuilder.Measured>>(emptyList()) }
     var latencyNote by remember { mutableStateOf<String?>(null) }
+    // IMP-193: per-group bench results live beside the bench so reordering
+    // a group reads its own measurements, never a stale global run.
+    var groupLatencyBusyId by remember { mutableStateOf<String?>(null) }
+    var groupLatencyResults by remember { mutableStateOf<Map<String, List<FallbackChainBuilder.Measured>>>(emptyMap()) }
+    var groupLatencyNote by remember { mutableStateOf<String?>(null) }
     var chainMode by remember { mutableStateOf(FallbackChainBuilder.ChainMode.Balanced) }
     var chainOrder by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     fun runLatency(picks: List<Pair<StoredProvider, String>>) {
@@ -184,6 +190,46 @@ fun ModelsParityRoot(
         ModelGroupStore.save(context, group)
         groupsVersion++
         latencyNote = "Saved group “Auto fallback (${chainMode.label})”: ${enabled.size} measured candidate(s) enabled in chain order; failures disabled."
+    }
+    // IMP-193: bench a saved group and re-order it in place from its own
+    // measurements. Only answered members stay enabled, and the stored
+    // group is re-read right before saving so a member toggled meanwhile
+    // is not silently un-done.
+    fun runGroupLatency(group: ModelGroup) {
+        if (groupLatencyBusyId != null || latencyBusy) return
+        val picks = FallbackChainBuilder.picksForGroup(group, providers)
+        if (picks.isEmpty()) {
+            groupLatencyNote = "No saved member of “${group.name.ifBlank { group.id }}” can be tested."
+            return
+        }
+        groupLatencyBusyId = group.id
+        groupLatencyNote = null
+        scope.launch {
+            val results = withContext(Dispatchers.IO) {
+                val tariffs = picks.mapNotNull { (p, _) ->
+                    ProviderModelFactory.costTariffFor(p)?.let { p.name to it }
+                }.toMap()
+                val tables = if (tariffs.isEmpty()) emptyMap() else LatencyBenchmark.priceTablesFor(
+                    picks = picks,
+                    tariffs = tariffs,
+                ) { tariff ->
+                    tariff.source(ProviderModelFactory.httpClient()).table()
+                }
+                LatencyBenchmark.measureAll(picks, tariffs = tariffs, priceTables = tables)
+            }
+            groupLatencyResults = groupLatencyResults + (group.id to results)
+            val current = ModelGroupStore.load(context).firstOrNull { it.id == group.id } ?: group
+            val reordered = FallbackChainBuilder.reorderGroup(current, results, chainMode)
+            ModelGroupStore.save(context, reordered)
+            groupsVersion++
+            val answered = results.count { it.ok }
+            groupLatencyNote = if (answered == 0) {
+                "“${group.name.ifBlank { group.id }}” tested: no member answered, so every measured member is now disabled."
+            } else {
+                "“${group.name.ifBlank { group.id }}” reordered: $answered of ${results.size} member(s) answered and lead the group in ${chainMode.label.lowercase()} order."
+            }
+            groupLatencyBusyId = null
+        }
     }
     // Checklist #48: provider removal kept its confirm (the former
     // ProvidersPage dialog, verbatim) instead of deleting on first tap.
@@ -438,6 +484,24 @@ fun ModelsParityRoot(
                         provider.models.forEach { model ->
                             ListRow(model, subtitle = com.example.shiina.settings.FreeProvider.tag(provider), chevron = false)
                         }
+                        // IMP-193: probe just this provider's available models;
+                        // per-model TTFT and failures land in Fallbacks below.
+                        val providerPicks = remember(provider.name, provider.models, providersVersion) {
+                            FallbackChainBuilder.availablePicks(
+                                FallbackChainBuilder.candidates(listOf(provider)),
+                            )
+                        }
+                        ShiinaButton(
+                            text = when {
+                                latencyBusy -> "Testing latency…"
+                                providerPicks.isEmpty() -> "No available models to test"
+                                else -> "Test latency (${providerPicks.size})"
+                            },
+                            onClick = { runLatency(providerPicks) },
+                            enabled = !latencyBusy && groupLatencyBusyId == null && providerPicks.isNotEmpty(),
+                            large = false,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                         LabeledField("Rename provider", renameText, provider.name) { renameText = it }
                         ShiinaButton(
                             "Save name",
@@ -623,8 +687,57 @@ fun ModelsParityRoot(
                         if (ModelGroupStore.usable(group, ModelRole.Light, providers)) "Light" else null,
                     ).joinToString(" · ").ifBlank { "None" }
                     ListRow("Usable for", value = usableRoles, chevron = false)
+                    // IMP-193: bench this group's members and re-order the
+                    // group from the measurements (answered first, failures
+                    // disabled). Skipped here when nothing resolves.
+                    val groupPicks = remember(group.id, providers) {
+                        FallbackChainBuilder.picksForGroup(group, providers)
+                    }
+                    val groupResults = groupLatencyResults[group.id].orEmpty()
+                    if (groupResults.isNotEmpty()) {
+                        groupResults.forEachIndexed { resultIdx, measured ->
+                            val member = group.members.firstOrNull {
+                                it.configId == ModelGroupStore.memberKeyOf(measured.provider, measured.model)
+                            }
+                            val ttft = measured.ttftMs
+                            ListRow(
+                                FallbackChainBuilder.summaryLine(measured),
+                                subtitle = listOfNotNull(
+                                    usageSummary(measured),
+                                    member?.let { "now ${if (it.enabled) "enabled" else "disabled"} at priority ${it.priority}" },
+                                ).joinToString(" · ").ifBlank { null },
+                                first = resultIdx == 0,
+                                value = when {
+                                    ttft != null -> "$ttft ms"
+                                    measured.timedOut -> "Timed out"
+                                    else -> "Failed"
+                                },
+                                valueTone = if (measured.ok) ValueTone.Ok else ValueTone.Bad,
+                                chevron = false,
+                            )
+                        }
+                    }
+                    ShiinaButton(
+                        text = when {
+                            groupLatencyBusyId == group.id -> "Testing latency…"
+                            groupResults.isNotEmpty() -> "Test latency again"
+                            else -> "Test latency"
+                        },
+                        onClick = { runGroupLatency(group) },
+                        enabled = groupLatencyBusyId == null && !latencyBusy && groupPicks.isNotEmpty(),
+                        large = false,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    if (groupPicks.isEmpty()) {
+                        ListRow(
+                            "No saved member to test",
+                            subtitle = "Group members whose provider/model is no longer saved cannot be probed.",
+                            chevron = false,
+                        )
+                    }
                     ListRow("Delete group", danger = true, chevron = false) {
                         ModelGroupStore.delete(context, group.id)
+                        groupLatencyResults = groupLatencyResults - group.id
                         groupsVersion++
                     }
                 }
@@ -647,6 +760,14 @@ fun ModelsParityRoot(
                         groupsVersion++
                     },
                     large = false,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            if (groupLatencyNote != null) {
+                Text(
+                    groupLatencyNote.orEmpty(),
+                    style = ShiinaType.Caption,
+                    color = c.ink2,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
@@ -911,7 +1032,7 @@ fun ModelsParityRoot(
             title = { Text(com.example.shiina.settings.FreeProvider.displayName(target.name), style = ShiinaType.BodyStrong, color = c.ink) },
             text = {
                 Column {
-                    Text("Can do: ${ProviderModelFactory.canDoFor()}", style = ShiinaType.Caption, color = c.ink3)
+                    Text("Can do: ${ProviderModelFactory.canDoFor(target)}", style = ShiinaType.Caption, color = c.ink3)
                     Text("${target.models.size} models saved", style = ShiinaType.Caption, color = c.ink3)
                     if (target.baseUrl.isNotBlank()) {
                         Text(target.baseUrl, style = ShiinaType.Caption, color = c.ink3)
