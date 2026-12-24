@@ -138,7 +138,7 @@ object MiniAppTemplates {
                         ),
                         "set_done" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "Tick or untick an item", kind = com.example.shiina.core.miniapp.ActionKind.update,
-                            table = "items", params = listOf("done"),
+                            table = "items", params = listOf("_id", "done"),
                         ),
                         "list_items" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "List items", kind = com.example.shiina.core.miniapp.ActionKind.query,
@@ -146,7 +146,7 @@ object MiniAppTemplates {
                         ),
                         "delete_item" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "Delete an item", kind = com.example.shiina.core.miniapp.ActionKind.delete,
-                            table = "items",
+                            table = "items", params = listOf("_id"),
                         ),
                     ),
                     ui = "ui/index.html",
