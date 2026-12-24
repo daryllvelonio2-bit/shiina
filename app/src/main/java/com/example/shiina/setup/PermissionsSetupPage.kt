@@ -71,6 +71,12 @@ private fun readAccessPermissionStates(context: Context): Map<String, AccessStat
             GrantState.NOT_DECLARED -> AccessState.NotDeclared
         }
     }.toMutableMap()
+    // IMP-113: a lone selected-photos grant reads Partial at the permission
+    // level too, so the media row (requirementState) and any direct reader
+    // of this map see "Partial", not a full On.
+    if (states["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"] == AccessState.On) {
+        states["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"] = AccessState.Partial
+    }
     // BLUETOOTH_CONNECT only exists as a runtime permission from API 31;
     // below it checkSelfPermission can never grant, so the row would read
     // Off forever. Treat it as not applicable there (the rest of the
@@ -260,6 +266,10 @@ fun PermissionsSetupPage(
         val groups = readinessGroups(rows)
         val fixNext = fixNextRows(rows)
         var fixNextIndex by remember { mutableStateOf(0) }
+        // IMP-163: rows re-read on resume, so a granted fix drops out of
+        // fixNext immediately; clamp the remembered index (and the label
+        // below) to the live list instead of walking a stale position.
+        fixNextIndex = fixNextIndex.coerceIn(0, (fixNext.size - 1).coerceAtLeast(0))
         Text(
             "Ready: $percent%",
             style = ShiinaType.Title, color = c.ink, modifier = Modifier.padding(vertical = 4.dp),
@@ -277,7 +287,7 @@ fun PermissionsSetupPage(
                 )
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(
-                        "Fix next (${fixNextIndex + 1} of ${fixNext.size})",
+                        "Fix next (${fixNextIndex.coerceIn(0, fixNext.lastIndex) + 1} of ${fixNext.size})",
                         style = ShiinaType.Body, color = c.accent,
                         modifier = Modifier.clickable { openRow(current) }.padding(vertical = 8.dp),
                     )
@@ -315,12 +325,17 @@ fun PermissionsSetupPage(
 
 @Composable
 private fun AccessRowUi(row: AccessRowState, first: Boolean, onClick: () -> Unit) {
-    val on = row.state == AccessState.On
+    // IMP-113: Partial (selected-photos-only media) shows "Partial", not "Off".
+    val (value, tone) = when (row.state) {
+        AccessState.On -> "On" to ValueTone.Ok
+        AccessState.Partial -> "Partial" to ValueTone.Ok
+        else -> "Off" to ValueTone.Warn
+    }
     ListRow(
         title = row.requirement.title,
         subtitle = row.requirement.subtitle,
-        value = if (on) "On" else "Off",
-        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+        value = value,
+        valueTone = tone,
         first = first,
     ) { onClick() }
 }

@@ -153,7 +153,18 @@ class ConversationStore private constructor(context: Context) {
 
     fun rename(id: String, title: String): Boolean = mutate { it.rename(id, title) }
 
-    fun delete(id: String): Boolean = mutate { it.delete(id) }
+    fun delete(id: String): Boolean {
+        val deleted = mutate { it.delete(id) }
+        // IMP-164/IMP-165: a deleted conversation's message pins and
+        // alternative-branch index die with it, on every delete path
+        // (drawer, worker page, branch undo) — clearing only in the drawer
+        // let the worker-page delete orphan both.
+        if (deleted) {
+            ChatPins.forget(app, id)
+            TurnAltStore.forget(app, id)
+        }
+        return deleted
+    }
 
     fun setArchived(id: String, archived: Boolean): Boolean = mutate { it.setArchived(id, archived) }
 
@@ -353,10 +364,11 @@ class ConversationStore private constructor(context: Context) {
             return
         }
         // IMP-017/133: neither the current document nor the legacy array
-        // decoded. Quarantine the unreadable bytes before any later
-        // persist can overwrite them with an empty store, so a truncated
-        // or foreign write is recoverable instead of silently lost.
-        quarantineUnreadable()
+        // decoded. A blank file (zero-created / truncated-to-empty) holds
+        // nothing to recover — only quarantine non-blank bytes before any
+        // later persist can overwrite them with an empty store, so a
+        // truncated or foreign write is recoverable instead of silently lost.
+        if (raw.isNotBlank()) quarantineUnreadable()
     }
 
     /** Best-effort copy of an undecodable store file beside the live one.

@@ -19,6 +19,7 @@ sqliteJdbc = "3.47.1.0"
 shizuku = "13.1.5"
 json = "20240303"
 xz = "1.10"
+haze = "1.6.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -52,6 +53,7 @@ shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 org-json = { module = "org.json:json", version.ref = "json" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
+haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 
 [plugins]
 protobuf = { id = "com.google.protobuf", version.ref = "protobufPlugin" }

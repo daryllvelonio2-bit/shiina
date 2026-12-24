@@ -81,6 +81,27 @@ class ReadinessGroupsTest {
     }
 
     @Test
+    fun partialRowIsReadyNotFixNext() {
+        // IMP-113/163: selected-photos media (Partial) counts ready in the
+        // score and group grant, so Fix-next must not walk it as missing.
+        val media = AccessRowState(
+            ACCESS_REQUIREMENTS.first { it.id == "media" },
+            AccessState.Partial,
+        )
+        assertEquals(100, readinessPercent(listOf(media)))
+        val group = readinessGroups(listOf(media)).single()
+        assertEquals(1, group.granted)
+        assertEquals(emptyList<String>(), group.missing.map { it.requirement.id })
+        assertEquals(emptyList<String>(), fixNextRows(listOf(media)).map { it.requirement.id })
+        assertTrue(wizardFixSteps(listOf(media), emptyList()).isEmpty())
+        // A genuinely Off row beside it is still the only Fix-next step.
+        assertEquals(
+            listOf("microphone"),
+            fixNextRows(listOf(media, row("microphone", on = false))).map { it.requirement.id },
+        )
+    }
+
+    @Test
     fun emptyGroupsAreOmitted() {
         val groups = readinessGroups(listOf(row("notifications", true)))
         assertEquals(1, groups.size)
@@ -151,5 +172,62 @@ class ReadinessGroupsTest {
         assertEquals("Unknown", storageLabel(-1))
         assertEquals("512 B free", storageLabel(512))
         assertEquals("1.00 MiB free", storageLabel(1024L * 1024))
+    }
+
+    // --- IMP-163 remaining: Fix-next also walks transport/health rows ---
+
+    @Test
+    fun fixStepsWalkPermissionsThenHealth() {
+        val permissions = listOf(row("accessibility", false), row("exact_alarms", false), row("notifications", true))
+        val health = healthRows(
+            storageAvailable = 0,
+            shizukuInstalled = false,
+            shizukuReady = false,
+            wirelessOn = null,
+            online = true,
+            providerSaved = false,
+        )
+        val steps = wizardFixSteps(permissions, health)
+        // Dashboard order first (Phone Control before Background schedules),
+        // then the missing health rows in wizard order.
+        assertEquals(listOf("Accessibility service", "Exact alarms", "Storage", "Shizuku / wireless ADB", "Provider & main model"), steps.map { it.title })
+        assertEquals(null, steps.first().health)
+        assertEquals("shizuku", steps[3].health?.id)
+        assertEquals(null, steps[3].permission)
+        assertTrue(steps[3].detail.isNotBlank())
+    }
+
+    @Test
+    fun fixStepsEmptyWhenEverythingReady() {
+        val permissions = listOf(row("notifications", true))
+        val health = healthRows(
+            storageAvailable = 1,
+            shizukuInstalled = false,
+            shizukuReady = true,
+            wirelessOn = null,
+            online = true,
+            providerSaved = true,
+        )
+        assertTrue(wizardFixSteps(permissions, health).isEmpty())
+    }
+
+    @Test
+    fun fixStepDetailExplainsWhatWorksWithout() {
+        val health = healthRows(
+            storageAvailable = 0,
+            shizukuInstalled = false,
+            shizukuReady = false,
+            wirelessOn = null,
+            online = false,
+            providerSaved = false,
+        )
+        for (h in health) {
+            assertTrue("${h.id} detail blank", withoutHealthText(h.id).isNotBlank())
+        }
+        assertTrue(withoutHealthText("unknown").isNotBlank())
+        val permStep = wizardFixSteps(listOf(row("microphone", false)), emptyList()).single()
+        assertEquals("Microphone", permStep.title)
+        assertEquals(whatWorksWithout(permStep.permission!!.requirement), permStep.detail)
+        assertTrue(permStep.detail.isNotBlank())
     }
 }

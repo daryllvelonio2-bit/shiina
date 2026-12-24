@@ -48,6 +48,16 @@ data class ShiinaColors(
     val hasCustomBg: Boolean = false,
     /** IMP-161: true when the root draws the studio gradient instead of an image. */
     val hasGradientBg: Boolean = false,
+    /**
+     * IMP-161: backdrop blur radius (dp) for floating glass surfaces
+     * (chat header, composer), resolved by the pure
+     * [com.example.shiina.core.theme.Appearance.glassBlurDp] rule. 0 =
+     * platform/no-background fallback: glass stays a plain translucent
+     * surface colour with no haze effect.
+     */
+    val glassBlurDp: Float = 0f,
+    /** IMP-161: true when a live Haze backdrop blur backs the glass surfaces. */
+    val hasGlassBackdrop: Boolean = false,
 ) {
     /**
      * IMP-036: unified switch-thumb token, derived from [surface] rather than
@@ -212,6 +222,7 @@ fun ShiinaTheme(
     hasCustomBg: Boolean = false,
     customScrim: Color = Color.Transparent,
     hasGradientBg: Boolean = false,
+    glassBlurDp: Float = 0f,
     content: @Composable () -> Unit,
 ) {
     val base = if (darkTheme) darkColors(accent.dark) else lightColors(accent.light)
@@ -224,6 +235,14 @@ fun ShiinaTheme(
         hasGradientBg -> themed.withGradientBg(customScrim)
         hasCustomBg -> themed.withCustomBg(customScrim)
         else -> themed
+    }.let { resolved ->
+        // IMP-161: stamp the resolved glass-backdrop radius (0 = fallback)
+        // onto every variant so chat glass surfaces read one token.
+        if (glassBlurDp > 0f) {
+            resolved.copy(glassBlurDp = glassBlurDp, hasGlassBackdrop = true)
+        } else {
+            resolved
+        }
     }
     val scheme = if (darkTheme) darkColorScheme(
         primary = colors.ink, onPrimary = colors.surface,

@@ -311,6 +311,21 @@ fun ShiinaRoot() {
                 studioScrimExtra,
             ),
         )
+    // IMP-161 glass backdrop: real backdrop blur behind the floating chat
+    // header/composer glass. The pure rule gates it — API 31+ RenderEffect
+    // only, and only over a custom studio background (image or gradient);
+    // otherwise glassBlur resolves to 0 and every glass surface keeps its
+    // plain translucent colour (graceful fallback, pre-31 included).
+    val glassBlurDp = Appearance.glassBlurDp(
+        backgroundBlurDp = blurDp,
+        apiSupportsBlur = android.os.Build.VERSION.SDK_INT >= 31,
+        hasCustomBackground = hasCustomBg || hasGradientBg,
+    )
+    val glassHazeState = if (glassBlurDp > 0f) {
+        dev.chrisbanes.haze.rememberHazeState()
+    } else {
+        null
+    }
 
     SideEffect {
         val activity = context as? Activity
@@ -1068,6 +1083,10 @@ fun ShiinaRoot() {
                 w.navigationBarColor = barBg.toArgb()
             }
         }
+        // IMP-161: when a live glass blur is resolved, everything inside
+        // this root box is captured as the Haze backdrop source the glass
+        // header blurs; with no live blur the wrapper is a plain Box.
+        GlassBackdropSource(hazeState = glassHazeState, modifier = Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize().background(
                 if (hasCustomBg || hasGradientBg) Color.Transparent else c.bg,
@@ -1253,6 +1272,9 @@ fun ShiinaRoot() {
                                 onExportConversation = { exportSheetOpen = true },
                                 onOpenTerminal = { push(Route.Terminal, chat.conversationId ?: "shiina-chat") },
                                 onOpenKeptPage = { chat.openKeptPage(); push(Route.Browser) },
+                                // IMP-161: live glass backdrop for the chat
+                                // header; null when no studio blur is live.
+                                glassBackdrop = glassHazeState,
                                 state = chat,
                                 // A switch no longer stops the chat being left:
                                 // any other conversation with live work lights the dot.
@@ -1984,6 +2006,7 @@ fun ShiinaRoot() {
             }
         }
         }
+        } // GlassBackdropSource (IMP-161)
 
         if (createProjectOpen) {
             com.example.shiina.chat.ProjectNameDialog(

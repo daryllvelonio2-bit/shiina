@@ -792,6 +792,22 @@ class ChatState(
     /** Cancel an in-progress edit (EditMessageBanner): the bubble is already withdrawn and its text/quote stay in the composer. */
     fun cancelEdit() {
         editingMsgId = null
+        // IMP-165: a cancelled queued-edit must not leave an armed branch
+        // origin/model armed for the next plain send.
+        pendingAltOriginTurnIndex = -1
+        pendingAltModel = null
+    }
+
+    /**
+     * IMP-165: disarms a regenerate/edit branch origin (and any one-shot
+     * retry-model override) whose armed send never consumed it. Called
+     * from [send] on every no-send exit (token-cap refuse, blank draft,
+     * attachment-prep busy), so a later plain send never inherits a stale
+     * origin and branches by accident.
+     */
+    private fun clearArmedBranchOrigin() {
+        pendingAltOriginTurnIndex = -1
+        pendingAltModel = null
     }
 
     /**
@@ -808,6 +824,10 @@ class ChatState(
         items.removeAt(idx)
         if (editingMsgId == msgId) editingMsgId = null
         pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null; pendingQuote = null
+        // IMP-165: withdrawing the pending bubble also withdraws any branch
+        // armed for its re-send, so the next plain send never branches.
+        pendingAltOriginTurnIndex = -1
+        pendingAltModel = null
         refreshBusy()
         return true
     }
@@ -1290,6 +1310,9 @@ class ChatState(
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
+            // IMP-165: this send consumed nothing; disarm any branch origin
+            // so the next plain send never branches by accident.
+            clearArmedBranchOrigin()
             return
         }
         // IMP-065: light confirmation tick. ChatState is not Compose-aware;
@@ -1301,7 +1324,12 @@ class ChatState(
         showBranchCards(activeConversationId())
         val text = draft.trim()
         val atts = attachments.toList()
-        if (text.isEmpty() && atts.isEmpty()) return
+        if (text.isEmpty() && atts.isEmpty()) {
+            // IMP-165: an armed regenerate origin with nothing to send
+            // (e.g. draft cleared) must not survive into the next send.
+            clearArmedBranchOrigin()
+            return
+        }
         // IMP-165: an in-place edit of a sent (not queued) bubble re-runs as
         // a NEW sibling branch; the origin turn keeps its words (stamped
         // only, see stampEditedOrigin) so `< 1/2 >` can switch back.
@@ -1354,9 +1382,11 @@ class ChatState(
         // mid-reply.
         val convId = activeConversationId()
         val generation = turnGeneration
-        // IMP-165: remember the branch origin for this send (edit/regenerate);
-        // the completed turn is recorded as its sibling once it lands.
-        pendingAltOriginTurnIndex = originTurnIndex
+        // IMP-165: consume the armed branch origin for this send
+        // (edit/regenerate); [originTurnIndex] alone carries it from here
+        // (route/completion take it as a parameter), so the next plain
+        // send can never re-capture a stale origin and branch by accident.
+        pendingAltOriginTurnIndex = -1
         ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs ?: System.currentTimeMillis()) // CHAT-DEBUG
         if (!isAttachmentSend) {
             persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
@@ -1464,6 +1494,9 @@ class ChatState(
                 conversationId = convId,
                 generation = generation,
                 altOriginTurnIndex = altOriginTurnIndex,
+                // IMP-165: the pending STATUS row just persisted by send()
+                // is this branch's tail; the task finish merges into it.
+                altPendingTurnIndex = if (altOriginTurnIndex >= 0) store.turns(convId).lastIndex else -1,
             )
             return
         }
@@ -2907,7 +2940,13 @@ class ChatState(
             val spoken = reply.toString()
             if (spoken.isNotBlank()) {
                 finalizeStreamBubble(bubble, reply)
-                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed"), convId)
+                // IMP-153: carry the session's generated media onto the
+                // stored report turn (like resultReport) so a photo/audio/
+                // video from a failed run stays downloadable after a chat
+                // switch, not only while the live session exists.
+                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed", audios = session?.audios.orEmpty(), photos = session?.photos.orEmpty(), videos = session?.videos.orEmpty()), convId)
+                // IMP-165: partial speech on stop is still this branch's finish.
+                recordAltFromSession(session, convId)
                 kept()
             } else {
                 removeStreamBubble(bubble)
@@ -2925,7 +2964,13 @@ class ChatState(
         kept()
         finalizeStreamBubble(bubble, reply)
         tasksById[taskId]?.resultMsgId = bubble.id
-        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed"), convId)
+        // IMP-153: carry the session's generated media onto the stored
+        // report turn (like resultReport) so a photo/audio/video from a
+        // failed run stays downloadable after a chat switch.
+        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed", audios = session?.audios.orEmpty(), photos = session?.photos.orEmpty(), videos = session?.videos.orEmpty()), convId)
+        // IMP-165: a tracked task's failure notice is its finish too — record
+        // the branch (merging into the pending row) like untracked finishes.
+        recordAltFromSession(session, convId)
         refreshBusy()
         true
     }
@@ -3282,10 +3327,17 @@ class ChatState(
         conversationId: String? = null, generation: Long = turnGeneration,
         // IMP-165: branch origin for this send (edit/regenerate), or -1.
         altOriginTurnIndex: Int = -1,
+        // IMP-165: pending STATUS row index for task-branch merges, or -1.
+        altPendingTurnIndex: Int = -1,
     ) {
         val convId = conversationId ?: activeId
         val resolved = resolveForSend(convId)
         if (resolved == null) {
+            // IMP-165: no dispatch will consume the one-shot regenerate
+            // model on this path; discard it so the next plain send never
+            // inherits a stale retry override (the branch origin was
+            // already consumed by send()).
+            pendingAltModel = null
             // Painted only into its own conversation: an attachment send
             // whose prep finished after a switch must not paint here.
             if (convId == null || convId == activeId) {
@@ -3333,6 +3385,8 @@ class ChatState(
         text: String, conversationId: String? = activeId, pendingAtMs: Long? = null,
         // IMP-165: branch origin for this send (edit/regenerate), or -1.
         altOriginTurnIndex: Int = -1,
+        // IMP-165: pending STATUS row index for task-branch merges, or -1.
+        altPendingTurnIndex: Int = -1,
     ) {
         val resolved = resolveForSend(conversationId)
         if (resolved == null) {
@@ -3891,21 +3945,70 @@ class ChatState(
     }
 
     /**
-     * IMP-165: when a finished session carried a branch origin
-     * ([TaskSession.altOriginTurnIndex] from an edit/regenerate send), record
-     * its freshly persisted result turn as the origin's sibling. Called
-     * right after the result turn lands, so the landed index is the store
-     * tail. Workers never branch (their record is the job turn itself).
+     * IMP-165: records a finished task branch at finish. A branched session
+     * (origin >= 0) merges its freshly persisted REPORT turn into its
+     * pending STATUS row (see [mergeReportIntoPending]), so the pair lands
+     * as ONE stored turn — a sibling of the origin group, exactly like the
+     * desk path's persistCompletion. Without a mergeable pending row the
+     * report index itself becomes the sibling. Workers never branch.
      */
     private fun recordAltFromSession(session: TaskSession?, conversationId: String?) {
         val origin = session?.altOriginTurnIndex ?: -1
         val convId = conversationId ?: session?.conversationId ?: return
         if (origin < 0 || session?.workerId != null) return
-        val landed = store.turns(convId).lastIndex
+        val landedUser = mergeReportIntoPending(session, convId)
+        val landed = if (landedUser >= 0) landedUser else store.turns(convId).lastIndex
         if (landed > origin && landed >= 0) {
             TurnAltStore.recordAlternative(appContext, convId, origin, landed)
             if (convId == activeId) refreshAltBranches()
         }
+    }
+
+    /**
+     * IMP-165: when a branched task's REPORT turn just landed as the store
+     * tail and its send left a pending STATUS row, fold that report into
+     * the pending row in place (user words + answer in one turn, task-id
+     * preserved) and drop the tail report. Returns the pending index, or
+     * -1 when there is nothing mergeable (plain sends, tracked desk tasks
+     * whose pending row was already consumed, indices out of range).
+     * Mirrors [persistCompletion]'s replace-the-pending-row semantics so
+     * shownTurns hides the whole edited/regenerated pair as one unit.
+     */
+    private fun mergeReportIntoPending(session: TaskSession?, conversationId: String): Int {
+        val pendingIdx = session?.altPendingTurnIndex ?: -1
+        if (pendingIdx < 0) return -1
+        val turns = store.turns(conversationId)
+        val landedIdx = turns.lastIndex
+        if (landedIdx <= pendingIdx) return -1
+        val pending = turns.getOrNull(pendingIdx) ?: return -1
+        val report = turns[landedIdx]
+        if (pending.status != DeskTurn.STATUS || pending.outcome.isNotEmpty()) return -1
+        if (report.status != DeskTurn.REPORT_STATUS) return -1
+        val merged = pending.copy(
+            outcome = report.outcome,
+            status = report.status,
+            note = report.note,
+            runId = report.runId,
+            deskTasks = report.deskTasks,
+            outcomeSystemType = report.outcomeSystemType,
+            keptPage = report.keptPage,
+            audios = report.audios,
+            photos = report.photos,
+            videos = report.videos,
+            memoryNotes = report.memoryNotes,
+            usedMemory = report.usedMemory,
+            skillNotes = report.skillNotes,
+            miniapps = report.miniapps,
+            atMs = pending.atMs ?: report.atMs,
+        )
+        if (!store.replaceTurn(conversationId, pendingIdx, merged)) return -1
+        // Drop the now-redundant tail REPORT (it is the last turn just landed).
+        store.removeTurnAt(conversationId) { it === report } ||
+            store.removeTurnAt(conversationId) {
+                it.status == DeskTurn.REPORT_STATUS && it.deskTasks == report.deskTasks &&
+                    it.outcome == report.outcome && it.atMs == report.atMs
+            }
+        return pendingIdx
     }
 
     private fun finishTaskCancelled(session: TaskSession) {
@@ -4899,6 +5002,10 @@ class ChatState(
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0
         loadConversationContext(created.id)
+        // IMP-165: clear the left chat's branch maps (openConversation and
+        // restoreConversation both reload them); a fresh chat must never
+        // show another chat's < n/m > groups.
+        refreshAltBranches()
     }
 
     /**

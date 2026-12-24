@@ -2121,17 +2121,42 @@ object ThinkingChoice {
     // a blank/unknown level clears. RoleChoices.effectiveRoles consumes this
     // map so light/vision builds carry their role effort, never invented:
     // Main falls back to the global effort when no per-role value is stored.
-    fun effortFor(context: Context, role: com.example.shiina.core.model.ModelRole): String? {
-        val stored = prefs(context).getString("effort_${role.name.lowercase()}", null)
-            ?.takeIf { it.isNotBlank() }
-        if (stored != null && stored in EFFORT_LEVELS) return stored
-        return if (role == com.example.shiina.core.model.ModelRole.Main) globalEffort(context) else null
-    }
+    fun effortFor(context: Context, role: com.example.shiina.core.model.ModelRole): String? =
+        storedEffortFor(context, role)
+            ?: if (role == com.example.shiina.core.model.ModelRole.Main) globalEffort(context) else null
+
+    /**
+     * The per-role stored effort only, WITHOUT the global-effort fallback
+     * [effortFor] applies to Main (IMP-162): preset apply/replacement and
+     * `isActive` compare against the stored per-role values, so a preset
+     * that leaves Main unspecified clears the role instead of inheriting
+     * whatever global effort happens to be set.
+     */
+    fun storedEffortFor(context: Context, role: com.example.shiina.core.model.ModelRole): String? =
+        prefs(context).getString("effort_${role.name.lowercase()}", null)
+            ?.takeIf { it.isNotBlank() && it in EFFORT_LEVELS }
 
     fun setEffortFor(context: Context, role: com.example.shiina.core.model.ModelRole, effort: String?) {
         val key = "effort_${role.name.lowercase()}"
         val editor = prefs(context).edit()
         if (effort.isNullOrBlank() || effort !in EFFORT_LEVELS) editor.remove(key) else editor.putString(key, effort)
+        editor.apply()
+    }
+
+    /**
+     * All of [writes] in ONE editor transaction (IMP-162): a preset
+     * applies its per-role efforts as a single replacement instead of
+     * one apply per role, so no intermediate half-preset state lands.
+     * Null/blank/unknown levels clear that role, exactly as
+     * [setEffortFor].
+     */
+    fun setEffortsFor(context: Context, writes: Map<com.example.shiina.core.model.ModelRole, String?>) {
+        if (writes.isEmpty()) return
+        val editor = prefs(context).edit()
+        writes.forEach { (role, effort) ->
+            val key = "effort_${role.name.lowercase()}"
+            if (effort.isNullOrBlank() || effort !in EFFORT_LEVELS) editor.remove(key) else editor.putString(key, effort)
+        }
         editor.apply()
     }
 

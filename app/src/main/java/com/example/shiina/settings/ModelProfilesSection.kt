@@ -78,7 +78,7 @@ fun ModelProfilesSection(onApplied: () -> Unit = {}) {
             }
         }
         ListRow("Save current as profile", subtitle = "Capture today's picks + efforts", icon = ShiinaIcons.Download) {
-            ModelProfiles.captureCurrent(appContext, "Profile ${profiles.size - ModelProfiles.BUILTIN_NAMES.size + 1}")
+            ModelProfiles.captureCurrent(appContext, ModelProfiles.nextProfileName(profiles))
             profilesTick++
         }
         if (activeName != null) {

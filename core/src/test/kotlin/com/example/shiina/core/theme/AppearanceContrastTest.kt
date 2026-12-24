@@ -81,4 +81,29 @@ class AppearanceContrastTest {
         assertEquals(360f, Appearance.clampGradientAngle(720f), 0.001f)
         assertEquals(135f, Appearance.clampGradientAngle(135f), 0.001f)
     }
+
+    @Test fun glassBlurOffWithoutPlatformOrBackground() {
+        // API < 31 (no RenderEffect) and no custom background both keep the
+        // plain translucent glass colour — the graceful fallback.
+        assertEquals(0f, Appearance.glassBlurDp(16f, apiSupportsBlur = false, hasCustomBackground = true), 0.001f)
+        assertEquals(0f, Appearance.glassBlurDp(16f, apiSupportsBlur = true, hasCustomBackground = false), 0.001f)
+        assertFalse(Appearance.glassBlurEnabled(16f, apiSupportsBlur = false, hasCustomBackground = true))
+        assertFalse(Appearance.glassBlurEnabled(16f, apiSupportsBlur = true, hasCustomBackground = false))
+    }
+
+    @Test fun glassBlurDefaultsAndFloorsAtMinimum() {
+        // Studio blur 0 still yields the default glass blur over a custom bg.
+        assertEquals(Appearance.GLASS_DEFAULT_BLUR_DP, Appearance.glassBlurDp(0f, true, true), 0.001f)
+        // A tiny studio value floors up to the glass minimum.
+        assertEquals(Appearance.GLASS_MIN_BLUR_DP, Appearance.glassBlurDp(2f, true, true), 0.001f)
+        // Opting out of the zero-default keeps plain glass at studio 0.
+        assertEquals(0f, Appearance.glassBlurDp(0f, true, true, defaultWhenZero = false), 0.001f)
+    }
+
+    @Test fun glassBlurFollowsStudioAndCaps() {
+        assertEquals(12f, Appearance.glassBlurDp(12f, true, true), 0.001f)
+        assertEquals(Appearance.GLASS_MAX_BLUR_DP, Appearance.glassBlurDp(99f, true, true), 0.001f)
+        assertEquals(Appearance.GLASS_MIN_BLUR_DP, Appearance.glassBlurDp(-4f, true, true), 0.001f)
+        assertTrue(Appearance.glassBlurEnabled(12f, apiSupportsBlur = true, hasCustomBackground = true))
+    }
 }

@@ -80,4 +80,34 @@ class ChatSearchPinsTest {
         assertEquals(0, ChatPins.matchPosition(matches, 1))
         assertEquals(0, ChatPins.matchPosition(emptyList(), 0))
     }
+
+    @Test
+    fun matchRangesAreCaseInsensitiveAndNonOverlapping() {
+        assertEquals(listOf(0..4, 6..10), ChatPins.matchRanges("Hello HELLO", "hello"))
+        // Non-overlapping hits tile the string left to right.
+        assertEquals(listOf(0..1, 2..3), ChatPins.matchRanges("aaaa", "aa"))
+        // Ranges are char offsets into the original text, not row indices.
+        assertEquals(listOf(4..8), ChatPins.matchRanges("say Hello now", "hello"))
+        // Blank query highlights nothing (not even everywhere).
+        assertEquals(emptyList<IntRange>(), ChatPins.matchRanges("hello", ""))
+        assertEquals(emptyList<IntRange>(), ChatPins.matchRanges("hello", "   "))
+    }
+
+    @Test
+    fun blankQueryMatchesNothingNotEveryRow() {
+        val pairs = listOf("m1" to "hello", "m2" to "world")
+        assertEquals(emptyList<Int>(), ChatPins.matchingIndices(pairs, "", setOf("m1")))
+        assertEquals(emptyList<Int>(), ChatPins.matchingIndices(pairs, "  ", emptySet()))
+    }
+
+    @Test
+    fun fiftyTurnScenarioMatchesAndPins() {
+        val pairs = (0 until 50).map { i ->
+            "m$i" to if (i % 10 == 0) "needle $i" else "plain $i"
+        }
+        val matches = ChatPins.matchingIndices(pairs, "needle", setOf("m7"))
+        assertEquals(listOf(0, 10, 20, 30, 40), matches)
+        // The pinned non-matching turn stays visible without joining navigation.
+        assertTrue(ChatPins.isVisible("m7", "plain 7", "needle", setOf("m7")))
+    }
 }

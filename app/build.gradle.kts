@@ -140,6 +140,10 @@ dependencies {
     implementation(files("libs/sherpa-onnx-2.0.3-static.aar"))
     // Sandbox rootfs unpack (P138): XZInputStream for assets/runtime/rootfs.tar.xz.
     implementation(libs.xz)
+    // IMP-161: real-time glass backdrop blur (Haze RenderEffect path on
+    // API 31+, translucent scrim fallback below). Pinned in the version
+    // catalog; 1.6.0 targets Compose 1.8 / Kotlin 2.1.
+    implementation(libs.haze)
     debugImplementation(libs.compose.ui.tooling.preview)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.theme.Appearance
 import com.example.shiina.core.theme.BackgroundKind
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -333,5 +339,101 @@ fun GradientBackground(
         )
         Box(Modifier.fillMaxSize().background(brush))
         Box(Modifier.fillMaxSize().background(scrim))
+    }
+}
+
+/**
+ * IMP-161: a floating glass surface (chat header block, title pill,
+ * scroll-to-bottom FAB) with a real backdrop blur behind it.
+ *
+ * When [hazeState] is supplied and the theme resolved a live glass blur
+ * (`hasGlassBackdrop`), the surface draws the captured background through
+ * Haze: a RenderEffect blur on API 31+ (Haze's own gate, with the
+ * translucent scrim fallback below it and when blur is unavailable).
+ * Otherwise it falls back to the exact pre-studio rendering — a solid
+ * translucent [ShiinaColors.glass] surface with the hairline edge — so
+ * plain themes and pre-31 devices are unchanged.
+ *
+ * This is a Material3 surface with the same semantics, testTag and click
+ * handling the caller already had; the haze effect draws the blurred
+ * backdrop behind the surface colour. The surface colour stays
+ * [ShiinaColors.glass]: Haze tints the blurred backdrop itself, and
+ * keeping the translucent glass colour on top preserves the established
+ * look over the now-blurred background.
+ */
+@Composable
+fun GlassSurface(
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    shadowElevation: androidx.compose.ui.unit.Dp = 6.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val backdrop = if (hazeState != null && c.hasGlassBackdrop && c.glassBlurDp > 0f) {
+        Modifier.glassHazeBackdrop(hazeState, c)
+    } else {
+        Modifier
+    }
+    val clickModifier = if (onClick != null) Modifier.clickable { onClick() } else Modifier
+    androidx.compose.material3.Surface(
+        color = c.glass,
+        shape = shape,
+        shadowElevation = shadowElevation,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
+        modifier = backdrop.then(clickModifier).then(modifier),
+    ) {
+        content()
+    }
+}
+
+/**
+ * IMP-161: marks its content as the Haze backdrop source — everything the
+ * glass surfaces blur. Applied to the root content box (studio background
+ * + page) inside [com.example.shiina.ShiinaRoot] when a live glass blur is
+ * resolved; with no custom background the theme keeps `glassBlurDp = 0`
+ * and no source/effect nodes exist at all (graceful fallback).
+ */
+@Composable
+fun GlassBackdropSource(
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val source = if (hazeState != null && c.hasGlassBackdrop && c.glassBlurDp > 0f) {
+        Modifier.hazeSource(hazeState)
+    } else {
+        Modifier
+    }
+    Box(modifier = source.then(modifier)) { content() }
+}
+
+/**
+ * The Haze modifier for [GlassSurface]: blurs the captured root backdrop
+ * behind the surface, tinted with the glass colour. `blurEnabled` is cut
+ * off below API 31 — Haze itself also draws its scrim fallback there — so
+ * the node stays inert on unsupported platforms and the plain glass
+ * surface colour carries the look.
+ */
+private fun Modifier.glassHazeBackdrop(
+    state: HazeState,
+    c: ShiinaColors,
+): Modifier {
+    val radius = c.glassBlurDp
+    if (radius <= 0f) return this
+    val style = HazeStyle(
+        backgroundColor = c.glass,
+        tint = HazeTint(c.glass),
+        blurRadius = radius.dp,
+        fallbackTint = HazeTint(c.glass),
+    )
+    return hazeEffect(state = state, style = style) {
+        blurEnabled = android.os.Build.VERSION.SDK_INT >= 31
+        blurRadius = radius.dp
+        backgroundColor = c.glass
+        tints = listOf(HazeTint(c.glass))
+        fallbackTint = HazeTint(c.glass)
     }
 }

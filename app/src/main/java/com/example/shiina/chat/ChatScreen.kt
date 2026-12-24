@@ -120,6 +120,14 @@ fun ChatScreen(
     onOpenTerminal: (() -> Unit)? = null,
     /** Kept-page row tap: open the Browser at the kept tab; wired by the host (no-op default). */
     onOpenKeptPage: () -> Unit = {},
+    /**
+     * IMP-161: live glass backdrop state from the host root. Non-null only
+     * while the resolved studio glass blur is live; the floating header
+     * blurs the captured background through it (Haze RenderEffect on
+     * API 31+), and falls back to the plain translucent glass surface
+     * when null or on unsupported platforms.
+     */
+    glassBackdrop: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -456,8 +464,14 @@ fun ChatScreen(
     var chatSearchIndex by remember { mutableStateOf(-1) }
     var chatHighlightedId by remember { mutableStateOf<String?>(null) }
     var chatPinnedOnly by rememberSaveable { mutableStateOf(false) }
-    val pinnedIds = remember(conversationId, state.chatPinsRevision) {
-        ChatPins.load(context, conversationId)
+    // IMP-164 verify: pins toggle under state.conversationId
+    // (MessageLongPress) and forget under the store id (drawer delete),
+    // so the screen must load under that same id — the conversationId
+    // param defaults to "shiina-chat" at the only call site and never
+    // matches a real conversation, which left chips/marks/filter empty.
+    val pinConversationId = state.conversationId ?: conversationId
+    val pinnedIds = remember(pinConversationId, state.chatPinsRevision) {
+        ChatPins.load(context, pinConversationId)
     }
     val visibleItems = remember(state.items, chatSearchQuery, chatPinnedOnly, pinnedIds) {
         val q = chatSearchQuery.trim()
@@ -668,7 +682,27 @@ fun ChatScreen(
                             ) {
                                 // The attribution line names who handed this turn over:
                                 // a computer, a channel or a schedule (never a phone turn).
-                                UserTurn(item.msg, state, source = visibleSources[index])
+                                UserTurn(
+                                    item.msg, state, source = visibleSources[index],
+                                    highlightQuery = chatSearchQuery.takeIf { it.isNotBlank() },
+                                )
+                                // IMP-164: a pin mark on bookmarked rows, so a
+                                // pinned reply stays recognisable in the list
+                                // itself, not only through the header chip.
+                                if (item.msg.id in pinnedIds) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            ShiinaIcons.Pin, contentDescription = "Pinned message",
+                                            tint = c.accent, modifier = Modifier.size(12.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pinned", style = ShiinaType.Caption, color = c.accent)
+                                    }
+                                }
                                 // IMP-165: < n/m > alternative switcher for this turn.
                                 AltSwitcherRow(state, altTurnIndex[index])
                                 // P67 ScreenMessage rows (app + time + note) from the stored
@@ -689,7 +723,29 @@ fun ChatScreen(
                                 } else Modifier,
                             ),
                         ) {
-                            AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
+                            AssistantTurn(
+                                item.msg,
+                                onUndoMemory = state::undoMemory,
+                                state = state,
+                                onOpenRunDetail = onOpenRunDetail,
+                                highlightQuery = chatSearchQuery.takeIf { it.isNotBlank() },
+                            )
+                            // IMP-164: a pin mark on bookmarked rows (see the
+                            // user-row mark above).
+                            if (item.msg.id in pinnedIds) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        ShiinaIcons.Pin, contentDescription = "Pinned message",
+                                        tint = c.accent, modifier = Modifier.size(12.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Pinned", style = ShiinaType.Caption, color = c.accent)
+                                }
+                            }
                             // IMP-165: < n/m > alternative switcher for this answer.
                             AltSwitcherRow(state, altTurnIndex[index])
                         }
@@ -763,9 +819,23 @@ fun ChatScreen(
         }
 
         if (canScrollForward && state.items.isNotEmpty()) {
-            Surface(
-                color = c.glass, shape = CircleShape, shadowElevation = 8.dp,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
+            // IMP-161: scroll-to-bottom is a floating glass surface; it
+            // keeps its testTag/semantics/click and gains the live
+            // backdrop blur when the studio resolved one.
+            val scrollToBottom: () -> Unit = {
+                scope.launch {
+                    runCatching {
+                        listState.animateScrollToItem(
+                            state.items.lastIndex + if (state.thinking) 1 else 0,
+                            10_000_000,
+                        )
+                    }
+                }
+            }
+            com.example.shiina.ui.theme.GlassSurface(
+                hazeState = glassBackdrop,
+                shape = CircleShape, shadowElevation = 8.dp,
+                onClick = scrollToBottom,
                 modifier = Modifier.align(Alignment.BottomCenter)
                     // Clear the whole measured bottom chrome (docked composer
                     // + above-composer stack), not a fixed 140.dp guess: a
@@ -818,6 +888,17 @@ fun ChatScreen(
                 (onExportConversation ?: { showExportSheet = true })()
             },
             onSearchInChat = { chatSearchOpen = true },
+            // IMP-164: the header chip's count is pins that still exist in
+            // this conversation; the tap jumps to the first pinned turn in
+            // the current list (jump-only, so the scroll index stays valid
+            // whether or not the pinned-only filter is on — the search
+            // bar's toggle already covers isolating pins).
+            pinnedMessageCount = remember(state.items, pinnedIds) {
+                val ids = state.items.filterIsInstance<ChatItem.Msg>().map { it.msg.id }.toSet()
+                pinnedIds.count { it in ids }
+            },
+            onPinnedClick = { jumpToPinned() },
+            glassBackdrop = glassBackdrop,
             modifier = Modifier.align(Alignment.TopCenter),
         )
         if (chatSearchOpen) {
@@ -1236,6 +1317,14 @@ private fun ChatHeader(
     onTerminal: () -> Unit = { onMenuAction("Terminal") },
     onExport: () -> Unit = { onMenuAction("Export conversation") },
     onSearchInChat: () -> Unit = {},
+    // IMP-164: pinned-message header chip — shown only when this
+    // conversation has pins; tapping jumps to the first pinned turn
+    // (and turns on the pinned-only filter, like the search bar does).
+    pinnedMessageCount: Int = 0,
+    onPinnedClick: () -> Unit = {},
+    // IMP-161: live Haze backdrop for the floating glass blocks; null
+    // keeps the plain translucent glass surface rendering.
+    glassBackdrop: dev.chrisbanes.haze.HazeState? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalShiinaColors.current
@@ -1253,19 +1342,44 @@ private fun ChatHeader(
             HeaderIcon(ShiinaIcons.Pencil, "New chat", onNewChat)
         }
         Spacer(Modifier.weight(1f))
-        Surface(
-            color = c.glass, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
+        // IMP-164: pinned-message chip (the test line's "header chip"):
+        // visible only with pins; jumps to the first pinned turn.
+        if (pinnedMessageCount > 0) {
+            Surface(
+                color = c.accentSoft, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("chat/pinned-chip")
+                    .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "Pinned messages" }
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onPinnedClick() },
+            ) {
+                Row(
+                    Modifier.height(44.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(ShiinaIcons.Pin, contentDescription = "Pinned messages", tint = c.accent, modifier = Modifier.size(14.dp))
+                    Text(
+                        if (pinnedMessageCount == 1) "Pinned" else "Pinned $pinnedMessageCount",
+                        style = ShiinaType.Caption, color = c.accent, maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        // IMP-161: title pill as a glass surface — testTag/semantics/click
+        // unchanged; only the backdrop behind it gains the live blur.
+        com.example.shiina.ui.theme.GlassSurface(
+            hazeState = glassBackdrop,
+            shadowElevation = 6.dp,
+            onClick = onTitleClick,
             modifier = Modifier.testTag("chat/title")
-                .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "Shiina, usage" }
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onTitleClick() },
+                .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "Shiina, usage" },
         ) {
             Box(Modifier.height(44.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text("Shiina", style = ShiinaType.Wordmark, color = c.ink)
             }
         }
         Spacer(Modifier.weight(1f))
-        GlassBlock {
+        GlassBlock(glassBackdrop = glassBackdrop) {
             HeaderIcon(ShiinaIcons.Waveform, "Voice chat") { onVoiceHistory() }
             // Checklist #5: the two hunted-for destinations earn header
             // icons (Terminal, Tasks in this chat); the More menu keeps
@@ -1302,12 +1416,20 @@ private fun ChatHeader(
     }
 }
 
+/**
+ * IMP-161: a floating header block. With a live [glassBackdrop] it is a
+ * [com.example.shiina.ui.theme.GlassSurface] (real backdrop blur behind
+ * the translucent glass); without one it is the plain translucent glass
+ * surface exactly as before.
+ */
 @Composable
-private fun GlassBlock(content: @Composable () -> Unit) {
-    val c = LocalShiinaColors.current
-    Surface(
-        color = c.glass, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
+private fun GlassBlock(
+    glassBackdrop: dev.chrisbanes.haze.HazeState? = null,
+    content: @Composable () -> Unit,
+) {
+    com.example.shiina.ui.theme.GlassSurface(
+        hazeState = glassBackdrop,
+        shadowElevation = 6.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 2.dp)) { content() }
     }

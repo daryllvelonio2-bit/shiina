@@ -74,6 +74,77 @@ class AccessRequirementsTest {
         assertEquals(AccessState.On, requirementState(req, legacy, emptyMap()))
     }
 
+    // IMP-113: API 34+ "Select photos and videos" grants only the selected
+    // permission; the media row must not read Off (full grant missing) nor On
+    // (claims the full library). It reads Partial.
+    @Test
+    fun mediaRowSelectedPhotosOnlyReadsPartial() {
+        val req = reqById.getValue("media")
+        val selectedOnly = states(
+            "android.permission.READ_MEDIA_IMAGES" to AccessState.Off,
+            "android.permission.READ_MEDIA_VIDEO" to AccessState.Off,
+            "android.permission.READ_MEDIA_AUDIO" to AccessState.Off,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to AccessState.Partial,
+            "android.permission.READ_EXTERNAL_STORAGE" to AccessState.NotApplicable,
+        )
+        assertEquals(AccessState.Partial, requirementState(req, selectedOnly, emptyMap()))
+        // Same with the selected grant itself reported On (pre-mapping readers).
+        val selectedOn = states(
+            "android.permission.READ_MEDIA_IMAGES" to AccessState.Off,
+            "android.permission.READ_MEDIA_VIDEO" to AccessState.Off,
+            "android.permission.READ_MEDIA_AUDIO" to AccessState.Off,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to AccessState.On,
+            "android.permission.READ_EXTERNAL_STORAGE" to AccessState.NotApplicable,
+        )
+        assertEquals(AccessState.Partial, requirementState(req, selectedOn, emptyMap()))
+    }
+
+    @Test
+    fun mediaRowFullGrantStillReadsOnWhenSelectedAlsoGranted() {
+        val req = reqById.getValue("media")
+        val full = states(
+            "android.permission.READ_MEDIA_IMAGES" to AccessState.On,
+            "android.permission.READ_MEDIA_VIDEO" to AccessState.On,
+            "android.permission.READ_MEDIA_AUDIO" to AccessState.On,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to AccessState.Partial,
+            "android.permission.READ_EXTERNAL_STORAGE" to AccessState.NotApplicable,
+        )
+        assertEquals(AccessState.On, requirementState(req, full, emptyMap()))
+    }
+
+    @Test
+    fun mediaRowNothingGrantedReadsOff() {
+        val req = reqById.getValue("media")
+        val none = states(
+            "android.permission.READ_MEDIA_IMAGES" to AccessState.Off,
+            "android.permission.READ_MEDIA_VIDEO" to AccessState.Off,
+            "android.permission.READ_MEDIA_AUDIO" to AccessState.Off,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to AccessState.Off,
+            "android.permission.READ_EXTERNAL_STORAGE" to AccessState.NotApplicable,
+        )
+        assertEquals(AccessState.Off, requirementState(req, none, emptyMap()))
+    }
+
+    @Test
+    fun mediaRowPartialVisibleAndCountsReady() {
+        val req = reqById.getValue("media")
+        val selectedOnly = states(
+            "android.permission.READ_MEDIA_IMAGES" to AccessState.Off,
+            "android.permission.READ_MEDIA_VIDEO" to AccessState.Off,
+            "android.permission.READ_MEDIA_AUDIO" to AccessState.Off,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to AccessState.Partial,
+            "android.permission.READ_EXTERNAL_STORAGE" to AccessState.NotApplicable,
+        )
+        val rows = evaluateAccessRows(
+            selectedOnly + ("android.permission.RECORD_AUDIO" to AccessState.Off),
+            emptyMap(),
+        )
+        val media = rows.first { it.requirement.id == "media" }
+        assertEquals(AccessState.Partial, media.state)
+        assertEquals(1, grantedCount(listOf(media)))
+        assertEquals(1, readinessGroups(listOf(media)).single().granted)
+    }
+
     @Test
     fun fullyNotApplicableRowReportsNotApplicable() {
         val req = reqById.getValue("notifications")

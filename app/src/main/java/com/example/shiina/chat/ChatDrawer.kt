@@ -397,6 +397,10 @@ fun DrawerContent(
             // an undo restore re-creates the turns under the same id, so the
             // stale map must not leak into the restored chat).
             TurnAltStore.forget(context, id)
+            // IMP-164: drop the conversation's message pins for the same
+            // reason — an undo restore must not resurrect pins for turns
+            // that no longer exist.
+            ChatPins.forget(context, id)
             onConversationDeleted(id)
         }
         showUndo(

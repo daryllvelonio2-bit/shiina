@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.chat.AttachmentNames
@@ -107,7 +110,13 @@ fun TimeMarkLine(ms: Long) {
 }
 
 @Composable
-fun UserTurn(msg: ChatMsg, state: ChatState? = null, source: String? = null) {
+fun UserTurn(
+    msg: ChatMsg,
+    state: ChatState? = null,
+    source: String? = null,
+    // IMP-164: in-chat search query to highlight inside this bubble.
+    highlightQuery: String? = null,
+) {
     val c = LocalShiinaColors.current
     val bubble: @Composable () -> Unit = {
         Column(
@@ -119,11 +128,12 @@ fun UserTurn(msg: ChatMsg, state: ChatState? = null, source: String? = null) {
                 if (msg.text.isNotEmpty()) {
                     if (source == null) {
                         Text(
-                            msg.text, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                            userHighlighted(msg.text, highlightQuery, c.accentSoft),
+                            style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
                             color = c.ink, modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                         )
                     } else {
-                        UserBubbleText(msg.text, source)
+                        UserBubbleText(msg.text, source, highlightQuery = highlightQuery)
                     }
                 }
             }
@@ -140,10 +150,11 @@ fun UserTurn(msg: ChatMsg, state: ChatState? = null, source: String? = null) {
  * bubble is a plain text block.
  */
 @Composable
-private fun UserBubbleText(words: String, source: String) {
+private fun UserBubbleText(words: String, source: String, highlightQuery: String? = null) {
     val c = LocalShiinaColors.current
     val style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp))
     val padding = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+    val shownWords = remember(words, highlightQuery) { userHighlighted(words, highlightQuery, c.accentSoft) }
     // IMP-085: measure both texts up front with a TextMeasurer. The old
     // version wrote the last line's right edge into a remembered IntArray(1)
     // from onTextLayout — after that pass had already laid out — so the
@@ -152,7 +163,7 @@ private fun UserBubbleText(words: String, source: String) {
     val tagLayout = remember(measurer, source) { measurer.measure(source, style = ShiinaType.Micro) }
     androidx.compose.ui.layout.Layout(
         content = {
-            Text(words, style = style, color = c.ink)
+            Text(shownWords, style = style, color = c.ink)
             Text(source, style = ShiinaType.Micro, color = c.ink3, maxLines = 1)
         },
         modifier = padding,
@@ -166,7 +177,7 @@ private fun UserBubbleText(words: String, source: String) {
         // edge comes from this same-frame result, never a stale callback.
         val offerWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else text.width
         val wordsLayout = measurer.measure(
-            words, style = style,
+            shownWords, style = style,
             constraints = androidx.compose.ui.unit.Constraints(maxWidth = offerWidth.coerceAtLeast(0)),
         )
         val lastRight = if (wordsLayout.lineCount == 0) 0 else
@@ -281,8 +292,31 @@ private fun AttachmentImageTile(file: java.io.File, name: String) {
     }
 }
 
+/**
+ * IMP-164: the user-bubble twin of MarkdownText.highlighted — accent-soft
+ * spans on every case-insensitive hit; a blank query returns plain text.
+ */
+private fun userHighlighted(text: String, query: String?, fill: Color): AnnotatedString {
+    val annotated = AnnotatedString(text)
+    val ranges = ChatPins.matchRanges(text, query.orEmpty())
+    if (ranges.isEmpty()) return annotated
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(SpanStyle(background = fill), range.first, range.last + 1)
+        }
+    }
+}
+
 @Composable
-fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: ChatState? = null, onOpenRunDetail: (String) -> Unit = {}) {
+fun AssistantTurn(
+    msg: ChatMsg,
+    onUndoMemory: (NoteLine) -> Unit = {},
+    state: ChatState? = null,
+    onOpenRunDetail: (String) -> Unit = {},
+    // IMP-164: in-chat search query to highlight inside this reply.
+    highlightQuery: String? = null,
+) {
     val c = LocalShiinaColors.current
     // IMP-051: a failed turn reads as an error — red wash + border — with a
     // Retry chip that re-asks via the existing regenerate path. Restored
@@ -312,7 +346,7 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
                     // P72: assistant bubbles render Markdown; P70 splits a
                     // pre-sources-era "evidence:" tail into the evidence capsule.
                     val (main, _) = splitEvidence(msg.text)
-                    MarkdownText(main, color = if (isError) c.bad else null)
+                    MarkdownText(main, color = if (isError) c.bad else null, highlightQuery = highlightQuery)
                 }
             }
             if (canRetry && state != null) {
@@ -377,7 +411,7 @@ fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
             "‹", style = ShiinaType.Body, color = c.ink3,
             modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
                 state.switchAlternative(origin, AltBranches.nextPosition(position, total, forward = false))
-            }.padding(horizontal = 10.dp, vertical = 6.dp),
+            }.semantics { stateDescription = "Previous alternative" }.padding(horizontal = 10.dp, vertical = 6.dp),
         )
         Text(
             AltBranches.label(position, total), style = ShiinaType.Caption, color = c.ink2,
@@ -387,7 +421,7 @@ fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
             "›", style = ShiinaType.Body, color = c.ink3,
             modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
                 state.switchAlternative(origin, AltBranches.nextPosition(position, total, forward = true))
-            }.padding(horizontal = 10.dp, vertical = 6.dp),
+            }.semantics { stateDescription = "Next alternative" }.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }
 }

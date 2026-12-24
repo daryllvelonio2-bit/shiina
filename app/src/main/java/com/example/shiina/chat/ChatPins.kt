@@ -41,6 +41,11 @@ object ChatPins {
     fun isPinned(context: Context, conversationId: String, messageId: String): Boolean =
         messageId in load(context, conversationId)
 
+    /** IMP-164: drops a deleted conversation's pins so they never outlive it. */
+    fun forget(context: Context, conversationId: String) {
+        prefs(context).edit().remove(key(conversationId)).apply()
+    }
+
     /**
      * IMP-164 pure search helpers (no Android types beyond the inputs):
      * which visible turns match [query] (pinned turns stay visible), the
@@ -104,6 +109,27 @@ object ChatPins {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         return texts.mapIndexedNotNull { i, text -> if (text.lowercase().contains(q)) i else null }
+    }
+
+    /**
+     * IMP-164: character ranges of [query] inside [text] (case-insensitive,
+     * non-overlapping, left to right) — the spans the UI highlights with
+     * the search accent. Blank query or no hit yields an empty list. Pure.
+     */
+    fun matchRanges(text: String, query: String): List<IntRange> {
+        val q = query.trim()
+        if (q.isEmpty() || text.isEmpty()) return emptyList()
+        val haystack = text.lowercase()
+        val needle = q.lowercase()
+        val out = mutableListOf<IntRange>()
+        var at = 0
+        while (true) {
+            val hit = haystack.indexOf(needle, at)
+            if (hit < 0) break
+            out += hit..(hit + needle.length - 1)
+            at = hit + needle.length
+        }
+        return out
     }
 
     /** Indices visible under [query]: matches plus pinned indices (by position), ascending. Blank query shows all. Pure. */

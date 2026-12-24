@@ -18,6 +18,18 @@ import org.json.JSONObject
  * confirmation asks stay manual. Applying a profile never rewrites a
  * provider, key, endpoint or group binding: it writes only the role
  * picks, the per-role efforts and (when set) the persona, in one pass.
+ *
+ * Apply semantics: the bundled picks replace the current ones, and the
+ * per-role efforts are replaced in full ([effortWrites]): a role the
+ * preset leaves unspecified is cleared (so e.g. Deep's xhigh does not
+ * leak into a later Coding switch), a role named with a null effort is
+ * cleared, and a role named with a level gets that level. Blank
+ * main/vision picks keep those roles untouched; a null/blank light or
+ * decision pick clears that role; a null persona leaves the persona
+ * untouched. A profile with no model picks at all leaves every role
+ * alone (only efforts/persona move). Group bindings are cleared for
+ * roles whose model pick changes, so a preset never fights a bound
+ * group (same rule as RoleChoices).
  */
 data class ModelProfile(
     val name: String,
@@ -141,6 +153,37 @@ object ModelProfiles {
     /** Static shipped names (empty picks); kept for callers that only need the names. */
     val BUILTIN_NAMES = listOf("Coding", "Fast", "Deep", "Privacy")
 
+    /**
+     * The full per-role effort writes applying [profile] performs: every
+     * [ModelRole] present once — the preset's level when it names the
+     * role, null (clear) otherwise — so no effort from a previously
+     * applied preset leaks into this one. An unknown/blank level a
+     * profile somehow carries (hand-built; JSON drops them) also
+     * clears — the writes are exactly what apply persists.
+     * Pure: unit-tested directly.
+     */
+    internal fun effortWrites(profile: ModelProfile): Map<ModelRole, String?> =
+        ModelRole.entries.associateWith { role ->
+            profile.efforts[role]?.takeIf { it in EFFORTS_OK }
+        }
+
+    /**
+     * The next free "Profile N" name among [existing] user profiles:
+     * one past the largest "Profile N" in use, so deleting a middle
+     * profile never reuses (and silently overwrites) an existing name.
+     * Pure: unit-tested directly.
+     */
+    internal fun nextProfileName(existing: List<ModelProfile>): String {
+        val used = existing.mapNotNull { profile ->
+            profile.name.removePrefix("Profile ").toIntOrNull()
+                ?.takeIf { profile.name == "Profile $it" }
+        }
+        return "Profile ${(used.maxOrNull() ?: 0) + 1}"
+    }
+
+    /** Persona `SettingsPrefs` falls back to when none is chosen. */
+    private const val DEFAULT_PERSONA = "Default"
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -168,17 +211,33 @@ object ModelProfiles {
         prefs(context).edit().remove(KEY_ACTIVE_PREFIX + "name").apply()
     }
 
-    /** True when [profile]'s picks equal the current role picks (efforts compared per role). */
+    /**
+     * True when [profile] fully matches the current picks: every role
+     * pick (with a blank profile pick meaning that role is unset, so a
+     * no-models-saved built-in is not "active" against a configured
+     * main and a blank light/decision pick needs that role unset), the
+     * persona (when the preset names one; a blank profile persona means
+     * the default persona), and every role's stored effort after
+     * replacement semantics ([effortWrites]; the global-effort fallback
+     * is not part of a preset, see [ThinkingChoice.storedEffortFor]).
+     */
     fun isActive(context: Context, profile: ModelProfile): Boolean {
         val snapshot = SettingsPrefs.load(context)
-        if (profile.mainModel?.takeIf { it.isNotBlank() } != ProviderStore.loadMainModel(context)) return false
+        if (profile.mainModel?.takeIf { it.isNotBlank() } !=
+            ProviderStore.loadMainModel(context)?.takeIf { it.isNotBlank() }
+        ) return false
         val vision = profile.visionModel?.takeIf { it.isNotBlank() }
         val currentVision = snapshot.visionChoice.takeIf { it.isNotBlank() }
         if (vision != null && vision != currentVision) return false
         if (profile.lightModel?.takeIf { it.isNotBlank() } != snapshot.lightModel) return false
         if (profile.decisionModel?.takeIf { it.isNotBlank() } != snapshot.decisionModel) return false
-        return profile.efforts.all { (role, effort) ->
-            com.example.shiina.chat.ThinkingChoice.effortFor(context, role) == effort
+        val persona = profile.personaName?.takeIf { it.isNotBlank() }
+        // Blank persona means the default persona, matching captureCurrent
+        // (which records only a non-blank persona) — a preset captured on
+        // the default persona is still active against a default snapshot.
+        if ((persona ?: DEFAULT_PERSONA) != snapshot.personaName) return false
+        return effortWrites(profile).all { (role, effort) ->
+            com.example.shiina.chat.ThinkingChoice.storedEffortFor(context, role) == effort
         }
     }
 
@@ -294,11 +353,13 @@ object ModelProfiles {
      * Apply [profile] atomically: main (ProviderStore), vision, light,
      * decision and persona (one SettingsPrefs save) and per-role efforts
      * land together before this returns, so a 1-tap switch in the model
-     * sheet never leaves a half-applied preset. Blank role picks keep
-     * the role untouched (a user profile may name only some roles);
-     * a null/blank light or decision pick clears that role, and a null
-     * persona leaves the persona untouched. A profile with no model
-     * picks at all leaves every role alone (only efforts/persona move).
+     * sheet never leaves a half-applied preset. Blank main/vision picks
+     * keep those roles untouched (a user profile may name only some
+     * roles); a null/blank light or decision pick clears that role; a
+     * null persona leaves the persona untouched; and efforts are
+     * replaced in full ([effortWrites]: roles the preset does not name
+     * are cleared). A profile with no model picks at all leaves every
+     * role alone (only efforts/persona move).
      *
      * Group bindings are cleared for roles whose model pick changes, so
      * a preset never fights a bound group (same rule as RoleChoices).
@@ -317,9 +378,7 @@ object ModelProfiles {
         persona?.let { p -> edits += { it.copy(personaName = p) } }
         if (main != null) edits += { it.copy(mainGroup = null) }
         SettingsPrefs.updateMany(context, edits)
-        profile.efforts.forEach { (role, effort) ->
-            com.example.shiina.chat.ThinkingChoice.setEffortFor(context, role, effort)
-        }
+        com.example.shiina.chat.ThinkingChoice.setEffortsFor(context, effortWrites(profile))
         prefs(context).edit().putString(KEY_ACTIVE_PREFIX + "name", profile.name).apply()
     }
 }

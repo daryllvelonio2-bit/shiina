@@ -110,7 +110,15 @@ private fun MarkdownLinkText(
 }
 
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = null) {
+fun MarkdownText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    // IMP-164: when set, every case-insensitive occurrence of this query in
+    // the rendered text gets the accent-soft highlight span (the in-chat
+    // search's "highlights" — the row wash alone was not enough).
+    highlightQuery: String? = null,
+) {
     val c = LocalShiinaColors.current
     val base = color ?: c.body
     val context = LocalContext.current
@@ -319,6 +327,38 @@ private fun inlineAnnotated(text: String, base: Color, linkColor: Color): Annota
     // IMP-046: code fill rides along so inline code stays themed in dark mode.
     val codeFill = LocalShiinaColors.current.fill
     return remember(text, base, linkColor, codeFill) { buildAnnotated(text, base, linkColor, codeFill) }
+}
+
+/**
+ * IMP-164: overlays the in-chat search highlight (accent-soft background)
+ * on every case-insensitive occurrence of [query] in [annotated]'s rendered
+ * text. A blank query returns the input untouched, so the no-search path
+ * keeps the exact spans it had before.
+ */
+private fun highlighted(annotated: AnnotatedString, query: String?, fill: Color): AnnotatedString {
+    val ranges = ChatPins.matchRanges(annotated.text, query.orEmpty())
+    if (ranges.isEmpty()) return annotated
+    return buildAnnotatedString {
+        append(annotated.text)
+        for (range in ranges) {
+            addStyle(SpanStyle(background = fill), range.first, range.last + 1)
+        }
+        for (annotation in annotated.stringAnnotations) {
+            addStringAnnotation(annotation.tag, annotation.item, annotation.start, annotation.end)
+        }
+    }
+}
+
+/** IMP-164: plain-text twin of [highlighted] for fenced code blocks. */
+private fun highlightedText(text: String, query: String?, fill: Color): AnnotatedString {
+    val ranges = ChatPins.matchRanges(text, query.orEmpty())
+    if (ranges.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(SpanStyle(background = fill), range.first, range.last + 1)
+        }
+    }
 }
 
 private fun buildAnnotated(text: String, base: Color, linkColor: Color, codeFill: Color): AnnotatedString {

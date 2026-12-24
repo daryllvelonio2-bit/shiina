@@ -184,6 +184,34 @@ fun wizardReadyCount(permissionRows: List<AccessRowState>, health: List<HealthRo
     return granted to (permissionRows.size + health.size)
 }
 
+/** What still works without a transport/health grant. Pure. */
+fun withoutHealthText(healthId: String): String = when (healthId) {
+    "storage" -> "Without free storage, Shiina cannot save downloads, backups or voice packs; chat still works in memory."
+    "shizuku" -> "Without Shizuku or wireless ADB, chat still works; Shiina answers from what you type instead of controlling the phone."
+    "network" -> "Without a network connection, local chat and saved content still work; model replies, calls and channel sync wait for a connection."
+    "provider" -> "Without a saved provider and main model, Shiina has no model to answer with; add one in Models to start chatting."
+    else -> "Without this, Shiina still runs — this check just stays unready."
+}
+
+/**
+ * One Fix-next step: either a missing permission ([permission] != null) or a
+ * missing transport/health row ([health] != null). Permission steps come
+ * first (dashboard order), then health steps in wizard order, so the wizard
+ * walks phones with Accessibility/Exact Alarms off through every missing
+ * grant before transport — and still names a health fix when no permission
+ * is missing. Pure.
+ */
+data class WizardFixStep(val permission: AccessRowState?, val health: HealthRowSnapshot?) {
+    val title: String get() = permission?.requirement?.title ?: health?.title ?: ""
+    val detail: String get() = permission?.let { whatWorksWithout(it.requirement) }
+        ?: health?.let { withoutHealthText(it.id) } ?: ""
+}
+
+/** All Fix-next steps for the wizard: missing permissions, then missing health rows. Pure. */
+fun wizardFixSteps(permissionRows: List<AccessRowState>, health: List<HealthRowSnapshot>): List<WizardFixStep> =
+    fixNextRows(permissionRows).map { WizardFixStep(permission = it, health = null) } +
+        health.filter { !it.ready }.map { WizardFixStep(permission = null, health = it) }
+
 // --- the wizard screen --------------------------------------------------------
 
 /**
@@ -261,7 +289,10 @@ fun ReadinessWizardRoot(
     val (granted, total) = wizardReadyCount(permissionRows, health)
     val percent = wizardPercent(permissionRows, health)
     val groups = readinessGroups(permissionRows)
-    val missing = fixNextRows(permissionRows)
+    // IMP-163: the Fix-next walk covers permissions AND transport/health —
+    // a device with only the provider/network missing must still get a
+    // one-tap fix, not a silent "everything ready" score.
+    val fixSteps = wizardFixSteps(permissionRows, health)
 
     fun openHealthRow(id: String) {
         when (id) {
@@ -271,6 +302,11 @@ fun ReadinessWizardRoot(
             "provider" -> onOpenModels()
             else -> Unit
         }
+    }
+
+    fun openFixStep(step: WizardFixStep) {
+        step.permission?.let { openPermissionRow(it) }
+            ?: step.health?.let { openHealthRow(it.id) }
     }
 
     PlainPage(title = "Readiness", onBack = onBack) {
@@ -283,11 +319,15 @@ fun ReadinessWizardRoot(
                 "Come back and the row ticks itself. Everything here is read live on this device.",
             style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = 4.dp),
         )
-        if (missing.isNotEmpty()) {
+        fixSteps.firstOrNull()?.let { step ->
             ShiinaButton(
-                text = "Fix next: ${missing.first().requirement.title}",
-                onClick = { openPermissionRow(missing.first()) },
+                text = "Fix next: ${step.title}",
+                onClick = { openFixStep(step) },
                 large = false,
+            )
+            Text(
+                step.detail,
+                style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = 4.dp),
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -295,12 +335,17 @@ fun ReadinessWizardRoot(
             GroupLabel("${group.capability.label} · ${group.granted} of ${group.total} ready")
             GroupCard {
                 group.rows.forEachIndexed { idx, row ->
-                    val on = row.state == AccessState.On
+                    // IMP-113: Partial (selected-photos-only media) shows "Partial", not "Off".
+                    val (value, tone) = when (row.state) {
+                        AccessState.On -> "On" to ValueTone.Ok
+                        AccessState.Partial -> "Partial" to ValueTone.Ok
+                        else -> "Off" to ValueTone.Warn
+                    }
                     ListRow(
                         title = row.requirement.title,
                         subtitle = row.requirement.subtitle,
-                        value = if (on) "On" else "Off",
-                        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+                        value = value,
+                        valueTone = tone,
                         first = idx == 0,
                     ) { openPermissionRow(row) }
                 }

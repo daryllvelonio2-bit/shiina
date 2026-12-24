@@ -33,7 +33,7 @@ enum class AccessSettingsAction {
     AppDetails,
 }
 
-enum class AccessState { On, Off, NotApplicable, NotDeclared }
+enum class AccessState { On, Partial, Off, NotApplicable, NotDeclared }
 
 data class AccessRequirement(
     val id: String,
@@ -195,6 +195,14 @@ data class AccessRowState(val requirement: AccessRequirement, val state: AccessS
  * on (partially granted groups read Off). When no backing permission is
  * applicable, the row reports why: NotApplicable if any backing permission
  * reported so, else NotDeclared. Pure.
+ *
+ * IMP-113 (media row only): on API 34+ the "Select photos and videos" grant
+ * is [AccessState.Partial] — the user granted media access, but not the
+ * full library. Full library (the READ_MEDIA_* trio, or legacy storage
+ * below API 33) still reads On; selected-photos-only reads Partial; the
+ * group logic itself stays pure, so callers map the selected-only grant to
+ * Partial here. Partial keeps the row visible (see [evaluateAccessRows])
+ * and the row tap still re-asks/opens settings like Off.
  */
 fun requirementState(
     requirement: AccessRequirement,
@@ -206,10 +214,30 @@ fun requirementState(
     }
     val applicable = requirement.permissions
         .map { permissionStates[it] ?: AccessState.NotDeclared }
-        .filter { it == AccessState.On || it == AccessState.Off }
+        .filter { it == AccessState.On || it == AccessState.Off || it == AccessState.Partial }
     if (applicable.isEmpty()) {
         val states = requirement.permissions.map { permissionStates[it] }
         return if (AccessState.NotApplicable in states) AccessState.NotApplicable else AccessState.NotDeclared
+    }
+    if (requirement.id == "media") {
+        val images = permissionStates[P + "READ_MEDIA_IMAGES"]
+        val video = permissionStates[P + "READ_MEDIA_VIDEO"]
+        val audio = permissionStates[P + "READ_MEDIA_AUDIO"]
+        val selected = permissionStates[P + "READ_MEDIA_VISUAL_USER_SELECTED"]
+        val legacy = permissionStates[P + "READ_EXTERNAL_STORAGE"]
+        // Legacy below API 33: trio are NotApplicable there, storage is the grant.
+        if (legacy == AccessState.On) return AccessState.On
+        val trioApplicable = listOf(images, video, audio).any { it == AccessState.On || it == AccessState.Off }
+        if (!trioApplicable && selected != AccessState.On && selected != AccessState.Partial) {
+            return AccessState.Off
+        }
+        // All three full media permissions granted -> full access.
+        if (listOf(images, video, audio).all { it == AccessState.On }) return AccessState.On
+        // Any full grant, or the selected-photos grant alone, is partial access.
+        if (listOf(images, video, audio, selected).any { it == AccessState.On || it == AccessState.Partial }) {
+            return AccessState.Partial
+        }
+        return AccessState.Off
     }
     return if (applicable.all { it == AccessState.On }) AccessState.On else AccessState.Off
 }
@@ -221,17 +249,18 @@ fun evaluateAccessRows(
     requirements: List<AccessRequirement> = ACCESS_REQUIREMENTS,
 ): List<AccessRowState> = requirements.map { req ->
     AccessRowState(req, requirementState(req, permissionStates, deviceStates))
-}.filter { it.state == AccessState.On || it.state == AccessState.Off }
+}.filter { it.state == AccessState.On || it.state == AccessState.Partial || it.state == AccessState.Off }
 
-/** "X of Y ready" over the visible rows. Pure. */
-fun grantedCount(rows: List<AccessRowState>): Int = rows.count { it.state == AccessState.On }
+/** "X of Y ready" over the visible rows. Pure. Partial (IMP-113) counts ready: media access exists, just selected-only. */
+fun grantedCount(rows: List<AccessRowState>): Int = rows.count { it.state == AccessState.On || it.state == AccessState.Partial }
 
-/** True when every visible Essential row is On. Pure. */
+/** True when every visible Essential row is On. Pure. Partial (IMP-113) counts ready. */
 fun allEssentialGranted(rows: List<AccessRowState>): Boolean =
-    rows.filter { it.requirement.group == AccessGroup.Essential }.all { it.state == AccessState.On }
+    rows.filter { it.requirement.group == AccessGroup.Essential }
+        .all { it.state == AccessState.On || it.state == AccessState.Partial }
 
 fun essentialGrantedCount(rows: List<AccessRowState>): Int =
-    rows.count { it.requirement.group == AccessGroup.Essential && it.state == AccessState.On }
+    rows.count { it.requirement.group == AccessGroup.Essential && (it.state == AccessState.On || it.state == AccessState.Partial) }
 
 fun essentialTotal(rows: List<AccessRowState>): Int =
     rows.count { it.requirement.group == AccessGroup.Essential }
@@ -276,9 +305,11 @@ fun withoutCapabilityText(capability: ReadinessCapability): String = when (capab
 
 /** One capability's rows plus its ready count. Pure. */
 data class ReadinessGroup(val capability: ReadinessCapability, val rows: List<AccessRowState>) {
-    val granted: Int get() = rows.count { it.state == AccessState.On }
+    val granted: Int get() = rows.count { it.state == AccessState.On || it.state == AccessState.Partial }
     val total: Int get() = rows.size
-    val missing: List<AccessRowState> get() = rows.filter { it.state != AccessState.On }
+    // Partial (IMP-113 selected-photos media) counts ready above, so it is
+    // not a Fix-next step either — only genuinely Off rows are missing.
+    val missing: List<AccessRowState> get() = rows.filter { it.state == AccessState.Off }
 }
 
 /** Rows grouped by capability, in dashboard order; empty groups omitted. Pure. */

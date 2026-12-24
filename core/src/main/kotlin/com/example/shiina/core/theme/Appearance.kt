@@ -176,4 +176,52 @@ object Appearance {
 
     /** Clamp a gradient-angle slider (degrees) into range. */
     fun clampGradientAngle(degrees: Float): Float = degrees.coerceIn(0f, 360f)
+
+    // IMP-161 glass backdrop: the floating chat header/composer blur sits on
+    // top of the list (and the studio background). Haze handles the API 31+
+    // RenderEffect path and its own scrim fallback below that; the pure rule
+    // here decides *whether* to ask for the effect at all and how strong it
+    // may get, so the studio blur slider, the custom-background presence and
+    // the platform gate stay testable on the JVM.
+
+    /** Lower bound for a backdrop blur that still reads as glass, in dp. */
+    const val GLASS_MIN_BLUR_DP: Float = 8f
+
+    /** Upper bound for the glass backdrop blur, in dp (studio slider parity). */
+    const val GLASS_MAX_BLUR_DP: Float = 24f
+
+    /** Default backdrop blur for glass surfaces when no background blur is set. */
+    const val GLASS_DEFAULT_BLUR_DP: Float = 16f
+
+    /**
+     * Effective glass blur radius (dp) for a floating glass surface.
+     *
+     * Returns 0 (no haze effect; the caller keeps the plain translucent
+     * glass colour) when the platform cannot blur ([apiSupportsBlur]
+     * false — the API 31+ RenderEffect gate), when there is no custom
+     * background to blur behind ([hasCustomBackground] false), or when the
+     * studio background blur is explicitly 0 *and* no default glass blur is
+     * wanted ([defaultWhenZero] false). Otherwise the studio blur wins,
+     * floored at [GLASS_MIN_BLUR_DP] so a tiny slider value still reads as
+     * glass, and capped at [GLASS_MAX_BLUR_DP].
+     */
+    fun glassBlurDp(
+        backgroundBlurDp: Float,
+        apiSupportsBlur: Boolean,
+        hasCustomBackground: Boolean,
+        defaultWhenZero: Boolean = true,
+    ): Float {
+        if (!apiSupportsBlur || !hasCustomBackground) return 0f
+        val studio = clampBlurDp(backgroundBlurDp)
+        val wanted = if (studio > 0f) studio else if (defaultWhenZero) GLASS_DEFAULT_BLUR_DP else return 0f
+        return wanted.coerceIn(GLASS_MIN_BLUR_DP, GLASS_MAX_BLUR_DP)
+    }
+
+    /** True when [glassBlurDp] would produce a live backdrop blur. */
+    fun glassBlurEnabled(
+        backgroundBlurDp: Float,
+        apiSupportsBlur: Boolean,
+        hasCustomBackground: Boolean,
+        defaultWhenZero: Boolean = true,
+    ): Boolean = glassBlurDp(backgroundBlurDp, apiSupportsBlur, hasCustomBackground, defaultWhenZero) > 0f
 }

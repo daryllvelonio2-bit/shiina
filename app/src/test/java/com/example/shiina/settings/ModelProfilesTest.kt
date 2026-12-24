@@ -124,4 +124,71 @@ class ModelProfilesTest {
         assertEquals(1, parsed.size)
         assertEquals(mapOf(ModelRole.Light to "low"), parsed[0].efforts)
     }
+
+    @Test
+    fun effortWritesReplaceEveryRoleAndClearUnspecified() {
+        // Replacement semantics: a role the preset does not name is
+        // cleared, so a previously applied preset's effort never leaks.
+        val coding = ModelProfile(name = "Coding", efforts = mapOf(ModelRole.Main to "high"))
+        assertEquals(
+            mapOf<ModelRole, String?>(
+                ModelRole.Main to "high",
+                ModelRole.Vision to null,
+                ModelRole.Light to null,
+            ),
+            ModelProfiles.effortWrites(coding),
+        )
+        // A role named with a null effort clears; a named level lands.
+        val fast = ModelProfile(
+            name = "Fast",
+            efforts = mapOf(ModelRole.Main to "low", ModelRole.Light to null),
+        )
+        assertEquals("low", ModelProfiles.effortWrites(fast)[ModelRole.Main])
+        assertNull(ModelProfiles.effortWrites(fast)[ModelRole.Light])
+        // No efforts at all clears every role.
+        assertEquals(
+            ModelRole.entries.associateWith { null },
+            ModelProfiles.effortWrites(ModelProfile(name = "Bare")),
+        )
+    }
+
+    @Test
+    fun effortWritesNormalizeUnknownLevelsToClears() {
+        // Hand-built profiles can carry a level apply would never persist;
+        // the writes normalize it to a clear so isActive/apply agree.
+        val weird = ModelProfile(
+            name = "Weird",
+            efforts = mapOf(ModelRole.Main to "bogus", ModelRole.Light to "  "),
+        )
+        assertEquals(ModelRole.entries.associateWith { null }, ModelProfiles.effortWrites(weird))
+    }
+
+    @Test
+    fun nextProfileNameSkipsGapsAndIgnoresNonNumericNames() {
+        assertEquals("Profile 1", ModelProfiles.nextProfileName(emptyList()))
+        assertEquals(
+            "Profile 1",
+            ModelProfiles.nextProfileName(listOf(ModelProfile(name = "Coding", builtin = true))),
+        )
+        // Deleting Profile 2 must not reuse it while Profile 3 exists.
+        assertEquals(
+            "Profile 4",
+            ModelProfiles.nextProfileName(
+                listOf(ModelProfile(name = "Profile 1"), ModelProfile(name = "Profile 3")),
+            ),
+        )
+        assertEquals(
+            "Profile 2",
+            ModelProfiles.nextProfileName(listOf(ModelProfile(name = "Profile 1"))),
+        )
+        // Look-alike names do not count.
+        assertEquals(
+            "Profile 1",
+            ModelProfiles.nextProfileName(listOf(ModelProfile(name = "Profile 01"))),
+        )
+        assertEquals(
+            "Profile 1",
+            ModelProfiles.nextProfileName(listOf(ModelProfile(name = "profile 9"))),
+        )
+    }
 }
