@@ -111,7 +111,7 @@ fun ChannelSetupRoot(onBack: () -> Unit, channelId: String? = null) {
 
     PlainPage(title = "Messaging channels", onBack = onBack) {
         GroupLabel("Channels")
-        GroupCard(note = "Status comes from what is saved on this phone, the last test result, and the live gateway state below. The connect toggle starts/stops that channel's gateway (long-poll / socket / ilink) via its keep-alive service; owner messages then run as full tasks here, replies come back to the same chat, and a bare “1” approves a pending call/reset confirmation.") {
+        GroupCard {
             com.example.shiina.settings.SettingsPrefs.channels(context).forEachIndexed { i, known ->
                 val config = configs.firstOrNull { it.id == known.id }
                 val gatewayRuntime = remember(known.id) { ShiinaChannels.runtimeFor(context, known.id) }
@@ -135,13 +135,6 @@ fun ChannelSetupRoot(onBack: () -> Unit, channelId: String? = null) {
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Settings › channels mirrors this list (SettingsPrefs.channels): the same four ids, and its connected/account rows are derived from the saved editor state — a token being stored is never shown as a live connection.",
-            style = ShiinaType.Caption,
-            color = LocalShiinaColors.current.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
     }
 }
 

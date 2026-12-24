@@ -192,12 +192,7 @@ fun TeachRoot(
                     style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)),
                     color = colors.ink,
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Do it once and Shiina watches and learns, so next time you can hand it over",
-                    style = ShiinaType.Caption, color = colors.ink3, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                )
+
             }
             Spacer(Modifier.height(16.dp))
             GroupCard {
@@ -205,12 +200,6 @@ fun TeachRoot(
                 TeachStepRow(2, "Do it once as usual", "A \"Learning\" bar stays at the top; pause or end any time")
                 TeachStepRow(3, "Accept it", "Shiina shows the skill it made; it is only used after you accept")
             }
-            Text(
-                "Worth teaching: your own way of doing things, entries buried deep in an app, " +
-                    "and tasks that take several taps every time",
-                style = ShiinaType.Caption, color = colors.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
             TeachCaptureSection(
                 store = store,
                 capture = effectiveCapture,
@@ -230,7 +219,7 @@ fun TeachRoot(
                 ListRow(
                     title = "Write it down instead",
                     subtitle = if (showManual) "Manual authoring open — title, instructions, example steps."
-                    else "Type the skill yourself instead of demonstrating it.",
+                    else null,
                     first = true,
                     chevron = true,
                 ) { showManual = !showManual }
