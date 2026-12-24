@@ -180,7 +180,7 @@ fun BrowserSurface(
                     },
                 )
             }
-            // P128 login banner: this host has a saved login for the user.
+            // IMP-116 login banner: gated inside LoginBanner on a password field.
             LoginBanner(
                 tab = tab,
                 store = store,
@@ -199,7 +199,10 @@ fun BrowserSurface(
                 var promptText by remember(pageDialog) { mutableStateOf(pageDialog.defaultText.orEmpty()) }
                 AlertDialog(
                     onDismissRequest = {
-                        tab.pendingDialog = null
+                        // IMP-114: answer via the callback (which completes
+                        // the JsResult exactly once and clears pendingDialog
+                        // itself); clearing pendingDialog first would let a
+                        // second answer slip through.
                         pageDialog.callback(false, null)
                     },
                     title = { Text(pageDialog.kind) },
@@ -219,13 +222,14 @@ fun BrowserSurface(
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            tab.pendingDialog = null
-                            pageDialog.callback(true, promptText.ifBlank { null })
+                            // IMP-114: promptText verbatim - an accepted
+                            // empty prompt must answer "" (prompt() returns
+                            // ""), not fall back to the field's old default.
+                            pageDialog.callback(true, promptText)
                         }) { Text("OK") }
                     },
                     dismissButton = {
                         TextButton(onClick = {
-                            tab.pendingDialog = null
                             pageDialog.callback(false, null)
                         }) { Text("Cancel") }
                     },
@@ -383,7 +387,13 @@ private fun BrowserTabStrip(store: BrowserStore) {
                 )
                 if (tabs.size > 1) {
                     IconButton(
-                        onClick = { store.closeTab(tab.id) },
+                        onClick = {
+                            // IMP-114: cancel any open JS dialog first so its
+                            // JsResult completes (cancel) instead of hanging
+                            // the page being torn down.
+                            tab.pendingDialog?.callback(false, null)
+                            store.closeTab(tab.id)
+                        },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -671,11 +681,12 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
 }
 
 // ----------------------------------------------------------------------
-// P128 login banner: shown when this host has a saved login (the
-// persistent-session login from P132) and the page does not look
-// signed-in. Dismissal is per host for this composition; "Sign in"
-// scrolls the page to its login form when one is found, else opens
-// the site's own sign-in path the page is already on.
+// IMP-116 login banner: shown only when the page actually shows a
+// password field and the host has no session cookies (no saved-login
+// store exists in this repo; cookie presence is the only host signal).
+// Dismissal is per host for this composition; "Sign in" scrolls the
+// page to its login form via the evaluateJavascript callback, else
+// falls back to reloading the current url.
 
 @Composable
 private fun LoginBanner(
@@ -694,14 +705,23 @@ private fun LoginBanner(
     var checking by remember(tab.id, host) { mutableStateOf(false) }
 
     LaunchedEffect(tab.id, host, url) {
-        if (host.isBlank() || signedIn != null) return@LaunchedEffect
+        if (host.isBlank()) return@LaunchedEffect
+        // IMP-116: re-check on every url, same-host navigation included —
+        // the old signedIn latch kept the first page's verdict forever.
         checking = true
+        hasPasswordField = false
+        signedIn = null
         val looksSignedIn = withContext(kotlinx.coroutines.Dispatchers.IO) { browserLooksSignedIn(context, url) }
         val wv = tab.webView
-        val field = if (wv != null) kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+        if (wv == null) {
+            // No WebView yet: no password-field signal, banner stays hidden.
+            checking = false
+            return@LaunchedEffect
+        }
+        val field = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
             cont.invokeOnCancellation { }
-            pageHasPasswordField(wv) { cont.resume(it) }
-        } else false
+            pageHasPasswordField(wv) { if (cont.isActive) cont.resume(it) }
+        }
         hasPasswordField = field
         // IMP-116: without a sign-in form there is nothing to nag about —
         // treat cookie-less pages with no password field as signed-in for
@@ -718,8 +738,7 @@ private fun LoginBanner(
     ) {
         Text(
             when {
-                checking -> "Checking sign-in for $host…"
-                signedIn == null -> "Saved login found for $host"
+                checking || signedIn == null -> "Checking sign-in for $host…"
                 else -> "You may not be signed in on $host"
             },
             style = ShiinaType.Caption, color = colors.ink,
@@ -730,10 +749,9 @@ private fun LoginBanner(
             modifier = Modifier.clickable {
                 val wv = tab.webView
                 if (wv != null) {
-                    wv.evaluateJavascript(
-                        "(function(){var el=document.querySelector('input[type=password]');if(el)el.scrollIntoView({block:'center'});})()",
-                        null,
-                    )
+                    // IMP-116: fall back to reload only from the async JS
+                    // callback (false = no password field any more).
+                    scrollPageToLogin(wv) { scrolled -> if (!scrolled) onOpenUrl(url) }
                 } else {
                     onOpenUrl(url)
                 }
@@ -755,11 +773,11 @@ internal fun browserHostOf(url: String): String =
     runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
 
 /**
- * True only when this host has evidence of a saved login worth nagging
- * about (IMP-116): login cookies present AND the page actually shows a
- * sign-in form is handled by the caller via [pageHasPasswordField];
- * cookie presence alone never claims a session, and its absence alone
- * never raises the banner on every cookie-less site.
+ * True when the host already has session cookies (IMP-116): any cookie
+ * for [url] counts as looking signed-in. There is no saved-login host
+ * store in this repo, so this cookie check is the only host signal;
+ * its absence alone never raises the banner — the caller also requires
+ * [pageHasPasswordField] to see a real sign-in form first.
  */
 internal fun browserLooksSignedIn(context: android.content.Context, url: String): Boolean {
     val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
@@ -778,5 +796,17 @@ internal fun pageHasPasswordField(
     ) { result -> onResult(result?.trim('"') == "1") }
 }
 
-/** Best-effort scroll is inline at the call site (async evaluateJavascript);
- *  the old synchronous helper always returned false before its callback. */
+/** IMP-116: scrolls the page to its first password field and invokes
+ *  [onResult] from the evaluateJavascript callback (true iff a field was
+ *  found and scrolled to) — never synchronously, unlike the old helper
+ *  that returned false before its callback ran. Callers fall back to
+ *  reloading only when [onResult] reports false. */
+internal fun scrollPageToLogin(
+    webView: android.webkit.WebView,
+    onResult: (Boolean) -> Unit,
+) {
+    webView.evaluateJavascript(
+        "(function(){var el=document.querySelector('input[type=password]');if(!el)return '0';" +
+            "el.scrollIntoView({block:'center'});return '1';})()",
+    ) { result -> onResult(result?.trim('"') == "1") }
+}

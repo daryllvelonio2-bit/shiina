@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.core.content.FileProvider
+import com.example.shiina.files.ShareFileExporter
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 /**
@@ -48,74 +50,34 @@ object DownloadLocations {
     fun publicDownloadDirLabel(context: Context): String =
         "Download/Shiina: ${publicDownloadDir(context).absolutePath}"
 
-    /** Copies [src] into `Download/Shiina`. API 29+ goes through MediaStore
-     *  (direct File writes to the public dir fail under scoped storage and
-     *  the old code swallowed the failure silently); older releases keep
-     *  the direct copy. Returns the public file, or null when refused.
+    /** Copies [src] into `Download/Shiina` by delegating to
+     *  [ShareFileExporter.exportToDownloads] (`MediaStore.Downloads`,
+     *  same `Download/Shiina/` collection the Downloads sheet uses).
+     *  The old hand-rolled MediaStore copy returned the raw public [File]
+     *  for `src.name`, which is wrong or null under scoped storage when
+     *  MediaStore de-duplicates the name (and invisible to other apps);
+     *  the delegation returns [File] only when the export really landed
+     *  in `Download/Shiina`, otherwise null. Returns null on refusal,
+     *  never throws, and never claims success for a file that is not
+     *  there. minSdk is 29, so the exporter path always applies.
      *
-     *  IMP-118: the Downloads sheet no longer calls this directly — it
-     *  delegates to ShareFileExporter.exportToDownloads (the same
-     *  MediaStore path, plus an honest [com.example.shiina.files.SharedExport]
-     *  result) and shows a Toast. This helper stays for callers that only
-     *  need the public [File]; it still returns null on refusal, never
-     *  throws, and never claims success for a file that is not there. */
+     *  IMP-118: the Downloads sheet (`BrowserStart.kt` DownloadsContent)
+     *  already delegates to the exporter directly and shows a Toast
+     *  (`Saved to ${export.savedAs}` / `Could not save ...`); this helper
+     *  stays for callers that only need the public [File]. */
     fun copyToPublicDownloads(context: Context, src: File): File? {
         if (!src.isFile) return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return runCatching {
-                val resolver = context.contentResolver
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, uniqueName(publicDownloadDir(context), src.name))
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/Shiina")
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeFor(src.name))
-                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return null
-                try {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        src.inputStream().use { it.copyTo(out) }
-                    } ?: return null
-                    values.clear()
-                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    publicDownloadFile(context, src.name)
-                } catch (e: Exception) {
-                    runCatching { resolver.delete(uri, null, null) }
-                    null
-                }
-            }.getOrNull()
-        }
-        return runCatching {
-            val dest = uniqueFile(publicDownloadDir(context), src.name)
-            src.inputStream().use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
-            dest
-        }.getOrNull()
-    }
-
-    private fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
-        "jpg", "jpeg" -> "image/jpeg"
-        "png" -> "image/png"
-        "gif" -> "image/gif"
-        "webp" -> "image/webp"
-        "mp4" -> "video/mp4"
-        "mp3" -> "audio/mpeg"
-        "pdf" -> "application/pdf"
-        else -> "application/octet-stream"
-    }
-
-    private fun uniqueName(dir: File, name: String): String {
-        if (!File(dir, name).exists()) return name
-        val stem = name.substringBeforeLast('.', name)
-        val ext = name.substringAfterLast('.', "")
-        var n = 1
-        while (File(dir, if (ext.isEmpty()) "${stem}_$n" else "${stem}_$n.$ext").exists()) n++
-        return if (ext.isEmpty()) "${stem}_$n" else "${stem}_$n.$ext"
-    }
-
-    private fun publicDownloadFile(context: Context, name: String): File? {
-        val direct = File(publicDownloadDir(context), name)
-        return direct.takeIf { it.isFile }
+        val export = runCatching {
+            runBlocking {
+                ShareFileExporter.exportToDownloads(context.applicationContext, src, src.name)
+            }
+        }.getOrNull() ?: return null
+        // Honest result only: the public File exists iff MediaStore really
+        // placed it in Download/Shiina (exporter falls back to the
+        // app-private downloads dir on MediaStore insert failure, whose
+        // savedAs is "files/downloads/<name>" -- not the public file).
+        if (!export.savedAs.startsWith("Download/Shiina/")) return null
+        return File(publicDownloadDir(context), export.name).takeIf { it.isFile }
     }
 
     /** VIEW intent for [file] via the app FileProvider, or null when unshareable. */

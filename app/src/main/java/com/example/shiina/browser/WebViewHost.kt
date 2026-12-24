@@ -392,24 +392,45 @@ private class HostWebChromeClient(
         if (store.pendingPermission.value?.tabId == tab.id) store.clearPermission()
     }
 
+    // IMP-114: every JsResult/JsPromptResult must be completed exactly
+    // once (confirm or cancel), however the dialog ends - OK/Cancel/dismiss
+    // in BrowserScreen, the agent path (WebPort.answerDialog), or the tab
+    // closing while the dialog is still open. Completing twice throws, and
+    // never completing leaves the page's JS stalled forever, so each
+    // callback below is guarded by an AtomicBoolean and clears
+    // tab.pendingDialog only while it still holds this dialog.
     override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
         if (result == null) return false
-        tab.pendingDialog = PendingPageDialog(
+        val answered = AtomicBoolean(false)
+        lateinit var dialog: PendingPageDialog
+        dialog = PendingPageDialog(
             kind = com.example.shiina.core.screen.uistate.PageDialog.ALERT,
             message = message.orEmpty(),
-            callback = { accept, _ -> if (accept) result.confirm() else result.cancel() },
+            callback = { accept, _ ->
+                if (answered.compareAndSet(false, true)) {
+                    completeDialog(dialog) { if (accept) result.confirm() else result.cancel() }
+                }
+            },
         )
+        tab.pendingDialog = dialog
         store.webPort.onPageDialogOpened(tab)
         return true
     }
 
     override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
         if (result == null) return false
-        tab.pendingDialog = PendingPageDialog(
+        val answered = AtomicBoolean(false)
+        lateinit var dialog: PendingPageDialog
+        dialog = PendingPageDialog(
             kind = com.example.shiina.core.screen.uistate.PageDialog.CONFIRM,
             message = message.orEmpty(),
-            callback = { accept, _ -> if (accept) result.confirm() else result.cancel() },
+            callback = { accept, _ ->
+                if (answered.compareAndSet(false, true)) {
+                    completeDialog(dialog) { if (accept) result.confirm() else result.cancel() }
+                }
+            },
         )
+        tab.pendingDialog = dialog
         store.webPort.onPageDialogOpened(tab)
         return true
     }
@@ -418,14 +439,24 @@ private class HostWebChromeClient(
         view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?,
     ): Boolean {
         if (result == null) return false
-        tab.pendingDialog = PendingPageDialog(
+        val answered = AtomicBoolean(false)
+        lateinit var dialog: PendingPageDialog
+        dialog = PendingPageDialog(
             kind = com.example.shiina.core.screen.uistate.PageDialog.PROMPT,
             message = message.orEmpty(),
             defaultText = defaultValue,
             callback = { accept, text ->
-                if (accept) result.confirm(text ?: defaultValue.orEmpty()) else result.cancel()
+                if (answered.compareAndSet(false, true)) {
+                    // JsPromptResult.confirm(value): an explicitly accepted
+                    // empty string is a real answer (prompt() returns "");
+                    // only a missing/null text falls back to the default.
+                    completeDialog(dialog) {
+                        if (accept) result.confirm(text ?: defaultValue.orEmpty()) else result.cancel()
+                    }
+                }
             },
         )
+        tab.pendingDialog = dialog
         store.webPort.onPageDialogOpened(tab)
         return true
     }
@@ -434,13 +465,34 @@ private class HostWebChromeClient(
         view: WebView, url: String?, message: String?, result: JsResult?,
     ): Boolean {
         if (result == null) return false
-        tab.pendingDialog = PendingPageDialog(
+        val answered = AtomicBoolean(false)
+        lateinit var dialog: PendingPageDialog
+        dialog = PendingPageDialog(
             kind = com.example.shiina.core.screen.uistate.PageDialog.BEFORE_UNLOAD,
             message = message.orEmpty(),
-            callback = { accept, _ -> if (accept) result.confirm() else result.cancel() },
+            callback = { accept, _ ->
+                if (answered.compareAndSet(false, true)) {
+                    completeDialog(dialog) { if (accept) result.confirm() else result.cancel() }
+                }
+            },
         )
+        tab.pendingDialog = dialog
         store.webPort.onPageDialogOpened(tab)
         return true
+    }
+
+    /**
+     * IMP-114: run the platform confirm/cancel for [dialog] and clear
+     * [BrowserTab.pendingDialog] - but only while it still holds this
+     * dialog, so answering a stale dialog never clears a newer one the
+     * page has since opened.
+     */
+    private fun completeDialog(dialog: PendingPageDialog, complete: () -> Unit) {
+        try {
+            complete()
+        } finally {
+            if (tab.pendingDialog === dialog) tab.pendingDialog = null
+        }
     }
 
     override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {

@@ -441,7 +441,7 @@ private fun ChannelEditorRoot(
                                     RowPill("Copy link", onClick = {
                                         val ok = ExportShare.copyToClipboard(context, "WeChat pairing link", s.qrContent)
                                         pairingActionLine = if (ok) "WeChat pairing link copied." else "Could not copy the pairing link."
-                                    }
+                                    })
                                     RowPill("Share QR", onClick = {
                                         val scope = scope
                                         scope.launch {
@@ -467,7 +467,7 @@ private fun ChannelEditorRoot(
                                                 }
                                             }
                                         }
-                                    }
+                                    })
                                 }
                             } else {
                                 ValueRow(
