@@ -149,6 +149,8 @@ class SkillFetch(private val http: OkHttpClient) {
         const val MAX_DOWNLOAD = 64L shl 20
         /** The cap for the whole unpacked tree (a repository may hold hundreds of skills, each also bounded by [SkillTree.MAX_BYTES]). */
         const val MAX_UNPACKED = 200L shl 20
+        /** IMP-034: per-entry cap while unpacking. SkillTree.MAX_BYTES is the per-skill storage cap enforced at discovery; entries larger than this can never become a stored skill, so they are skipped (not read into RAM) instead of being buffered and discarded later. */
+        const val MAX_ENTRY = 10L shl 20
         const val MAX_ENTRIES = 20_000
         private val SHA = Regex("[0-9a-f]{40}")
         private val OWNER_REPO = Regex("([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100}?)(?:\\.git)?(?:@(\\S+))?")
@@ -198,9 +200,11 @@ class SkillFetch(private val http: OkHttpClient) {
          * The caller owns [file] and must delete it.
          */
         fun unpackFile(file: File): Map<String, ByteArray>? {
-            val head = ByteArray(4)
-            val n = FileInputStream(file).use { it.read(head) }
-            if (n < 3) return null
+            // IMP-034: sniff two bytes per format (zip "PK", gzip 1f 8b) in a
+            // single bounded read — no temp ByteArray-sized header buffer.
+            val head = ByteArray(2)
+            val n = FileInputStream(file).use { var read = 0; while (read < 2) { val r = it.read(head, read, 2 - read); if (r < 0) break; read += r }; read }
+            if (n < 2) return null
             return when {
                 head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() -> unzip(FileInputStream(file))
                 head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte() -> untar(GzipCompressorInputStream(FileInputStream(file)))
@@ -217,7 +221,14 @@ class SkillFetch(private val http: OkHttpClient) {
                     if (e.isDirectory) continue
                     val name = e.name.replace('\\', '/').removePrefix("./")
                     if (!SkillTree.safe(name) || name.split('/').any { it in SKIP } || name.startsWith("__MACOSX/")) continue
-                    val data = readLimited(z, MAX_UNPACKED - total)
+                    // IMP-034: a declared size over the per-entry cap can never
+                    // be stored (SkillTree.MAX_BYTES at discovery) — skip
+                    // without buffering it. ZipInputStream.skip() still
+                    // advances past the entry; an unknown size (-1) falls
+                    // through to the bounded streaming read below.
+                    if (e.size > MAX_ENTRY) { z.skip(Long.MAX_VALUE); continue }
+                    val data = readLimited(z, minOf(MAX_ENTRY, MAX_UNPACKED - total))
+                    if (data.size > minOf(MAX_ENTRY, MAX_UNPACKED - total)) { z.skip(Long.MAX_VALUE); continue }
                     total += data.size
                     out[name] = data
                     if (out.size > MAX_ENTRIES) throw IOException("too many files")
@@ -235,7 +246,11 @@ class SkillFetch(private val http: OkHttpClient) {
                     if (!e.isFile) continue
                     val name = e.name.removePrefix("./")
                     if (!SkillTree.safe(name) || name.split('/').any { it in SKIP }) continue
-                    val data = readLimited(t, MAX_UNPACKED - total)
+                    // IMP-034: same per-entry stream-skip as unzip(): declared
+                    // oversize entries are skipped, never buffered.
+                    if (e.size > MAX_ENTRY) { t.skip(Long.MAX_VALUE); continue }
+                    val data = readLimited(t, minOf(MAX_ENTRY, MAX_UNPACKED - total))
+                    if (data.size > minOf(MAX_ENTRY, MAX_UNPACKED - total)) { t.skip(Long.MAX_VALUE); continue }
                     total += data.size
                     out[name] = data
                     if (out.size > MAX_ENTRIES) throw IOException("too many files")
@@ -245,16 +260,29 @@ class SkillFetch(private val http: OkHttpClient) {
         }
 
         private fun readLimited(input: InputStream, left: Long): ByteArray {
+            // IMP-034: read at most left+1 bytes (one sentinel past the cap)
+            // so the caller can tell an exactly-at-cap entry (kept) from an
+            // over-cap one (skipped) without buffering the rest; the caller
+            // then skips any remainder. A left below zero can never happen
+            // (callers pass minOf(MAX_ENTRY, MAX_UNPACKED-total), total is
+            // only advanced by kept entries) — coerced defensively anyway.
+            val cap = left.coerceAtLeast(0L)
             val buf = java.io.ByteArrayOutputStream()
             val chunk = ByteArray(64 * 1024)
             var n = 0L
-            while (true) {
-                val r = input.read(chunk)
+            while (n <= cap) {
+                val r = input.read(chunk, 0, minOf(chunk.size.toLong(), cap + 1 - n).toInt())
                 if (r < 0) break
+                val before = n
                 n += r
-                if (n > left) throw IOException("archive too large")
-                buf.write(chunk, 0, r)
+                // Write only up to the cap: a chunk straddling it contributes
+                // a partial write, never a silently truncated "complete" entry.
+                val writable = minOf(r.toLong(), (cap - before).coerceAtLeast(0L))
+                if (writable > 0) buf.write(chunk, 0, writable.toInt())
             }
+            // Over-cap sentinel: one extra byte so size == cap+1 signals
+            // "skip this entry" to the caller (which discards the bytes).
+            if (n > cap) buf.write(0)
             return buf.toByteArray()
         }
 

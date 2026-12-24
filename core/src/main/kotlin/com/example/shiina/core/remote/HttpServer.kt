@@ -85,21 +85,29 @@ class MiniHttpServer(
     private val open = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     @Volatile private var server: ServerSocket? = null
 
-    // IMP-034: one bounded pool replaces thread-per-connection + thread-per-watch.
-    // Connection slots and watch slots draw from the SAME semaphore budget
-    // (maxConnections total permits): a serve() task holds 1 permit; a watch
-    // started by ConnectionWatch.awaitGone() holds 1 more while it ticks, so
-    // 16 connections can never spawn 32+ threads. The pool is fixed-size
-    // (maxConnections) with a bounded queue of the same size; excess work is
-    // refused (503 for connections, watch silently disabled) instead of
-    // growing threads. Daemon threads so a forgotten stop() cannot pin the process.
-    // The pool is created fresh in start() and torn down in stop(): a stopped
+    // IMP-034: two bounded pools replace thread-per-connection + thread-per-watch.
+    // serve() runs on a fixed pool (maxConnections threads, bounded queue the
+    // same size); ConnectionWatch.awaitGone() ticks run on a SEPARATE small
+    // fixed pool (WATCH_THREADS) — never on the serve pool and never drawing
+    // the connection-slot semaphore. Sharing one pool (the first landed cut)
+    // starved watchers: every serve() thread is parked for the connection's
+    // whole life, so with maxConnections live keep-alive connections no pool
+    // thread was ever free to run a watch, and queued watches could also
+    // reject fresh connections with 503. Total threads stay bounded
+    // (maxConnections + WATCH_THREADS + accept), excess work is refused
+    // (503 for connections, watch silently disabled) instead of growing
+    // threads. Daemon threads so a forgotten stop() cannot pin the process.
+    // Both pools are created fresh in start() and torn down in stop(): a stopped
     // server can be started again on the same instance (RemoteHost creates a
     // new MiniHttpServer per start, TailscaleNode reuses one ingress — both
     // patterns keep working), while a lazy val would stay shut down forever.
     @Volatile private var poolRef: ThreadPoolExecutor? = null
+    @Volatile private var watchPoolRef: ThreadPoolExecutor? = null
     private fun pool(): ThreadPoolExecutor = poolRef ?: synchronized(this) {
         poolRef ?: newPool().also { poolRef = it }
+    }
+    private fun watchPool(): ThreadPoolExecutor = watchPoolRef ?: synchronized(this) {
+        watchPoolRef ?: newWatchPool().also { watchPoolRef = it }
     }
     private fun newPool(): ThreadPoolExecutor {
         val counter = AtomicInteger(0)
@@ -107,6 +115,15 @@ class MiniHttpServer(
         return ThreadPoolExecutor(
             maxConnections, maxConnections, 60L, TimeUnit.SECONDS,
             ArrayBlockingQueue(maxConnections), factory,
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+    }
+    private fun newWatchPool(): ThreadPoolExecutor {
+        val counter = AtomicInteger(0)
+        val factory = ThreadFactory { r -> Thread(r, "remote-watch-${counter.incrementAndGet()}").apply { isDaemon = true } }
+        return ThreadPoolExecutor(
+            WATCH_THREADS, WATCH_THREADS, 60L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(WATCH_THREADS * 2), factory,
             ThreadPoolExecutor.AbortPolicy(),
         )
     }
@@ -133,6 +150,8 @@ class MiniHttpServer(
         open.clear()
         poolRef?.shutdownNow()
         poolRef = null
+        watchPoolRef?.shutdownNow()
+        watchPoolRef = null
     }
 
     private fun acceptLoop(s: ServerSocket) {
@@ -172,7 +191,7 @@ class MiniHttpServer(
                     write(output, HttpResponse.empty(e.status), close = true)
                     return
                 }
-                val watcher = Watcher(socket, input, readTimeoutMs, pool(), slots)
+                val watcher = Watcher(socket, input, readTimeoutMs, watchPool())
                 val response = try { handler(request.watched(watcher.watch)) } catch (e: Exception) { onError(e); HttpResponse.empty(500) }
                     finally { watcher.stop() }
                 val close = request.header("connection")?.split(',')
@@ -199,32 +218,30 @@ class MiniHttpServer(
         private val input: BufferedInputStream,
         private val readTimeoutMs: Int,
         private val pool: ThreadPoolExecutor,
-        private val slots: Semaphore,
     ) {
         @Volatile private var stopped = false
         @Volatile private var thread: Thread? = null
-        @Volatile private var ownsSlot = false
+        // Set under lock BEFORE queueing: `thread` is only assigned once the
+        // task runs, so without this flag a queued watch could double-start.
+        @Volatile private var queued = false
         val watch = ConnectionWatch { w ->
             synchronized(this) {
-                if (stopped || thread != null) return@synchronized
-                // IMP-034: watchers run on the server pool, not a fresh thread
-                // per awaitGone(). One slot from the shared budget; if none is
-                // free the watch never starts (awaitGone merely never returns
-                // early — exactly as if the caller never asked), and the pool
-                // thread count stays bounded by maxConnections.
-                if (!slots.tryAcquire()) return@synchronized
-                ownsSlot = true
+                if (stopped || queued || thread != null) return@synchronized
+                // IMP-034: watchers run on the dedicated bounded watch pool,
+                // not a fresh thread per awaitGone() and not the serve pool
+                // (whose threads are parked in serve() for the connection's
+                // life). If the watch pool/queue is full the watch never
+                // starts (awaitGone merely never returns early — exactly as
+                // if the caller never asked); thread count stays bounded.
+                queued = true
                 try {
                     pool.execute {
                         thread = Thread.currentThread()
-                        try { loop(w) } finally {
-                            // release outside the `stopped` early-exit too: a
-                            // queued-then-stopped task still consumed the slot.
-                            synchronized(this@Watcher) { slots.release(); ownsSlot = false }
-                        }
+                        loop(w)
                     }
                 } catch (_: RejectedExecutionException) {
-                    synchronized(this@Watcher) { slots.release(); ownsSlot = false }
+                    // Watch pool full: silently unwatched (see above).
+                    queued = false
                 }
             }
         }
@@ -235,7 +252,7 @@ class MiniHttpServer(
             // starts (or resumes) after stop() must not flip soTimeout back to
             // TICK_MS after stop() restored readTimeoutMs.
             if (stopped) {
-                synchronized(this) { thread = null }
+                synchronized(this) { thread = null; queued = false }
                 return
             }
             try {
@@ -250,7 +267,7 @@ class MiniHttpServer(
             } catch (_: IOException) {
                 w.markGone()
             } finally {
-                synchronized(this) { thread = null }
+                synchronized(this) { thread = null; queued = false }
             }
         }
 
@@ -277,6 +294,8 @@ class MiniHttpServer(
     companion object {
         const val MAX_HEAD = 16 * 1024
         const val MAX_BODY = 256 * 1024
+        /** IMP-034: fixed size of the dedicated connection-watch pool (serve uses [maxConnections] of its own). */
+        const val WATCH_THREADS = 4
 
         /**
          * Read one request; returns null when the peer closed the connection before the request began. When the peer first asks whether it may send a body (`Expect: 100-continue`,

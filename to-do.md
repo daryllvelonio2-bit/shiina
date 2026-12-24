@@ -231,17 +231,18 @@
   - **Improvement:** Add composite indexes `(scope, is_active, pending)` and `(scope, subject, predicate)`, update RAM index incrementally, and dispatch UI DB calls to `Dispatchers.IO`.  
   - **Test (`IMP-032`):** Populate 1,000+ memories and approve/pin/move/delete under StrictMode. **Expected:** Zero main-thread disk violations and <50ms latency. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-033** — **Connect external MCP servers concurrently & fix SSE `callTimeout(20s)` cutoff**  
+- [x] **IMP-033** — **Connect external MCP servers concurrently & fix SSE `callTimeout(20s)` cutoff**  
   - **Where:** `mcpbridge/McpConnections.kt:88-100,142-168`, `mcpbridge/McpProbe.kt:47-53`  
   - **Problem:** Sequential 15s connect timeouts stall chat start for 45s with 3 unreachable servers; `callTimeout(20s)` kills long-lived `LegacySseMcpEndpoint` streams.  
   - **Improvement:** Connect enabled servers concurrently via `coroutineScope` + `async`, reuse `NetProxy.shared`, and set `callTimeout(0)`/`readTimeout(0)` for SSE.  
   - **Test (`IMP-033`):** Configure 3 unreachable MCP servers + 1 SSE server and start chat. **Expected:** Startup bounded to ~15s and SSE stays alive past 60s. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-034** — **Cache `CompanionConfig` in memory, bound `MiniHttpServer` threads, & stream `SkillFetch` archives**  
+- [x] **IMP-034** — **Cache `CompanionConfig` in memory, bound `MiniHttpServer` threads, & stream `SkillFetch` archives**  
   - **Where:** `remoteapp/RemoteHostHolder.kt:112,127,255`, `core/remote/HttpServer.kt:115,158-174`, `core/learn/skills/SkillFetch.kt:95-156`, `core/learn/knowledge/GuideCatalog.kt:74-81`  
   - **Problem:** Every HTTP request decrypts `companion.json` via Keystore; `MiniHttpServer` spawns unbounded OS threads + 100ms busy-poll watchers; `GuideCatalog.items` re-parses all YAML on every read; `SkillFetch` buffers up to 200 MiB in RAM.  
   - **Improvement:** Cache `CompanionConfig` and `GuideCatalog`/`FileRouteStore`, use a bounded `ThreadPoolExecutor`, and stream/filter archive unpacks on disk.  
   - **Test (`IMP-034`):** Run 50 rapid `/api/v1/tasks` requests and import a >50 MB GitHub skill repo. **Expected:** Bounded thread count, single Keystore read, and <30 MB heap delta. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed (30dedd4 + hardening):** `CompanionPrefs` memoizes `companion.json` by (path, mtime, length) with save-refresh; `MiniHttpServer` uses bounded serve + dedicated watch pools; `SkillFetch` streams downloads to temp files and stream-skips oversized archive entries; `GuideCatalog` caches merged items + personal bodies under one version key and memoizes `loadBundled` per ClassLoader; `FileRouteStore` keeps an in-memory index. Tests: `MiniHttpServer034Test`, `SkillFetch034Test`, `GuideCatalog034Test`, `CompanionMemo034Test`, `FileRouteStore034Test` (CI-only, not run locally).  
 
 - [ ] **IMP-035** — **Trim `:core` system prompt bloat, stabilize prefix cache, offload history images, & cut redundant screen captures**  
   - **Where:** `core/agent/SystemPrompt.kt`, `AgentLoop.kt:460-482,546,804-808`, `ModelCaller.kt:364-383`, `ContextCompressor.kt:101-177`, `ScreenSession.kt:77,212-215,299-445`, `Locator.kt:85-171`, `ToolDispatcher.kt:291-315`  

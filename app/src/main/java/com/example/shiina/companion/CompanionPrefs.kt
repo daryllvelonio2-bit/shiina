@@ -72,7 +72,10 @@ object CompanionPrefs {
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, "mcp"), FILE)
 
-    private fun cipher(): KeyCipher = KeystoreKeyCipher()
+    private fun cipher(): KeyCipher = testCipher ?: KeystoreKeyCipher()
+
+    /** Test-only cipher tunnel (precedent: SettingsPrefs.invalidateCacheForTest, ReadAloudHolder.resetForTesting): JVM tests inject an in-memory AES-GCM cipher so the sealed round-trip is honestly exercised without AndroidKeyStore. Null in production. */
+    @Volatile internal var testCipher: KeyCipher? = null
 
     fun load(context: Context): CompanionConfig {
         val f = file(context)
@@ -85,8 +88,12 @@ object CompanionPrefs {
         cachedConfig?.takeIf { cachedPath == path && cachedStamp == stamp }?.let { return it }
         val parsed = loadUncached(context, f) ?: return CompanionConfig()
         synchronized(lock) {
-            // Re-stat under the lock: a concurrent save may have rewritten the
-            // file while we parsed; only publish if the stamp still matches.
+            // IMP-034 (hardening): publish only if the file is unchanged
+            // across the whole read+parse. The stamp above is taken BEFORE
+            // loadUncached reads; a same-length/same-mtime rewrite in between
+            // would otherwise label stale bytes with the new stat and keep
+            // serving them. Re-stat here: any drift means do not cache (the
+            // next load re-reads) — the parsed value is still returned once.
             val now = f.lastModified() to f.length()
             if (now == stamp) { cachedPath = path; cachedStamp = stamp; cachedConfig = parsed }
         }

@@ -85,8 +85,33 @@ class GuideCatalog private constructor(
     // same synchronous work the old getter did on every call, just now only
     // on a real change. No async load, no runBlocking, no locking around the
     // cached lists (immutable snapshots swapped atomically).
+    //
+    // IMP-034 (hardening): the body cache rides the SAME version key.
+    // [viewPersonal]/[fullText] used to call personalEntries() directly on
+    // every read — re-reading every personal SKILL.md and re-parsing its
+    // front matter even when [items] hit its cache. personalEntriesCached()
+    // now reuses the entries built by the last [items] build under the same
+    // (personalVersion, pluginVersion) key (plugin version rides along
+    // though personal bodies do not depend on it: one key, one build, no
+    // second snapshot race). A read before any [items] access builds under
+    // the current key; a version miss rebuilds exactly as before.
     @Volatile private var itemsVersion: Pair<List<Triple<String, Int, String>>, List<GuideInfo>>? = null
     @Volatile private var itemsCache: List<GuideInfo>? = null
+    @Volatile private var entriesCache: List<PersonalEntry>? = null
+    @Volatile private var entriesVersion: Pair<List<Triple<String, Int, String>>, List<GuideInfo>>? = null
+
+    /** Personal entries under the current version key (see [items]): cached with [personalEntries], rebuilt only on a real personal/plugin change. Built under the same monitor as [items] on a miss. */
+    private fun personalEntriesCached(): List<PersonalEntry> {
+        val version = personalVersion() to pluginVersion()
+        entriesCache?.takeIf { entriesVersion == version }?.let { return it }
+        synchronized(this) {
+            entriesCache?.takeIf { entriesVersion == version }?.let { return it }
+            val built = personalEntries()
+            entriesVersion = version
+            entriesCache = built
+            return built
+        }
+    }
 
     private fun personalVersion(): List<Triple<String, Int, String>> =
         personal?.list().orEmpty().filter { it.status == SkillStatus.active || it.status == SkillStatus.trial }
@@ -102,18 +127,21 @@ class GuideCatalog private constructor(
             if (cached != null && itemsVersion == version) return cached
             synchronized(this) {
                 itemsCache?.takeIf { itemsVersion == version }?.let { return it }
-                val mine = personalEntries().map { it.info }
+                val entries = personalEntries()
+                val mine = entries.map { it.info }
                 val personalNames = mine.map { it.name }.toSet()
                 val bundled = bundledItems.filter { it.name !in personalNames }
                 val reserved = personalNames + bundled.map { it.name }
                 val merged = mine + pluginVersion().filter { it.name !in reserved } + bundled
                 itemsVersion = version
                 itemsCache = merged
+                // IMP-034: same version key — personal-body reads reuse this
+                // build instead of re-parsing every personal SKILL.md.
+                entriesVersion = version
+                entriesCache = entries
                 return merged
             }
         }
-
-    private fun pluginEntries(): List<GuideInfo> = plugins?.entries().orEmpty()
 
     /**
      * [route] `android`: App knowledge named [name] exists; `browser`: site knowledge named [name] exists, or an App named [name] is related to a site.
@@ -199,7 +227,7 @@ class GuideCatalog private constructor(
                 ?: return GuideView.Found(info, path, "(Binary file, ${bytes.size} bytes, at ${ImportedSkillNote.sandboxDir(info.name)}/$path; open it with a script or run_command.)", false, 0)
             return GuideView.Found(info, path, text, false, text.length)
         }
-        val body = personalEntries().find { it.info.name == info.name }?.body
+        val body = personalEntriesCached().find { it.info.name == info.name }?.body
             ?: return GuideView.Failed("personal_skill_invalid",
                 "The user's personal skill '${info.name}' is damaged and cannot be read; do not rely on it. The user can fix or delete it in Settings › Skills.")
         val text = if (info.imported && personal?.get(info.name)?.standardImport == true) {
@@ -225,7 +253,7 @@ class GuideCatalog private constructor(
 
     /** Body of the main file (APP.md / SITE.md / SKILL.md), header removed. Null for a broken personal skill. */
     fun fullText(info: GuideInfo): String? {
-        if (info.kind == PERSONAL_KIND) return personalEntries().find { it.info.name == info.name }?.body
+        if (info.kind == PERSONAL_KIND) return personalEntriesCached().find { it.info.name == info.name }?.body
         if (info.kind == PLUGIN_KIND) return plugins?.read(info, info.files.first())
         return read(info, KnowledgeIndex.fileOf(info.kind))
     }
@@ -369,10 +397,19 @@ class GuideCatalog private constructor(
         }
 
     companion object {
-        fun loadBundled(loader: ClassLoader = GuideCatalog::class.java.classLoader): GuideCatalog {
-            val rows = loader.getResourceAsStream(KnowledgeIndex.RESOURCE)?.use { KnowledgeIndex.decode(it.readBytes().toString(Charsets.UTF_8)) }
-            return GuideCatalog(loader, rows.orEmpty())
-        }
+        // IMP-034: the bundled index (KnowledgeIndex.RESOURCE) is build-time
+        // immutable per ClassLoader, yet loadBundled() re-read + re-decoded
+        // it on every call (per chat run in prepareToolAssembly, per
+        // SkillsScreen edit validation, per KnowledgeScreen composition).
+        // Memoize the decoded catalog by loader identity; the constructor's
+        // bundledItems map still runs once. A different loader (tests'
+        // fixtureLoader) is a different key — no cross-fixture bleed.
+        private val bundledMemo = java.util.concurrent.ConcurrentHashMap<ClassLoader, GuideCatalog>()
+        fun loadBundled(loader: ClassLoader = GuideCatalog::class.java.classLoader): GuideCatalog =
+            bundledMemo.computeIfAbsent(loader) {
+                val rows = it.getResourceAsStream(KnowledgeIndex.RESOURCE)?.use { KnowledgeIndex.decode(it.readBytes().toString(Charsets.UTF_8)) }
+                GuideCatalog(it, rows.orEmpty())
+            }
 
         /** Built-in catalog + personal skills + plugin skills; [rewrite] is the rewrite applied when loading a personal skill body (pre-rename tool names become current ones). */
         fun withPersonal(

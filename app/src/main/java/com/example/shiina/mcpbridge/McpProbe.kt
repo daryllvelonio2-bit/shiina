@@ -45,7 +45,13 @@ object McpProbe {
         }
         val http = NetProxy.shared.base().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(TIMEOUT_SEC.toLong(), TimeUnit.SECONDS)
+            // IMP-033: no whole-call/read timeout on the shared base client — a
+            // 20s callTimeout killed long-lived LegacySseMcpEndpoint streams
+            // mid-handshake. Core bounds each SSE/HTTP request with its own
+            // timeoutSec (awaitStream/postRaw/awaitBody), and this probe
+            // closes the endpoint right after tools/list, so 0 cannot hang it.
+            .callTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

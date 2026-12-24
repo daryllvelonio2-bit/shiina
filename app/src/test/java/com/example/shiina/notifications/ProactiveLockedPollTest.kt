@@ -43,7 +43,14 @@ class ProactiveLockedPollTest {
         val lines = runtime.readLines()
         val start = lines.indexOfFirst { "private fun lockedFlow()" in it }
         assertTrue("lockedFlow() not found", start >= 0)
-        val block = lines.subList(start, minOf(start + 14, lines.size)).joinToString("\n")
+        // Code-only lines in the lockedFlow block (whole-line comments
+        // excluded — the IMP-031 comment mentions polling/delay in prose).
+        val block = lines.subList(start, minOf(start + 14, lines.size))
+            .filter { line ->
+                val t = line.trim()
+                !(t.startsWith("//") || t.startsWith("*") || t.startsWith("/*"))
+            }
+            .joinToString("\n")
         assertFalse("lockedFlow() must not poll:\n$block", "while" in block)
         assertFalse("lockedFlow() must not delay:\n$block", "delay(" in block)
         assertTrue("lockedFlow() must return the receiver-driven state:\n$block", "return lockedState" in block)
