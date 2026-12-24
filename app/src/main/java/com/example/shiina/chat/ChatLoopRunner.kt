@@ -2243,6 +2243,27 @@ class ChatLoopRunner(
                         val chip = TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
                         val label = chip ?: (state.narration ?: state.reason ?: state.note)
                         if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
+                        // IMP-168: feed the live TaskState fraction to the
+                        // progress ring. Replay/Task quantities give an
+                        // honest determinate arc; a plain model step has
+                        // no fraction (null = spin), never a guessed %.
+                        // The stage ordinal republishes independently in
+                        // the TaskStages callback above; whichever source
+                        // most recently published a non-null fraction wins,
+                        // and a null here only downgrades when no stage
+                        // fraction exists yet (fresh Working state).
+                        val fraction = CapsuleStateHolder.progressFraction(state)
+                        val working = CapsuleStateHolder.visualState.value as? CapsuleVisualState.Working
+                        if (working != null) {
+                            val next = when {
+                                fraction != null -> fraction
+                                working.progress == null -> null
+                                else -> working.progress
+                            }
+                            if (next != working.progress) {
+                                CapsuleStateHolder.publishVisualState(working.copy(progress = next))
+                            }
+                        }
                     }
                     // IMP-137: Idle/Held (and any other non-waiting,
                     // non-running state) must NOT wipe a live NeedsYou:

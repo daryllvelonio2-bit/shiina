@@ -117,6 +117,8 @@ fun DockedComposer(
     onShowPlus: () -> Unit,
     /** Checklist #7: open the one Next-turn sheet (model + effort + context). */
     onShowNextTurn: () -> Unit,
+    /** IMP-169: open the Task Queue & Priority Manager from the queued-steer rows. */
+    onShowQueue: () -> Unit = {},
     /** P59: conversation the per-chat model override is persisted under. */
     conversationId: String = ChatModelChoice.SINGLE_CONVERSATION,
 ) {
@@ -262,6 +264,8 @@ fun DockedComposer(
                 state.queuedSteers.forEach { steer ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fill)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onShowQueue() }
+                            .semantics { contentDescription = "Manage queued steers in the task queue" }
                             .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

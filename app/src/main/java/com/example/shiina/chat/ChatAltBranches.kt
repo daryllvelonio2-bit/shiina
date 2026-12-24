@@ -49,6 +49,44 @@ object AltBranches {
 
     /** True when turn [a] and [b] are the same ask (branch siblings share their user words). */
     fun sameAsk(a: Turn, b: Turn): Boolean = a.userText == b.userText
+
+    /**
+     * For [turnIndex], returns (group origin index, position in the group)
+     * when the turn belongs to an alternative group (an origin or one of its
+     * siblings), else null. The origin is the turn whose sibling list names
+     * [turnIndex]; the position is its index in the full alternative list.
+     * Used so a shown sibling bubble can draw the `< n/m >` switcher too,
+     * not only the origin bubble.
+     */
+    fun groupOf(branchIndexByTurn: Map<Int, List<Int>>, turnIndex: Int): Pair<Int, Int>? {
+        val own = branchIndexByTurn[turnIndex].orEmpty()
+        if (own.isNotEmpty()) return turnIndex to 0
+        for ((origin, siblings) in branchIndexByTurn) {
+            val pos = siblings.indexOf(turnIndex)
+            if (pos >= 0) return origin to pos + 1
+        }
+        return null
+    }
+
+    /**
+     * The shown turns of [all] after applying the branch index: for each
+     * group only the selected alternative stays (the origin when the
+     * position is unset). Turns in no group always stay. Order preserved.
+     * This is the one filter both the page paint and the model seeding use,
+     * so the brain never sees a hidden alternative.
+     */
+    fun shownTurns(all: List<Turn>, branchIndexByTurn: Map<Int, List<Int>>, selections: Map<Int, Int>): List<Turn> {
+        if (branchIndexByTurn.isEmpty()) return all
+        val hidden = mutableSetOf<Int>()
+        for ((origin, siblings) in branchIndexByTurn) {
+            val group = (listOf(origin) + siblings).distinct().filter { it in all.indices }
+            if (group.size <= 1) continue
+            val shown = group.getOrElse(clampPosition(selections[origin] ?: 0, group.size)) { origin }
+            for (i in group) if (i != shown) hidden += i
+        }
+        if (hidden.isEmpty()) return all
+        return all.filterIndexed { i, _ -> i !in hidden }
+    }
 }
 
 /**

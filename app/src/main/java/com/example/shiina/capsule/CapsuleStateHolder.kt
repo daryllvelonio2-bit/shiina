@@ -1,6 +1,8 @@
 package com.example.shiina.capsule
 
 import android.graphics.Bitmap
+import com.example.shiina.core.agent.RunProgress
+import com.example.shiina.core.agent.TaskState
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -223,6 +225,32 @@ object CapsuleStateHolder {
     /** Drop the held image without sending (chip Remove / after a sent image). */
     fun clearPendingImage() {
         _pendingImage.value = null
+    }
+
+    /**
+     * IMP-168: live ring fraction from a running [TaskState].
+     *
+     * The host publishes this into [CapsuleVisualState.Working.progress];
+     * null = honest unknown (the ring spins). Sources, in priority order:
+     * - [RunProgress.Replay]: (step - 1) / total, clamped to 0..1.
+     * - [RunProgress.Task] with done/total: done / total, clamped.
+     * - otherwise null: a model step in flight has no honest fraction,
+     *   and a guessed percentage would lie about task completion.
+     *
+     * Kept in the app-side holder (not core) because it only maps core
+     * [TaskState] to the capsule's display fraction; core stays untouched.
+     */
+    fun progressFraction(state: TaskState): Float? {
+        val running = state as? TaskState.Running ?: return null
+        return when (val p = running.progress) {
+            is RunProgress.Replay ->
+                if (p.total > 0) ((p.step - 1).toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
+            is RunProgress.Task ->
+                if (p.done != null && p.total != null && p.total > 0)
+                    (p.done.toFloat() / p.total.toFloat()).coerceIn(0f, 1f)
+                else null
+            else -> null
+        }
     }
 
     fun publishVisualState(state: CapsuleVisualState) {

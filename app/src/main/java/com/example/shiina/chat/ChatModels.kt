@@ -251,6 +251,8 @@ class ChatState(
     private var pendingUserAtMs: Long? = null
     /** IMP-165: stored-turn index this send branches from (edit/regenerate), or -1. */
     private var pendingAltOriginTurnIndex = -1
+    /** IMP-165: one-shot model override for a regenerate retry, or null. */
+    private var pendingAltModel: String? = null
     val queuedSteers = mutableStateListOf<QueuedSteer>()
 
     // --- Persistent workers (docs/design-worker-sessions.md) ---
@@ -400,7 +402,14 @@ class ChatState(
         // P4: bake the per-conversation session headers into the concrete
         // send model too (runner-built group/fallback/vision models already
         // carry them; this path previously sent with empty headers).
+        // IMP-165: a pending regenerate model override wins for this one
+        // send only; an unknown id falls back to the per-chat choice.
         ProviderModelFactory.resolve(
+            appContext, pendingAltModel ?: chatModel, effectiveEffort(),
+            ProviderModelFactory.headersFor(
+                ProviderModelFactory.sessionFor(conversationId), sessionHeader = null,
+            ),
+        ) ?: ProviderModelFactory.resolve(
             appContext, chatModel, effectiveEffort(),
             ProviderModelFactory.headersFor(
                 ProviderModelFactory.sessionFor(conversationId), sessionHeader = null,
@@ -413,6 +422,7 @@ class ChatState(
      */
     private fun consumeNextTaskEffort() {
         thinkingEffort = null
+        pendingAltModel = null
     }
 
     /**
@@ -498,6 +508,26 @@ class ChatState(
     @Volatile private var activeId: String? = null
     var conversationId by mutableStateOf<String?>(null)
         private set
+
+    /**
+     * IMP-164: bumped when the open conversation's message pins change
+     * (or a different conversation becomes open), so ChatScreen and
+     * MessageLongPress recompose from ChatPins.load instead of serving a
+     * stale remembered snapshot.
+     */
+    var chatPinsRevision by mutableIntStateOf(0)
+        private set
+
+    /** IMP-164: toggles the bookmark pin for [messageId]; returns true when now pinned. */
+    fun toggleMessagePin(
+        context: android.content.Context,
+        conversationId: String,
+        messageId: String,
+    ): Boolean {
+        val nowPinned = ChatPins.toggle(context, conversationId, messageId)
+        chatPinsRevision++
+        return nowPinned
+    }
 
     /**
      * Bumped every time the open conversation is left (detachConversationWork).
@@ -871,7 +901,7 @@ class ChatState(
         altSelections = TurnAltStore.selections(appContext, id)
     }
 
-    /** Switches the shown version of stored turn [turnIndex] (the `<` / `>` tap). */
+    /** Switches the shown version of a stored turn group (the `<` / `>` tap). */
     fun switchAlternative(turnIndex: Int, position: Int) {
         val id = activeId ?: return
         val total = AltBranches.alternativesOf(store.turns(id), altBranches, turnIndex).size
@@ -886,18 +916,34 @@ class ChatState(
         }
     }
 
+    /**
+     * (origin, total, position) for the group behind stored turn [turnIndex],
+     * or null when it has no siblings. A sibling turns resolves to its origin
+     * so either bubble can draw the switcher. Pure reads of the loaded maps.
+     */
+    fun altGroupOf(turnIndex: Int): Triple<Int, Int, Int>? {
+        if (altBranches.isEmpty()) return null
+        val (origin, pos) = AltBranches.groupOf(altBranches, turnIndex) ?: return null
+        val total = AltBranches.alternativesOf(emptyList(), altBranches, origin).size
+        if (total <= 1) return null
+        return Triple(origin, total, AltBranches.clampPosition(altSelections[origin] ?: pos, total))
+    }
+
     /** Stored turns of the open conversation (for the IMP-165 alt switcher). */
     fun storedTurnsForAlt(): List<Turn> = store.turns(activeId)
 
     /**
      * IMP-165 — Edit any user message IN PLACE: its words + attachments go
-     * back into the composer; sending replaces the stored turn's words
-     * (the old wording is kept in [Turn.editHistory]) and re-runs the turn
-     * as a new sibling branch, so `< 1/2 >` can switch back. The original
-     * bubble stays visible while editing (unlike the queued withdraw path).
+     * back into the composer; sending re-runs the turn as a NEW sibling
+     * branch under the same `< n/m >` switcher, so the original wording and
+     * answer stay reachable. The stored original is never rewritten (the
+     * old code mutated its words, which destroyed the 1/2 position). The
+     * original bubble stays visible while editing (unlike the queued
+     * withdraw path). Blocked while work runs, so a mid-flight edit cannot
+     * branch off a half-landed turn.
      */
     fun editMessage(msg: ChatMsg): Boolean {
-        if (msg.role != Role.User) return false
+        if (msg.role != Role.User || working) return false
         if (pendingUserMsgId == msg.id) return editPendingMessage(msg.id)
         val text = retryTextOf(msg.text)
         if (text.isBlank()) return false
@@ -915,26 +961,22 @@ class ChatState(
     }
 
     /**
-     * Finishes an in-place edit begun by [editMessage]: replaces the stored
-     * turn's user words (old wording kept in editHistory) and marks it
-     * `edited` until the re-send lands. Called from [send] when
-     * [editingMsgId] names a sent (not queued) bubble. Sending itself stays
-     * the normal path, which appends the new version as a sibling branch.
+     * IMP-165 — The stored twin of a re-sent edit: stamps the ORIGIN turn
+     * only (its words and answer stay intact) with edit history, so its
+     * pre-edit versions remain browsable on the turn itself. The new
+     * wording rides the appended sibling turn [send] stores; nothing here
+     * rewrites [Turn.userText], or position 1/2 would show edited words
+     * under the old answer.
      */
-    private fun applyInPlaceEdit(msgId: String, newText: String) {
+    private fun stampEditedOrigin(msgId: String) {
         val id = activeId ?: return
         val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == msgId }
         if (idx < 0) return
         val storedAt = storedTurnIndexOf((items[idx] as ChatItem.Msg).msg)
         if (storedAt < 0) return
         val turn = store.turns(id).getOrNull(storedAt) ?: return
-        if (turn.userText == newText) return
-        val edited = turn.copy(
-            userText = newText,
-            edited = true,
-            editHistory = AltBranches.editHistoryOf(turn),
-        )
-        store.replaceTurn(id, storedAt, edited)
+        if (turn.edited) return
+        store.replaceTurn(id, storedAt, turn.copy(edited = true, editHistory = AltBranches.editHistoryOf(turn)))
     }
 
     /**
@@ -942,8 +984,10 @@ class ChatState(
      * user words in this same conversation, appending the new answer as a
      * sibling branch under `< 1/2 >` (the old code copied the whole chat).
      * The branch-copy path stays available as "New chat · send again".
+     * [model] optionally switches the model for this retry only (the
+     * composer's per-chat choice is untouched); null keeps the current one.
      */
-    fun regenerateMessage(msg: ChatMsg): Boolean {
+    fun regenerateMessage(msg: ChatMsg, model: String? = null): Boolean {
         if (msg.role != Role.Assistant || working) return false
         val sourceId = activeId ?: return false
         val at = storedTurnIndexOf(msg)
@@ -953,6 +997,7 @@ class ChatState(
         if (ask.isBlank()) return false
         // Branch from the turn's own index so the new answer lands as its sibling.
         pendingAltOriginTurnIndex = at
+        pendingAltModel = model?.takeIf { it.isNotBlank() }
         fillDraft(ask)
         send()
         return true
@@ -1154,15 +1199,18 @@ class ChatState(
         val text = draft.trim()
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
-        // IMP-165: an in-place edit of a sent (not queued) bubble replaces
-        // its stored words first (old wording kept in editHistory); the
-        // send below appends the new version as a sibling branch.
+        // IMP-165: an in-place edit of a sent (not queued) bubble re-runs as
+        // a NEW sibling branch; the origin turn keeps its words (stamped
+        // only, see stampEditedOrigin) so `< 1/2 >` can switch back.
         val editingId = editingMsgId
-        val originTurnIndex = if (editingId != null && pendingUserMsgId != editingId) {
+        val editingOrigin = if (editingId != null && pendingUserMsgId != editingId) {
             val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == editingId }
             if (idx >= 0) storedTurnIndexOf((items[idx] as ChatItem.Msg).msg) else -1
         } else -1
-        if (originTurnIndex >= 0 && editingId != null) applyInPlaceEdit(editingId, text)
+        // A regenerate armed its origin before filling the draft; a plain
+        // (or edited) send takes the edit origin, never an armed -1 overwrite.
+        val originTurnIndex = if (editingOrigin >= 0) editingOrigin else pendingAltOriginTurnIndex
+        if (editingOrigin >= 0 && editingId != null) stampEditedOrigin(editingId)
         // One attachment prep at a time (see attachmentPrepInFlight): the
         // draft/tray stay untouched, so the user can simply send again.
         if (atts.isNotEmpty() && attachmentPrepInFlight) return
@@ -1209,7 +1257,7 @@ class ChatState(
         ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs ?: System.currentTimeMillis()) // CHAT-DEBUG
         if (!isAttachmentSend) {
             persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
-            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, null)
+            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, null, originTurnIndex)
             return
         }
         // Attachment send: the bubble above is already on screen. Copying and
@@ -1242,7 +1290,7 @@ class ChatState(
             val storedText = if (prepared.lines.isEmpty()) quotedText
                 else (listOf(quotedText).filter { it.isNotEmpty() } + prepared.lines).joinToString("\n")
             persist(Turn(storedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
-            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, prepared)
+            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, prepared, originTurnIndex)
         }
 
     }
@@ -1261,6 +1309,8 @@ class ChatState(
         convId: String,
         generation: Long,
         attachmentSend: AttachmentSend?,
+        // IMP-165: the branch origin captured at send time (edit/regenerate).
+        altOriginTurnIndex: Int = -1,
     ) {
         // A message sent to a waiting task is that task's answer, not a desk
         // turn; queueing it here would also double-store it when the task's
@@ -1288,7 +1338,7 @@ class ChatState(
                 refreshBusy()
                 return
             }
-            startGuestTurn(text, convId, pendingAtMs = userMsgAtMs)
+            startGuestTurn(text, convId, pendingAtMs = userMsgAtMs, altOriginTurnIndex = altOriginTurnIndex)
             return
         }
         // Attachments bypass the desk (Shiina sendFiles): straight to a task.
@@ -1310,6 +1360,7 @@ class ChatState(
                 goalImageFiles = attachmentSend?.imageFiles.orEmpty(),
                 conversationId = convId,
                 generation = generation,
+                altOriginTurnIndex = altOriginTurnIndex,
             )
             return
         }
@@ -1317,7 +1368,7 @@ class ChatState(
         // Plain talk: the front desk answers; sends queue behind the reply
         // in flight on the turns lock (Shiina DeskChatOps.send), so they are
         // answered in send order and a dispatch is never lost to a race.
-        enqueueDesk(text, convId, generation, pendingAtMs = userMsgAtMs)
+        enqueueDesk(text, convId, generation, pendingAtMs = userMsgAtMs, altOriginTurnIndex = altOriginTurnIndex)
     }
 
     /** Notes the user's own words in [text] for desk-tool verification (Shiina: DeskChatOps.remember). */
@@ -1348,8 +1399,11 @@ class ChatState(
         conversationId: String? = null,
         generation: Long = turnGeneration,
         pendingAtMs: Long? = null,
+        // IMP-165: a send into a waiting task never branches (its words ride
+        // the running task), so the origin only matters on the desk fallback.
+        altOriginTurnIndex: Int = -1,
     ) {
-        val r = session.runner ?: run { enqueueDesk(text, conversationId, generation, pendingAtMs); return }
+        val r = session.runner ?: run { enqueueDesk(text, conversationId, generation, pendingAtMs, altOriginTurnIndex = altOriginTurnIndex); return }
         scope.launch {
             val st = session.stateFlow.value
             val receipt = if (st is TaskState.WaitingInput) {
@@ -1364,7 +1418,7 @@ class ChatState(
                 // Loop already closed (finishing) or the question timed out:
                 // the desk answers it instead.
                 InputReceipt.NextTask, InputReceipt.Closed, InputReceipt.NoPendingInteraction ->
-                    enqueueDesk(text, conversationId, generation, pendingAtMs)
+                    enqueueDesk(text, conversationId, generation, pendingAtMs, altOriginTurnIndex = altOriginTurnIndex)
             }
         }
     }
@@ -1799,11 +1853,20 @@ class ChatState(
 
     /** Shiina DeskChatOps.prepare: re-read the stored turns, note the user's words, seed the fresh brain. */
     private fun prepare(brain: DeskBrain, conversationId: String? = activeId) {
+        // IMP-165: seed only the SHOWN alternative of each branched turn, so
+        // the model never reads a hidden sibling (or both versions of an
+        // edited ask) as context. The open chat reads its loaded maps; a
+        // background conversation reads the persisted index directly.
         val prior = store.turns(conversationId)
-        for (w in prior.map { UserWords.saidToDesk(it.userText) }.filter { it.isNotBlank() }) {
+        val shown = if (conversationId == activeId && conversationId != null) {
+            AltBranches.shownTurns(prior, altBranches, altSelections)
+        } else if (conversationId != null) {
+            AltBranches.shownTurns(prior, TurnAltStore.alternatives(appContext, conversationId), TurnAltStore.selections(appContext, conversationId))
+        } else prior
+        for (w in shown.map { UserWords.saidToDesk(it.userText) }.filter { it.isNotBlank() }) {
             if (w !in saidWords) saidWords += w
         }
-        brain.seed(prior)
+        brain.seed(shown)
     }
 
     /**
@@ -2141,10 +2204,14 @@ class ChatState(
     }
 
     /**
-     * IMP-169: one queued item for the Queue sheet. [kind] is the source
-     * in plain words ("Background", "Channel", "Scheduled", "Queued
-     * follow-up", "Worker job"). Worker jobs carry [workerId] + durable
-     * follow-up [id]; capacity-queued runs carry their registry [runKey].
+     * IMP-169: one queued item for the Queue sheet. [kind] is the lane in
+     * plain words ("Capacity", "Next task", "Steer", "Worker job").
+     * [lane] is the reorder scope the up/down/promote actions move within.
+     * [position]/[laneSize] are the 1-based place inside that lane (for
+     * capacity runs, the place in the capacity queue; for follow-ups and
+     * worker jobs, the place in their conversation). Worker jobs carry
+     * [workerId] + durable follow-up [id]; capacity-queued runs carry
+     * their registry [runKey]; RAM-held steers carry their steer [id].
      */
     data class QueueEntry(
         val id: String,
@@ -2155,56 +2222,85 @@ class ChatState(
         val workerId: String? = null,
         val runKey: String? = null,
         val claimed: Boolean = false,
+        val lane: String = "",
+        val position: Int = 0,
+        val laneSize: Int = 0,
+        val paused: Boolean = false,
     )
 
     /**
-     * IMP-169: every queued background/channel/scheduled/follow-up run
-     * across chats, in queue order: TaskService capacity queue first
-     * (the runs themselves), then pending durable follow-ups (including
-     * worker-owned next jobs), then RAM worker jobs. Claimed items are
-     * already starting — shown last with [QueueEntry.claimed] so the
+     * IMP-169: every queued run across chats, in queue order, grouped by
+     * the lane its actions move within: the TaskService capacity queue
+     * first (the runs themselves), then pending durable follow-ups per
+     * conversation (channel/scheduled provenance shows in [detail]),
+     * then RAM-held steers for the open chat, then worker next jobs
+     * (durable then RAM) per worker. [QueueEntry.position]/[QueueEntry.laneSize]
+     * give the 1-based priority inside the lane. Claimed items are already
+     * starting — shown last in their lane with [QueueEntry.claimed] so the
      * sheet never offers actions the core would refuse.
      */
     fun queueEntries(): List<QueueEntry> {
         val out = mutableListOf<QueueEntry>()
-        TaskService.liveSnapshot()?.let { snapshot ->
-            snapshot.runs.filter { it.queued }.forEach { run ->
-                out += QueueEntry(
-                    id = run.runKey,
-                    conversationId = run.conversationId,
-                    title = run.goal.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
-                    detail = run.phase,
-                    kind = "Background",
-                    runKey = run.runKey,
-                )
-            }
+        // Lane 1: capacity-queued runs (global order, not per-chat).
+        val capacity = TaskService.liveSnapshot()?.runs?.filter { it.queued }.orEmpty()
+        capacity.forEachIndexed { index, run ->
+            out += QueueEntry(
+                id = run.runKey,
+                conversationId = run.conversationId,
+                title = run.goal.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
+                detail = run.phase,
+                kind = "Capacity",
+                runKey = run.runKey,
+                lane = "capacity",
+                position = index + 1,
+                laneSize = capacity.size,
+                paused = run.paused,
+            )
         }
-        // Durable follow-ups queued behind a live run (per-conversation FIFO).
+        // Lane 2: durable follow-ups queued behind a live run (per-chat FIFO).
         // The TaskCenter's queue is the one queue (FollowUpHostGlue owns the
         // instance TaskService hands to the center); worker-owned items live
         // in this state's own worker queue file and are appended below.
         val followUps = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
-        followUps?.changes?.value
-            ?.sortedBy { it.claimed }
-            ?.forEach { item ->
+        val followItems = followUps?.changes?.value.orEmpty()
+            .filter { !it.workerOwned }
+        followItems.groupBy { it.conversationId }.values.forEach { laneItems ->
+            val ordered = laneItems.sortedBy { it.claimed }
+            ordered.forEachIndexed { index, item ->
                 out += QueueEntry(
                     id = item.id,
                     conversationId = item.conversationId,
                     title = item.text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
-                    detail = item.text,
-                    kind = when {
-                        item.workerOwned -> "Worker job"
-                        item.channelPeer != null -> "Channel"
-                        item.provenance.origin.name == "Trigger" -> "Scheduled"
-                        else -> "Queued follow-up"
-                    },
-                    workerId = item.conversationId.takeIf { item.workerOwned },
+                    detail = followDetail(item),
+                    kind = "Next task",
                     claimed = item.claimed,
+                    lane = "follow:${item.conversationId}",
+                    position = index + 1,
+                    laneSize = ordered.size,
+                    paused = item.paused,
                 )
             }
-        workerQueue().changes.value
-            .sortedBy { it.claimed }
-            .forEach { item ->
+        }
+        // Lane 3: steers held in memory for the next run (open chat only;
+        // flushQueuedSteers persists them to lane 2 once a run or the
+        // service queue is live, and the composer's steer rows own cancel).
+        val steerConv = activeId ?: "shiina-chat"
+        queuedSteers.forEachIndexed { index, steer ->
+            out += QueueEntry(
+                id = steer.id,
+                conversationId = steerConv,
+                title = steer.text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Steer" },
+                detail = steer.text,
+                kind = "Steer",
+                lane = "steer:$steerConv",
+                position = index + 1,
+                laneSize = queuedSteers.size,
+            )
+        }
+        // Lane 4: worker next jobs, durable then RAM, per worker.
+        workerQueue().changes.value.groupBy { it.conversationId }.values.forEach { laneItems ->
+            val ordered = laneItems.sortedBy { it.claimed }
+            ordered.forEachIndexed { index, item ->
                 out += QueueEntry(
                     id = item.id,
                     conversationId = item.conversationId,
@@ -2213,11 +2309,17 @@ class ChatState(
                     kind = "Worker job",
                     workerId = item.conversationId,
                     claimed = item.claimed,
+                    lane = "worker:${item.conversationId}",
+                    position = index + 1,
+                    laneSize = ordered.size,
+                    paused = item.paused,
                 )
             }
+        }
         // RAM worker jobs (persist-failed fallback) keep their order after
-        // the durable ones for that worker.
+        // the durable ones for that worker, in the same lane numbering.
         workerQueuedRam.forEach { (workerId, jobs) ->
+            val durableCount = workerQueue().pendingFor(workerId).size
             jobs.forEachIndexed { index, text ->
                 out += QueueEntry(
                     id = "ram:$workerId:$index",
@@ -2226,13 +2328,24 @@ class ChatState(
                     detail = text,
                     kind = "Worker job",
                     workerId = workerId,
+                    lane = "worker:$workerId",
+                    position = durableCount + index + 1,
+                    laneSize = durableCount + jobs.size,
                 )
             }
         }
         return out
     }
 
-    /** IMP-169: cancel one queued entry by id (capacity run, follow-up, or RAM worker job). */
+    /** Plain-words source for one durable follow-up row (channel, scheduled trigger, or steer fallback). */
+    private fun followDetail(item: com.example.shiina.core.run.QueuedFollowUp): String = when {
+        item.channelPeer != null -> "Channel · ${item.text}"
+        item.provenance.origin.name == "Trigger" -> "Scheduled · ${item.text}"
+        item.source.name == "Fallback" -> "Steer for next task · ${item.text}"
+        else -> item.text
+    }
+
+    /** IMP-169: cancel one queued entry by lane (capacity run, follow-up, steer held in RAM, or worker job). */
     fun cancelQueuedEntry(entry: QueueEntry): Boolean {
         val runKey = entry.runKey
         if (runKey != null) {
@@ -2254,12 +2367,17 @@ class ChatState(
             }
             return false
         }
+        if (entry.lane.startsWith("steer:")) {
+            val before = queuedSteers.size
+            cancelSteer(entry.id)
+            return queuedSteers.size < before
+        }
         val glue = TaskService.liveGlue
         val cancelled = glue?.cancel(entry.id)
         return if (cancelled != null) true else TaskService.liveCenter?.cancelFollowUp(entry.id) ?: false
     }
 
-    /** IMP-169: move one queued entry within its conversation (delta -1 = earlier). */
+    /** IMP-169: move one queued entry one step inside its lane (delta -1 = earlier). */
     fun moveQueuedEntry(entry: QueueEntry, delta: Int): Boolean {
         val runKey = entry.runKey
         if (runKey != null) {
@@ -2281,11 +2399,23 @@ class ChatState(
             if (moved) bumpWorkerRevision()
             return moved
         }
+        if (entry.lane.startsWith("steer:")) return moveQueuedSteer(entry.id, delta)
         val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps ?: return false
         return queue.move(entry.id, delta)
     }
 
-    /** IMP-169: promote one queued entry to the head of its conversation's queue. */
+    /** Move one RAM-held steer inside the open chat's steer order (delta -1 = earlier). */
+    private fun moveQueuedSteer(id: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val index = queuedSteers.indexOfFirst { it.id == id }
+        val target = index + delta
+        if (index < 0 || target !in queuedSteers.indices) return false
+        val steer = queuedSteers.removeAt(index)
+        queuedSteers.add(target, steer)
+        return true
+    }
+
+    /** IMP-169: promote one queued entry to the head of its lane. */
     fun promoteQueuedEntry(entry: QueueEntry): Boolean {
         val runKey = entry.runKey
         if (runKey != null) {
@@ -2306,24 +2436,104 @@ class ChatState(
             if (promoted) bumpWorkerRevision()
             return promoted
         }
+        if (entry.lane.startsWith("steer:")) {
+            val index = queuedSteers.indexOfFirst { it.id == entry.id }
+            if (index <= 0) return false
+            val steer = queuedSteers.removeAt(index)
+            queuedSteers.add(0, steer)
+            return true
+        }
         val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps ?: return false
         return queue.promote(entry.id)
     }
 
-    /** IMP-169: pause the whole queue — cancel every pending follow-up (capacity runs keep their registry rows; cancelling them is per-entry). */
+    /**
+     * IMP-169: hold or release one queued entry in place.
+     * Capacity runs hold through the service center; follow-ups and
+     * worker jobs flip their persisted per-item flag (a paused worker
+     * head is skipped by the worker claim until resumed). Steers held
+     * only in RAM cannot be held — cancel or reorder them instead.
+     * Returns false when the entry is already claimed, already in the
+     * requested state, or its lane has no hold.
+     */
+    fun setQueuedEntryPaused(entry: QueueEntry, paused: Boolean): Boolean {
+        if (entry.claimed) return false
+        val runKey = entry.runKey
+        if (runKey != null) {
+            return TaskService.pauseQueued(appContext.applicationContext, runKey, paused)
+        }
+        val workerId = entry.workerId
+        if (workerId != null) {
+            if (entry.id.startsWith("ram:")) return false
+            val applied = if (paused) workerQueue().pauseItem(entry.id) else workerQueue().resumeItem(entry.id)
+            if (applied) {
+                bumpWorkerRevision()
+                if (!paused) promoteNextWorkerJob(workerId)
+            }
+            return applied
+        }
+        if (entry.lane.startsWith("steer:")) return false
+        val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps ?: return false
+        val applied = if (paused) queue.pauseItem(entry.id) else queue.resumeItem(entry.id)
+        if (applied && !paused) {
+            TaskService.drainFollowUps(appContext.applicationContext, entry.conversationId)
+        }
+        return applied
+    }
+
+    /** IMP-169: the worker queue's persisted global hold, for live sheet refresh. */
+    fun workerQueuePaused() = workerQueue().pausedAll
+
+    /** IMP-169: hold one queued entry in place; see [setQueuedEntryPaused]. */
+    fun pauseQueuedEntry(entry: QueueEntry): Boolean = setQueuedEntryPaused(entry, paused = true)
+
+    /** IMP-169: release one held queued entry; see [setQueuedEntryPaused]. */
+    fun resumeQueuedEntry(entry: QueueEntry): Boolean = setQueuedEntryPaused(entry, paused = false)
+
+    /** IMP-169: whether anything anywhere is currently held (capacity holds, per-item holds, or a queue-wide hold). */
+    fun isQueuePaused(): Boolean {
+        val center = TaskService.liveCenter
+        val followUps = TaskService.liveGlue?.queue ?: center?.followUps
+        return (center?.hasPausedQueued() ?: false) ||
+            (followUps?.pausedAll?.value ?: false) ||
+            followUps?.changes?.value?.any { it.paused && !it.claimed } == true ||
+            workerQueue().pausedAll.value ||
+            workerQueue().changes.value.any { it.paused && !it.claimed }
+    }
+
+    /**
+     * IMP-169: pause the whole queue in place — hold every queued
+     * capacity run, flip the follow-up queue's persisted global hold,
+     * and hold the worker queue the same way. Nothing is cancelled,
+     * nothing moves, and running work keeps going; [resumeAllQueued]
+     * releases everything and drains what is now claimable.
+     * Returns how many entries the hold covers.
+     */
     fun pauseAllQueued(): Int {
-        var count = 0
-        val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
-        queue?.changes?.value?.filter { !it.claimed }?.forEach { item ->
-            if (queue.cancel(item.id) != null) count++
-        }
-        // Worker-owned durable items live in this state's worker queue.
-        workerQueue().changes.value.filter { !it.claimed }.forEach { item ->
-            if (workerQueue().cancel(item.id) != null) count++
-        }
-        workerQueuedRam.values.forEach { count += it.size }
-        workerQueuedRam.clear()
+        val count = queueEntries().count { !it.claimed }
+        TaskService.pauseQueue(appContext.applicationContext, paused = true)
+        workerQueue().pauseAll()
         bumpWorkerRevision()
+        return count
+    }
+
+    /**
+     * IMP-169: release the queue-wide holds and the per-item holds
+     * pause-all set, then start what is claimable (capacity releases
+     * begin through the service; follow-ups drain; worker heads start
+     * through the worker router). Returns how many entries were covered.
+     */
+    fun resumeAllQueued(): Int {
+        val count = queueEntries().count { !it.claimed }
+        // Per-item holds first, so a resumed lane is not still blocked by one.
+        val followUps = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
+        followUps?.changes?.value?.filter { it.paused && !it.claimed }?.forEach { followUps.resumeItem(it.id) }
+        workerQueue().changes.value.filter { it.paused && !it.claimed }
+            .forEach { workerQueue().resumeItem(it.id) }
+        TaskService.pauseQueue(appContext.applicationContext, paused = false)
+        workerQueue().resumeAll()
+        bumpWorkerRevision()
+        WorkerStore.load(appContext).forEach { promoteNextWorkerJob(it.id) }
         return count
     }
 
@@ -2342,6 +2552,8 @@ class ChatState(
         conversationId: String? = null,
         generation: Long = turnGeneration,
         pendingAtMs: Long? = null,
+        // IMP-165: branch origin captured at send time (edit/regenerate).
+        altOriginTurnIndex: Int = -1,
     ) {
         val convId = conversationId ?: activeConversationId()
         tracked(
@@ -2356,7 +2568,7 @@ class ChatState(
                             withContext(replyContext) {
                                 answering = true
                                 if (generation == turnGeneration) {
-                                    answerDesk(text, convId, generation, pendingAtMs)
+                                    answerDesk(text, convId, generation, pendingAtMs, altOriginTurnIndex = altOriginTurnIndex)
                                 } else {
                                     // Switched away while queued behind the lock: the
                                     // pending row send() stored is this turn's record;
@@ -2380,13 +2592,15 @@ class ChatState(
     private suspend fun answerDesk(
         text: String, conversationId: String, generation: Long, pendingAtMs: Long? = null,
         remoteTaskId: String? = null,
+        // IMP-165: branch origin for this send (edit/regenerate), or -1.
+        altOriginTurnIndex: Int = -1,
     ) {
         // P194 defence in depth: a guest conversation never reaches the
         // desk brain (owner-memory recall, dispatch_task). Sends divert
         // in send() already; this covers the steer-fallback enqueueDesk
         // paths, which run the same guest turn instead of the brain.
         if (isGuestConversation(conversationId)) {
-            startGuestTurn(text, conversationId, pendingAtMs)
+            startGuestTurn(text, conversationId, pendingAtMs, altOriginTurnIndex)
             return
         }
         val startedAt = System.currentTimeMillis()
@@ -2408,6 +2622,7 @@ class ChatState(
             persistCompletion(
                 conversationId, pendingAtMs,
                 Turn(text, notice, DeskTurn.STATUS, runId = runId, atMs = startedAt, remoteTaskId = remoteTaskId),
+                altOriginTurnIndex,
             )
             return
         }
@@ -2433,7 +2648,7 @@ class ChatState(
         } catch (e: CancellationException) {
             currentWord = null
             finalizeStreamBubble(bubble, reply)
-            persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId))
+            persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId), altOriginTurnIndex)
             refreshBusy()
             throw e
         } catch (e: Exception) {
@@ -2450,7 +2665,7 @@ class ChatState(
         } else {
             reply.toString()
         }
-        persistCompletion(conversationId, pendingAtMs, Turn(text, completionOutcome, DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId))
+        persistCompletion(conversationId, pendingAtMs, Turn(text, completionOutcome, DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId), altOriginTurnIndex)
         if (failure != null && turnCurrent(conversationId, generation)) {
             items += ChatItem.Msg(
                 ChatMsg(
@@ -2523,6 +2738,7 @@ class ChatState(
                 videos = session?.videos.orEmpty()),
             convId,
         )
+        recordAltFromSession(session, convId)
         attachNotes(session)
         refreshBusy()
         return true
@@ -2593,24 +2809,33 @@ class ChatState(
         store.appendTurn(conversationId ?: activeConversationId(), turn)
     }
 
-    /** Replaces the pending row send() stored for this turn (when still there) with the completed turn, else appends. */
-    private fun persistCompletion(conversationId: String, pendingAtMs: Long?, turn: Turn) {
-        // IMP-165: an edit/regenerate send appends a sibling branch. The
-        // origin is consumed here (the one funnel every reply lands through)
-        // and the new turn's index recorded once it has been appended.
-        val origin = pendingAltOriginTurnIndex
+    /**
+     * Replaces the pending row send() stored for this turn (when still there)
+     * with the completed turn, else appends. [altOriginTurnIndex] is the
+     * IMP-165 branch origin captured at send time (edit/regenerate); the
+     * freshly landed turn is recorded as its sibling in [conversationId]
+     * itself, so the record survives a switch away mid-run.
+     */
+    private fun persistCompletion(
+        conversationId: String, pendingAtMs: Long?, turn: Turn, altOriginTurnIndex: Int = -1,
+    ) {
         val replaced = pendingAtMs != null &&
             store.removeTurnAt(conversationId) { it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == pendingAtMs }
-        if (replaced) {
+        val landedIdx = if (replaced) {
             store.appendTurn(conversationId, turn)
+            val idx = store.turns(conversationId).lastIndex
+            if (idx >= 0) idx else -1
         } else {
             persist(turn, conversationId)
+            store.turns(conversationId).lastIndex
         }
-        if (origin >= 0 && conversationId == activeId) {
-            pendingAltOriginTurnIndex = -1
-            val landed = store.turns(conversationId).lastIndex
-            if (landed > origin) recordSentAlternative(origin, landed)
+        if (altOriginTurnIndex >= 0 && landedIdx > altOriginTurnIndex && landedIdx >= 0) {
+            TurnAltStore.recordAlternative(appContext, conversationId, altOriginTurnIndex, landedIdx)
+            if (conversationId == activeId) refreshAltBranches()
         }
+        // IMP-165: the one-shot regenerate model is consumed by this
+        // completion (desk/guest paths; task paths consume at dispatch).
+        if (altOriginTurnIndex >= 0) pendingAltModel = null
     }
 
     /**
@@ -2637,6 +2862,7 @@ class ChatState(
     private fun setActive(id: String?) {
         activeId = id
         if (Looper.myLooper() == Looper.getMainLooper()) conversationId = id else main.post { conversationId = id }
+        if (Looper.myLooper() == Looper.getMainLooper()) chatPinsRevision++ else main.post { chatPinsRevision++ }
     }
 
     private fun newDeskRunId(): String = DeskTurn.RUN_PREFIX + UUID.randomUUID()
@@ -2888,6 +3114,8 @@ class ChatState(
     private fun startDirectTask(
         goal: String, title: String, goalImageFiles: List<java.io.File> = emptyList(),
         conversationId: String? = null, generation: Long = turnGeneration,
+        // IMP-165: branch origin for this send (edit/regenerate), or -1.
+        altOriginTurnIndex: Int = -1,
     ) {
         val convId = conversationId ?: activeId
         val resolved = resolveForSend(convId)
@@ -2908,6 +3136,7 @@ class ChatState(
         val session = TaskSession(
             UUID.randomUUID().toString(), title = title, words = goal,
             conversationId = convId, generation = generation,
+            altOriginTurnIndex = altOriginTurnIndex,
         )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
@@ -2924,7 +3153,11 @@ class ChatState(
      * phone task from it. Untracked, the finish paths speak the result
      * directly (as for attachment tasks).
      */
-    private fun startGuestTurn(text: String, conversationId: String? = activeId, pendingAtMs: Long? = null) {
+    private fun startGuestTurn(
+        text: String, conversationId: String? = activeId, pendingAtMs: Long? = null,
+        // IMP-165: branch origin for this send (edit/regenerate), or -1.
+        altOriginTurnIndex: Int = -1,
+    ) {
         val resolved = resolveForSend(conversationId)
         if (resolved == null) {
             val notice = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider."
@@ -2943,6 +3176,7 @@ class ChatState(
                 persistCompletion(
                     conversationId ?: activeConversationId(), pendingAtMs,
                     Turn(text, notice, DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()),
+                    altOriginTurnIndex,
                 )
             } else if (conversationId != null && conversationId != activeId) {
                 persist(
@@ -2958,6 +3192,7 @@ class ChatState(
             attendance = if (conversationId == activeId)
                 com.example.shiina.core.run.Attendance.Present
             else com.example.shiina.core.run.Attendance.Unattended,
+            altOriginTurnIndex = altOriginTurnIndex,
         )
         tasksById[session.taskId] = session
         startTaskRunner(session, resolved.chatModel, text, buildPriorTurns(session.conversationId))
@@ -3213,7 +3448,17 @@ class ChatState(
      * child conversation opens on the parent desk turns; the core renders
      * desk turns specially). The current goal travels separately.
      */
-    private fun buildPriorTurns(conversationId: String? = activeId): List<Turn> = store.turns(conversationId).takeLast(10)
+    private fun buildPriorTurns(conversationId: String? = activeId): List<Turn> {
+        // IMP-165: tasks see only the shown alternative of each branched
+        // turn (see prepare); the tail window is taken after the filter.
+        val all = store.turns(conversationId)
+        val shown = if (conversationId != null && conversationId == activeId) {
+            AltBranches.shownTurns(all, altBranches, altSelections)
+        } else if (conversationId != null) {
+            AltBranches.shownTurns(all, TurnAltStore.alternatives(appContext, conversationId), TurnAltStore.selections(appContext, conversationId))
+        } else all
+        return shown.takeLast(10)
+    }
 
     // --- Shiina ChatReduce semantics, adapted to TaskCard/ChatItem UI state ---
 
@@ -3451,8 +3696,27 @@ class ChatState(
                     outcomeSystemType = "failed"),
                 session.conversationId,
             )
+            recordAltFromSession(session, session.conversationId)
         }
         refreshBusy()
+    }
+
+    /**
+     * IMP-165: when a finished session carried a branch origin
+     * ([TaskSession.altOriginTurnIndex] from an edit/regenerate send), record
+     * its freshly persisted result turn as the origin's sibling. Called
+     * right after the result turn lands, so the landed index is the store
+     * tail. Workers never branch (their record is the job turn itself).
+     */
+    private fun recordAltFromSession(session: TaskSession?, conversationId: String?) {
+        val origin = session?.altOriginTurnIndex ?: -1
+        val convId = conversationId ?: session?.conversationId ?: return
+        if (origin < 0 || session?.workerId != null) return
+        val landed = store.turns(convId).lastIndex
+        if (landed > origin && landed >= 0) {
+            TurnAltStore.recordAlternative(appContext, convId, origin, landed)
+            if (convId == activeId) refreshAltBranches()
+        }
     }
 
     private fun finishTaskCancelled(session: TaskSession) {
@@ -4517,6 +4781,10 @@ class ChatState(
         currentWord = null
         deskStreaming = false
         working = false; thinking = false; needsAnswer = false; elapsed = 0
+        // IMP-165: an armed edit/regenerate origin or model override belongs
+        // to the chat being left; a switch must never branch the next send.
+        pendingAltOriginTurnIndex = -1
+        pendingAltModel = null
     }
 
     fun addAttachment(att: Attachment) { attachments += att }

@@ -280,18 +280,14 @@ fun ShiinaRoot() {
     }
     // IMP-161: gradient background luminance is the mean of its endpoint
     // luminances; it drives polarity and the readability scrim like an image.
-    val gradientLuminance = Appearance.gradientLuminance(
-        Appearance.luminance(
-            (gradientStartArgb shr 16) and 0xFF,
-            (gradientStartArgb shr 8) and 0xFF,
-            gradientStartArgb and 0xFF,
-        ),
-        Appearance.luminance(
-            (gradientEndArgb shr 16) and 0xFF,
-            (gradientEndArgb shr 8) and 0xFF,
-            gradientEndArgb and 0xFF,
-        ),
-    )
+    val gradientLuminance: Float = Appearance.gradientLuminance(
+        (gradientStartArgb shr 16) and 0xFF,
+        (gradientStartArgb shr 8) and 0xFF,
+        gradientStartArgb and 0xFF,
+        (gradientEndArgb shr 16) and 0xFF,
+        (gradientEndArgb shr 8) and 0xFF,
+        gradientEndArgb and 0xFF,
+    ) ?: 0f
     val studioLuminance = when (backgroundKind) {
         BackgroundKind.GRADIENT -> gradientLuminance
         BackgroundKind.IMAGE -> bgLuminance
@@ -564,6 +560,10 @@ fun ShiinaRoot() {
                     when {
                         slotId == CapsuleShortcutsPrefs.SLOT_NEW_CHAT -> { newChat(); popToChat() }
                         slotId == CapsuleShortcutsPrefs.SLOT_VOICE_CALL -> push(Route.VoiceCall)
+                        // IMP-168 dock Voice note tile: same destination
+                        // as Voice call; the dock distinguishes the
+                        // one-tap note intent in its label/icon only.
+                        slotId == CapsuleShortcutsPrefs.SLOT_VOICE_NOTE -> push(Route.VoiceCall)
                         slotId == CapsuleShortcutsPrefs.SLOT_TEACH -> push(Route.Teach)
                         slotId == CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA -> popToChat()
                         // IMP-168 quick-action dock tiles: Ask Screen stages a

@@ -40,6 +40,7 @@ import com.example.shiina.ui.components.clickOnlyGesture
 import com.example.shiina.ui.components.menuTapGestures
 import com.example.shiina.ui.components.rememberMenuGestureActions
 import com.example.shiina.tasks.SaveAsTaskDialog
+import com.example.shiina.settings.ProviderStore
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -81,6 +82,8 @@ fun MessageLongPress(
     var savingTask by remember(msg.id) { mutableStateOf(false) }
     // #8: the one "Try again from here" entry opens this small chooser.
     var showTryAgain by remember(msg.id) { mutableStateOf(false) }
+    // IMP-165: regenerate-with-model chooser (assistant bubbles only).
+    var showRegenModels by remember(msg.id) { mutableStateOf(false) }
     // IMP-092: transient Copy feedback (menu closes on tap, so the label
     // state lives on the long-press host until the next open).
     var copied by remember(msg.id) { mutableStateOf(false) }
@@ -117,13 +120,16 @@ fun MessageLongPress(
                 onClick = { menuActions.dismiss(); selecting = true },
             )
             // IMP-164: bookmark/pin this message (persisted per conversation).
+            // Route through ChatState so the screen recomposes (pinned chip,
+            // filter, search matches) instead of keeping a stale snapshot.
+            @Suppress("UNUSED_EXPRESSION") state.chatPinsRevision
             val conversationId = state.conversationId ?: "shiina-chat"
             val pinned = ChatPins.isPinned(context, conversationId, msg.id)
             DropdownMenuItem(
                 text = { Text(if (pinned) "Unpin message" else "Pin message") },
                 onClick = {
                     menuActions.dismiss()
-                    ChatPins.toggle(context, conversationId, msg.id)
+                    state.toggleMessagePin(context, conversationId, msg.id)
                 },
             )
             // IMP-165: one Edit entry — queued bubbles withdraw-and-edit,
@@ -150,6 +156,10 @@ fun MessageLongPress(
                 DropdownMenuItem(
                     text = { Text("Regenerate") },
                     onClick = { menuActions.dismiss(); state.regenerateMessage(msg) },
+                )
+                DropdownMenuItem(
+                    text = { Text("Regenerate with model…") },
+                    onClick = { menuActions.dismiss(); showRegenModels = true },
                 )
                 DropdownMenuItem(
                     text = { Text("Branch from here") },
@@ -229,6 +239,50 @@ fun MessageLongPress(
                 onSaved = { savingTask = false },
             )
         }
+        // IMP-165: regenerate with a different model for this retry only.
+        // The list is the saved providers' models (the same pool the
+        // composer's model choice resolves from); an unknown pick simply
+        // falls back in resolveForSend, so nothing here can break a send.
+        if (showRegenModels) {
+            val colors = LocalShiinaColors.current
+            val models = remember(context) {
+                runCatching { ProviderStore.load(context) }.getOrDefault(emptyList())
+                    .flatMap { p -> p.models.map { m -> p.name to m } }
+            }
+            AlertDialog(
+                onDismissRequest = { showRegenModels = false },
+                containerColor = colors.surface,
+                title = { Text("Regenerate with model", style = ShiinaType.Title, color = colors.ink) },
+                text = {
+                    Column {
+                        if (models.isEmpty()) {
+                            Text(
+                                "No saved provider models yet — add one in Settings, or use plain Regenerate.",
+                                style = ShiinaType.Body, color = colors.ink2,
+                            )
+                        } else {
+                            Text(
+                                "The retry runs on the picked model only; your chat's model choice stays as is.",
+                                style = ShiinaType.Body, color = colors.ink2,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            models.take(12).forEach { (provider, model) ->
+                                TextButton(onClick = {
+                                    showRegenModels = false
+                                    state.regenerateMessage(msg, model = model)
+                                }) {
+                                    Text("$model · $provider", color = colors.accent)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showRegenModels = false }) { Text("Close", color = colors.ink) }
+                },
+            )
+        }
     }
 }
 
@@ -260,7 +314,7 @@ fun EditMessageBanner(state: ChatState) {
     if (state.editingMsgId == null) return
     Surface(color = c.warnSoft, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Editing message — sending replaces the queued one.", style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
+            Text("Editing message — sending creates a new version under < n/m >; the original stays here.", style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
             Text(
                 "Cancel edit", style = ShiinaType.Caption, color = c.warn,
                 modifier = Modifier.heightIn(min = 48.dp).padding(6.dp).clickOnlyGesture {

@@ -21,7 +21,8 @@ enum class QueuedSource { Explicit, Fallback }
 
 /**
  * What waits in this conversation for the next task to start: items the user chose to queue, or steers that missed the current task.
- * [claimed] [claimed] is memory-only: the service has taken it and is registering the run; if the process is killed now, after restart it is still pending (rerun rather than lose it).
+ * [claimed] is memory-only: the service has taken it and is registering the run; if the process is killed now, after restart it is still pending (rerun rather than lose it).
+ * [paused] is the IMP-169 queue-manager hold: persisted, never claimed while set, and clearable by resume so the item keeps its place.
  */
 data class QueuedFollowUp(
     val id: String,
@@ -43,25 +44,35 @@ data class QueuedFollowUp(
      * [FollowUpQueue.claimNext]'s includeWorkerOwned to claim these.
      */
     val workerOwned: Boolean = false,
+    /** IMP-169: the user paused this one item; it stays queued but is never claimed until resumed. Persisted like the rest of the item. */
+    val paused: Boolean = false,
 )
 
 /** How queued items are persisted; tests swap in an in-memory implementation. */
 interface FollowUpQueueStore {
     fun load(): List<QueuedFollowUp>
     fun save(items: List<QueuedFollowUp>)
+
+    /** IMP-169 global queue hold, persisted beside the items; false by default so old stores keep working. */
+    fun loadPaused(): Boolean = false
+    fun savePaused(paused: Boolean) {}
 }
 
 /** An in-memory-only queue, for tests. */
 class MemoryFollowUpQueueStore(initial: List<QueuedFollowUp> = emptyList()) : FollowUpQueueStore {
     private var items = initial.toList()
+    private var paused = false
     @Synchronized override fun load(): List<QueuedFollowUp> = items
     @Synchronized override fun save(items: List<QueuedFollowUp>) { this.items = items.toList() }
+    @Synchronized override fun loadPaused(): Boolean = paused
+    @Synchronized override fun savePaused(paused: Boolean) { this.paused = paused }
 }
 
 /**
  * Persistence of the queue ledger (pure JVM): on each add/remove, write a temp file, fsync, then atomically replace.
  * When unreadable, move the original file aside to `.corrupt-<timestamp>` as a kept scene and treat it as an empty queue, without overwriting a file the user may still want to see.
- * `claimed` `claimed` is not persisted: if the process is killed after claiming but before registering the run, the entry is still pending after restart. P31 (core; host picks the file).
+ * `claimed` is not persisted: if the process is killed after claiming but before registering the run, the entry is still pending after restart. P31 (core; host picks the file).
+ * IMP-169: the per-item `paused` flag and the global queue hold ride along — `paused` in each item JSON, the global hold in a sibling sidecar file so old ledgers stay readable.
  */
 class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
     @Synchronized override fun load(): List<QueuedFollowUp> {
@@ -83,6 +94,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     channelPeer = channelPeer(o),
                     channelMessageId = o["channelMessageId"]?.jsonPrimitive?.contentOrNull,
                     workerOwned = o["workerOwned"]?.jsonPrimitive?.contentOrNull == "true",
+                    paused = o["paused"]?.jsonPrimitive?.contentOrNull == "true",
                 )
             }.distinctBy { it.id }
         }.getOrElse {
@@ -114,11 +126,27 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                 }) }
                 put("channelMessageId", q.channelMessageId)
                 put("workerOwned", q.workerOwned)
+                put("paused", q.paused)
             }
         }).toString()
         if (!AtomicFiles.write(file, json, durable = true, move = AtomicFiles.Move.Rename)) {
             AtomicFiles.tempFor(file).delete()
             error("follow-up queue rename failed")
+        }
+    }
+
+    /** IMP-169 global hold sidecar (sibling of the ledger); unreadable or absent reads as not paused. */
+    private fun pausedFile(): File = File(file.parentFile, file.name + ".paused")
+
+    @Synchronized override fun loadPaused(): Boolean =
+        runCatching { pausedFile().takeIf { it.isFile }?.readText()?.trim() == "true" }.getOrDefault(false)
+
+    @Synchronized override fun savePaused(paused: Boolean) {
+        val target = pausedFile()
+        target.parentFile?.mkdirs()
+        if (!AtomicFiles.write(target, paused.toString(), durable = true, move = AtomicFiles.Move.Rename)) {
+            AtomicFiles.tempFor(target).delete()
+            error("follow-up queue pause rename failed")
         }
     }
 
@@ -149,11 +177,16 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
 /**
  * Persistent FIFO for the next task in the same conversation: explicitly queued items and steer fallbacks both live here.
  * The service claims one item per conversation at a time ([claimNext]); after claiming it registers the run, and [remove]s it only when execution truly starts.
- * `changes` `changes` is the UI's sole source (including claimed-but-not-removed items, which the UI hides by `claimed`).
+ * `changes` is the UI's sole source (including claimed-but-not-removed items, which the UI hides by `claimed`).
+ * IMP-169 pause: a per-item [QueuedFollowUp.paused] hold plus a queue-wide [pausedAll] hold; [claimNext] skips both, so pausing never loses or moves an item.
  */
 class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueStore()) {
     private val _changes = MutableStateFlow(store.load())
     val changes: StateFlow<List<QueuedFollowUp>> = _changes.asStateFlow()
+
+    /** IMP-169: the queue-wide hold; while true, [claimNext] claims nothing. Persisted in the store sidecar. */
+    private val _pausedAll = MutableStateFlow(runCatching { store.loadPaused() }.getOrDefault(false))
+    val pausedAll: StateFlow<Boolean> = _pausedAll.asStateFlow()
 
     /** Idempotent by id: enqueueing the same utterance again replaces it with a fresh unclaimed version (send racing finish). */
     @Synchronized
@@ -175,15 +208,17 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
     /**
      * Claim the next item: only items in an idle conversation that are not yet claimed; with [onlyConversation], only that conversation is considered.
      * Without a conversation, at most one item per conversation is claimed (in queue order). Claiming is not persisted: death before registration retries, and after registration the run record's followUpId dedups.
+     * IMP-169: while the queue is globally paused nothing is claimed, and a per-item paused item is skipped for the next claimable one in its conversation (a paused head no longer blocks the lane).
      */
     @Synchronized
     fun claimNext(isFree: (String) -> Boolean, onlyConversation: String? = null,
         includeWorkerOwned: Boolean = false,
         alreadyStarted: (QueuedFollowUp) -> Boolean = { false }): List<QueuedFollowUp> {
+        if (_pausedAll.value) return emptyList()
         val picked = mutableListOf<QueuedFollowUp>()
         val conversations = mutableSetOf<String>()
         for (item in _changes.value) {
-            if (item.claimed || alreadyStarted(item)) continue
+            if (item.claimed || item.paused || alreadyStarted(item)) continue
             // Worker-owned next jobs belong to the worker router's own queue
             // claim; the service drain (includeWorkerOwned=false) must skip them.
             if (item.workerOwned && !includeWorkerOwned) continue
@@ -213,6 +248,49 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
         val current = _changes.value
         if (current.isEmpty() || !publish(emptyList())) return emptyList()
         return current
+    }
+
+    /**
+     * IMP-169 queue manager: hold one unclaimed item in place (persisted).
+     * False when the item is missing, already claimed, or already paused —
+     * a claimed item is already starting and cannot be held back.
+     */
+    @Synchronized
+    fun pauseItem(id: String): Boolean = setItemPaused(id, paused = true)
+
+    /** IMP-169 queue manager: release one item's hold (persisted); it keeps its queue place. False when missing, claimed, or not paused. */
+    @Synchronized
+    fun resumeItem(id: String): Boolean = setItemPaused(id, paused = false)
+
+    private fun setItemPaused(id: String, paused: Boolean): Boolean {
+        val current = _changes.value
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val item = current[index]
+        if (item.claimed || item.paused == paused) return false
+        val next = current.toMutableList()
+        next[index] = item.copy(paused = paused)
+        return publish(next)
+    }
+
+    /**
+     * IMP-169 queue manager: hold the whole queue (persisted sidecar).
+     * Nothing is claimed while held; running work is untouched and every
+     * item keeps its place. False when already paused or the write fails.
+     */
+    @Synchronized
+    fun pauseAll(): Boolean = setPausedAll(paused = true)
+
+    /** IMP-169 queue manager: release the queue-wide hold (persisted). False when not paused or the write fails. */
+    @Synchronized
+    fun resumeAll(): Boolean = setPausedAll(paused = false)
+
+    private fun setPausedAll(paused: Boolean): Boolean {
+        if (_pausedAll.value == paused) return false
+        return runCatching {
+            store.savePaused(paused)
+            _pausedAll.value = paused
+        }.isSuccess
     }
 
     @Synchronized

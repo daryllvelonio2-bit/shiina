@@ -363,19 +363,26 @@ fun ChatScreen(
     // the pinned chip in the header scrolls to the pinned message.
     var chatSearchOpen by rememberSaveable { mutableStateOf(false) }
     var chatSearchQuery by rememberSaveable { mutableStateOf("") }
-    var chatPinsVersion by remember { mutableStateOf(0) }
     var chatSearchIndex by remember { mutableStateOf(-1) }
     var chatHighlightedId by remember { mutableStateOf<String?>(null) }
-    val pinnedIds = remember(conversationId, chatPinsVersion) {
+    var chatPinnedOnly by rememberSaveable { mutableStateOf(false) }
+    val pinnedIds = remember(conversationId, state.chatPinsRevision) {
         ChatPins.load(context, conversationId)
     }
-    val visibleItems = remember(state.items, chatSearchQuery, pinnedIds) {
-        val q = chatSearchQuery.trim().lowercase()
-        if (q.isEmpty()) state.items else state.items.filter { item ->
-            when (item) {
-                is ChatItem.Msg -> item.msg.id in pinnedIds || item.msg.text.lowercase().contains(q)
-                is ChatItem.Task -> item.card.title.lowercase().contains(q)
-                else -> false
+    val visibleItems = remember(state.items, chatSearchQuery, chatPinnedOnly, pinnedIds) {
+        val q = chatSearchQuery.trim()
+        when {
+            chatPinnedOnly -> state.items.filter { item ->
+                (item is ChatItem.Msg && ChatPins.isPinnedVisible(item.msg.id, pinnedIds)) ||
+                    (item is ChatItem.Task && ChatPins.isVisible(item.card.id, item.card.title, q, pinnedIds) && q.isNotEmpty())
+            }
+            q.isEmpty() -> state.items
+            else -> state.items.filter { item ->
+                when (item) {
+                    is ChatItem.Msg -> ChatPins.isVisible(item.msg.id, item.msg.text, q, pinnedIds)
+                    is ChatItem.Task -> ChatPins.isVisible(item.card.id, item.card.title, q, pinnedIds)
+                    else -> false
+                }
             }
         }
     }
@@ -397,7 +404,10 @@ fun ChatScreen(
         chatHighlightedId = when (item) {
             is ChatItem.Msg -> item.msg.id
             is ChatItem.Task -> item.card.id
-            else -> null
+            is ChatItem.Work -> "work:" + item.taskId
+            is ChatItem.PendingSave -> "save:" + item.id
+            is ChatItem.PendingBranch -> "branch:" + item.id
+            null -> null
         }
         scope.launch {
             runCatching { listState.animateScrollToItem(visibleIndex) }
@@ -457,28 +467,32 @@ fun ChatScreen(
     val showTimeMarks = visibleState.first
     val visibleSources = visibleState.second
     // IMP-165: stored-turn index behind each visible bubble (for the
-    // alternative-branches < n/m > switcher); text+time matched like
-    // ChatState.storedTurnIndexOf, -1 for live/streaming bubbles.
+    // alternative-branches < n/m > switcher). Best match wins: exact
+    // text+time first, then a same-group turn (a shown sibling resolves to
+    // its origin), then text-only. Live/streaming bubbles map to nothing.
     val altTurnIndex = remember(visibleItems, state.altBranches, state.altSelections) {
-        val byLabel = HashMap<String, Int>()
-        visibleItems.forEachIndexed { i, item ->
-            if (item is ChatItem.Msg) {
-                val msg = item.msg
-                val key = "${msg.role}|${msg.text}|${msg.timeMs}"
-                if (key !in byLabel) byLabel[key] = i
-            }
-        }
         val turns = try { state.storedTurnsForAlt() } catch (_: Exception) { emptyList() }
+        val groupOf = HashMap<Int, Int>()
+        for ((origin, siblings) in state.altBranches) {
+            groupOf[origin] = origin
+            for (s in siblings) groupOf[s] = origin
+        }
         HashMap<Int, Int>().apply {
             visibleItems.forEachIndexed { i, item ->
                 if (item is ChatItem.Msg) {
                     val msg = item.msg
-                    val at = turns.indexOfLast { t ->
+                    val exact = turns.indexOfLast { t ->
+                        ((t.outcome == msg.text && msg.role == Role.Assistant) ||
+                            (t.userText == msg.text && msg.role == Role.User) ||
+                            (com.example.shiina.core.agent.AttachmentLines.words(t.userText) == msg.text && msg.role == Role.User)) &&
+                            (msg.timeMs == null || t.atMs == msg.timeMs)
+                    }
+                    val at = if (exact >= 0) exact else turns.indexOfLast { t ->
                         (t.outcome == msg.text && msg.role == Role.Assistant) ||
                             (t.userText == msg.text && msg.role == Role.User) ||
                             (com.example.shiina.core.agent.AttachmentLines.words(t.userText) == msg.text && msg.role == Role.User)
                     }
-                    if (at >= 0) put(i, at)
+                    if (at >= 0) put(i, groupOf[at] ?: at)
                 }
             }
         }
@@ -588,7 +602,13 @@ fun ChatScreen(
                             // IMP-165: < n/m > alternative switcher for this answer.
                             AltSwitcherRow(state, altTurnIndex[index])
                         }
-                        is ChatItem.Task -> Column {
+                        is ChatItem.Task -> Column(
+                            Modifier.then(
+                                if (item.card.id == chatHighlightedId) {
+                                    Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                } else Modifier,
+                            ),
+                        ) {
                             DeskTaskCardView(
                                 card = item.card,
                                 elapsedSeconds = {
@@ -607,15 +627,37 @@ fun ChatScreen(
                             )
                             DeskTaskExtras(item.card, onOpenKeptPage)
                         }
-                        is ChatItem.Work -> WorkBlock(item.progress, item.elapsedSeconds)
-                        is ChatItem.PendingSave -> PendingSaveCard(
-                            item = item,
-                            onChoose = { choice -> state.resolvePendingSave(item.id, choice) },
-                        )
-                        is ChatItem.PendingBranch -> PendingBranchCard(
-                            item = item,
-                            onChoose = { choice -> state.resolvePendingBranch(item.id, choice) },
-                        )
+                        is ChatItem.Work -> Column(
+                            Modifier.then(
+                                if ("work:" + item.taskId == chatHighlightedId) {
+                                    Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                } else Modifier,
+                            ),
+                        ) { WorkBlock(item.progress, item.elapsedSeconds) }
+                        is ChatItem.PendingSave -> Column(
+                            Modifier.then(
+                                if ("save:" + item.id == chatHighlightedId) {
+                                    Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                } else Modifier,
+                            ),
+                        ) {
+                            PendingSaveCard(
+                                item = item,
+                                onChoose = { choice -> state.resolvePendingSave(item.id, choice) },
+                            )
+                        }
+                        is ChatItem.PendingBranch -> Column(
+                            Modifier.then(
+                                if ("branch:" + item.id == chatHighlightedId) {
+                                    Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                } else Modifier,
+                            ),
+                        ) {
+                            PendingBranchCard(
+                                item = item,
+                                onChoose = { choice -> state.resolvePendingBranch(item.id, choice) },
+                            )
+                        }
                     }
                 }
                 if (state.thinking) {
@@ -675,6 +717,8 @@ fun ChatScreen(
             onVoiceSettings = { (onOpenVoiceSettings ?: { onMenuAction("Voice chat settings") })() },
             onTasksInChat = { showDeskTasks = true },
             onQueue = { showQueue = true },
+            queueCount = remember(state.workerRevision, state.queuedSteers.size) { state.queueEntries().size },
+            queuePaused = state.isQueuePaused(),
             onTerminal = { (onOpenTerminal ?: { onMenuAction("Terminal") })() },
             onExport = {
                 (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
@@ -702,9 +746,15 @@ fun ChatScreen(
                 ) {
                     if (pinnedIds.isNotEmpty()) {
                         Surface(
-                            color = c.fill, shape = RoundedCornerShape(16.dp),
+                            color = if (chatPinnedOnly) c.accentSoft else c.fill,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.testTag("chat/pinned-chip")
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { jumpToPinned() },
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    chatPinnedOnly = !chatPinnedOnly
+                                    chatSearchIndex = -1
+                                    chatHighlightedId = null
+                                    if (chatPinnedOnly) jumpToPinned()
+                                },
                         ) {
                             Row(
                                 Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -716,14 +766,19 @@ fun ChatScreen(
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
-                                    "Pinned",
+                                    if (chatPinnedOnly) "Pinned only" else "Pinned",
                                     style = ShiinaType.Caption, color = c.ink2,
                                 )
                             }
                         }
                     }
                     Text(
-                        if (searchMatches.isEmpty()) "No matches" else "${searchMatches.size} match${if (searchMatches.size == 1) "" else "es"}",
+                        when {
+                            searchMatches.isEmpty() -> "No matches"
+                            ChatPins.matchPosition(searchMatches, chatSearchIndex) > 0 ->
+                                "${ChatPins.matchPosition(searchMatches, chatSearchIndex)} of ${searchMatches.size}"
+                            else -> "${searchMatches.size} match${if (searchMatches.size == 1) "" else "es"}"
+                        },
                         style = ShiinaType.Caption, color = c.ink3,
                     )
                     Spacer(Modifier.weight(1f))
@@ -746,6 +801,7 @@ fun ChatScreen(
                         modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
                             chatSearchOpen = false
                             chatSearchQuery = ""
+                            chatPinnedOnly = false
                             chatSearchIndex = -1
                             chatHighlightedId = null
                         },
@@ -827,6 +883,7 @@ fun ChatScreen(
                 onDismissNote = { composerNote = null },
                 onShowPlus = { showPlus = true },
                 onShowNextTurn = { showNextTurn = true },
+                onShowQueue = { showQueue = true },
             )
         }
 
@@ -1001,6 +1058,8 @@ private fun ChatHeader(
     onVoiceSettings: () -> Unit = { onMenuAction("Voice chat settings") },
     onTasksInChat: () -> Unit = { onMenuAction("Tasks in this chat") },
     onQueue: () -> Unit = { onMenuAction("Task queue") },
+    queueCount: Int = 0,
+    queuePaused: Boolean = false,
     onTerminal: () -> Unit = { onMenuAction("Terminal") },
     onExport: () -> Unit = { onMenuAction("Export conversation") },
     onSearchInChat: () -> Unit = {},
@@ -1040,7 +1099,21 @@ private fun ChatHeader(
             // the same entries for discoverability parity.
             HeaderIcon(ShiinaIcons.Terminal, "Terminal") { onTerminal() }
             HeaderIcon(ShiinaIcons.List, "Tasks in this chat") { onTasksInChat() }
-            HeaderIcon(ShiinaIcons.Clock, "Task queue") { onQueue() }
+            Box {
+                HeaderIcon(ShiinaIcons.Clock, "Task queue") { onQueue() }
+                if (queueCount > 0) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
+                            .background(if (queuePaused) c.warn else c.accent, CircleShape)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            queueCount.toString(), style = ShiinaType.Caption,
+                            color = c.surface, maxLines = 1,
+                        )
+                    }
+                }
+            }
             ChatMoreMenu(
                 hasHistory = hasHistory,
                 onNewChat = onNewChat,
@@ -1244,11 +1317,13 @@ fun DeskTasksSheet(tasks: List<TaskCard>, onDismiss: () -> Unit, onOpenTask: (St
 }
 
 /** IMP-169: Task Queue & Priority Manager sheet. Lists every queued
- *  background/channel/scheduled/follow-up run across chats with
- *  Inspect (tap -> open its conversation), Reorder (up/down within its
- *  conversation), Promote (head of its conversation), Pause all, and
- *  Cancel per entry. Claimed entries are already starting: shown with
- *  no actions the core would refuse. */
+ * background/channel/scheduled/follow-up/run across chats, grouped by
+ * lane (capacity, next task, steer) with its position in that lane as
+ * its priority. Actions: Inspect (tap, then Open chat), Reorder
+ * (up/down within the lane), Promote (head of the lane), Pause or
+ * Resume per entry, Pause all or Resume all, and Cancel per entry.
+ * Claimed entries are already starting: shown with no actions the
+ * core would refuse. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskQueueSheet(
@@ -1260,12 +1335,27 @@ fun TaskQueueSheet(
     val sheetState = rememberModalBottomSheetState()
     // Recompose on worker queue edits (RAM jobs) and follow-up changes.
     @Suppress("UNUSED_EXPRESSION") state.workerRevision
+    @Suppress("UNUSED_EXPRESSION") state.queuedSteers.size
+    val serviceQueue = com.example.shiina.task.TaskService.liveGlue?.queue
+        ?: com.example.shiina.task.TaskService.liveCenter?.followUps
+    val serviceChanges by (serviceQueue?.changes ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.example.shiina.core.run.QueuedFollowUp>()))
+        .collectAsState()
+    val servicePaused by (serviceQueue?.pausedAll
+        ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+    val workerPaused by state.workerQueuePaused().collectAsState()
     var entries by remember { mutableStateOf(state.queueEntries()) }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var confirmPause by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
 
     fun refresh() { entries = state.queueEntries() }
+
+    // Live refresh: any queue lane change while the sheet is open rebuilds
+    // the rows, so a manager never acts on a stale snapshot.
+    androidx.compose.runtime.LaunchedEffect(serviceChanges, workerPaused, servicePaused, state.queuedSteers.toList()) {
+        refresh()
+    }
+    val anyPaused = entries.any { it.paused } || servicePaused || workerPaused
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
         Column(
@@ -1275,6 +1365,15 @@ fun TaskQueueSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Task queue", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+                if (anyPaused) {
+                    TextButton(onClick = {
+                        val n = state.resumeAllQueued()
+                        refresh()
+                        note = if (n > 0) "Resumed $n queued item(s)." else "Nothing held to resume."
+                    }) {
+                        Text("Resume all", color = c.accent)
+                    }
+                }
                 if (entries.isNotEmpty()) {
                     TextButton(onClick = { confirmPause = true }) {
                         Text("Pause all", color = c.bad)
@@ -1283,15 +1382,18 @@ fun TaskQueueSheet(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "Queued work across chats. Promote puts an item first in its chat; reorder moves it one step.",
+                "Queued work across chats, by lane. Promote puts an item first in its lane; reorder moves it one step.",
                 style = ShiinaType.Caption, color = c.ink3,
             )
             Spacer(Modifier.height(12.dp))
             if (entries.isEmpty()) {
                 Text("Nothing is queued right now.", style = ShiinaType.Body, color = c.ink2)
             } else {
-                entries.forEachIndexed { index, entry ->
+                entries.forEach { entry ->
                     val expanded = expandedId == entry.id
+                    val posHint = if (entry.laneSize > 1) " · #${entry.position + 1} of ${entry.laneSize}" else ""
+                    val atTop = entry.position <= 0
+                    val atBottom = entry.position >= entry.laneSize - 1
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .clickable { expandedId = if (expanded) null else entry.id }
@@ -1304,35 +1406,45 @@ fun TaskQueueSheet(
                                     style = ShiinaType.Body, color = c.ink, maxLines = 1,
                                 )
                                 Text(
-                                    "${entry.kind} · ${entry.detail}" +
-                                        if (entry.claimed) " · starting…" else "",
+                                    "${entry.kind}$posHint · ${entry.detail}" +
+                                        if (entry.claimed) " · starting…" else if (entry.paused) " · paused" else "",
                                     style = ShiinaType.Caption, color = c.ink3, maxLines = 1,
                                 )
                             }
                             if (!entry.claimed) {
                                 QueueIconButton(
-                                    icon = ShiinaIcons.UpArrow,
+                                    icon = ShiinaIcons.ChevronUp,
                                     label = "Move earlier",
-                                    enabled = index > 0,
+                                    enabled = !atTop,
                                 ) {
                                     if (state.moveQueuedEntry(entry, -1)) refresh()
-                                    else note = "Could not move — it is already first in its chat."
+                                    else note = "Could not move — it is already first in its lane."
                                 }
                                 QueueIconButton(
                                     icon = ShiinaIcons.ChevronDown,
                                     label = "Move later",
-                                    enabled = index < entries.lastIndex,
+                                    enabled = !atBottom,
                                 ) {
                                     if (state.moveQueuedEntry(entry, 1)) refresh()
-                                    else note = "Could not move — it is already last in its chat."
+                                    else note = "Could not move — it is already last in its lane."
                                 }
-                                if (index > 0) {
+                                if (!atTop) {
                                     TextButton(onClick = {
                                         if (state.promoteQueuedEntry(entry)) refresh()
-                                        else note = "Could not promote — already first in its chat."
+                                        else note = "Could not promote — already first in its lane."
                                     }) {
                                         Text("Promote", color = c.accent)
                                     }
+                                }
+                                IconButton(onClick = {
+                                    val ok = if (entry.paused) state.resumeQueuedEntry(entry) else state.pauseQueuedEntry(entry)
+                                    if (ok) refresh() else note = "Could not change pause — it may have just started."
+                                }) {
+                                    Icon(
+                                        if (entry.paused) ShiinaIcons.Play else ShiinaIcons.Pause,
+                                        contentDescription = if (entry.paused) "Resume queued task" else "Pause queued task",
+                                        tint = if (entry.paused) c.accent else c.ink2,
+                                    )
                                 }
                                 IconButton(onClick = {
                                     if (state.cancelQueuedEntry(entry)) refresh()
@@ -1370,7 +1482,7 @@ fun TaskQueueSheet(
             title = { Text("Pause the queue?", style = ShiinaType.Title, color = c.ink) },
             text = {
                 Text(
-                    "This cancels every queued follow-up and worker job. Running tasks keep going.",
+                    "This holds every queued item — nothing new starts until you resume. Running tasks keep going, and you can resume any item here.",
                     style = ShiinaType.Body, color = c.ink2,
                 )
             },

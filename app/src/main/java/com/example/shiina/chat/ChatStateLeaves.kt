@@ -37,6 +37,14 @@ internal class TaskSession(
     val workerId: String? = null,
     /** Attendance captured at dispatch (Present = foreground send, Unattended = background). */
     val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
+    /**
+     * IMP-165: stored-turn index of the alternative group this send branches
+     * from (user edit / assistant regenerate), or -1 for a normal send. Set
+     * at dispatch so the finished result turn is recorded as a sibling of
+     * that origin — wherever the session lives (its own conversation, even
+     * after a switch) — instead of being lost with the open chat's state.
+     */
+    val altOriginTurnIndex: Int = -1,
 ) {
     var runner: ChatLoopRunner? = null
     /**

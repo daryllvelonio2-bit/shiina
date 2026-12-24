@@ -47,4 +47,37 @@ class ChatSearchPinsTest {
         assertEquals(1, ChatPins.firstPinnedIndex(texts, setOf(1, 3)))
         assertEquals(-1, ChatPins.firstPinnedIndex(texts, emptySet()))
     }
+
+    @Test
+    fun matchingIndicesCountsTextOnlyNotPins() {
+        val pairs = listOf("m1" to "hello world", "m2" to "plain", "m3" to "HELLO again")
+        // A pinned non-matching row stays visible but must not inflate the count or navigation.
+        assertEquals(listOf(0, 2), ChatPins.matchingIndices(pairs, "hello", setOf("m2")))
+        assertEquals(emptyList<Int>(), ChatPins.matchingIndices(pairs, "", setOf("m2")))
+    }
+
+    @Test
+    fun visibilityKeepsPinsWhileFiltering() {
+        assertTrue(ChatPins.isVisible("m2", "plain", "hello", setOf("m2")))
+        assertTrue(ChatPins.isVisible("m1", "hello", "HELLO", emptySet()))
+        assertTrue(!ChatPins.isVisible("m1", "plain", "hello", emptySet()))
+        assertTrue(ChatPins.isVisible("m1", "plain", "", emptySet()))
+    }
+
+    @Test
+    fun pinnedOnlyFilterKeepsOnlyPins() {
+        assertTrue(ChatPins.isPinnedVisible("m2", setOf("m2")))
+        assertTrue(!ChatPins.isPinnedVisible("m1", setOf("m2")))
+        assertTrue(!ChatPins.isPinnedVisible("m1", emptySet()))
+    }
+
+    @Test
+    fun matchPositionIsOneBased() {
+        val matches = listOf(0, 2, 5)
+        assertEquals(1, ChatPins.matchPosition(matches, 0))
+        assertEquals(2, ChatPins.matchPosition(matches, 2))
+        assertEquals(3, ChatPins.matchPosition(matches, 5))
+        assertEquals(0, ChatPins.matchPosition(matches, 1))
+        assertEquals(0, ChatPins.matchPosition(emptyList(), 0))
+    }
 }

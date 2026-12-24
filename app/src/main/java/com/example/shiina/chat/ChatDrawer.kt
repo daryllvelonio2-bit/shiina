@@ -373,6 +373,11 @@ fun DrawerContent(
         for (id in ids) {
             store.delete(id)
             projectsStore.unassign(id)
+            // IMP-165: drop the persisted alternative-branch index too — its
+            // turn indices mean nothing once the conversation is gone (and
+            // an undo restore re-creates the turns under the same id, so the
+            // stale map must not leak into the restored chat).
+            TurnAltStore.forget(context, id)
             onConversationDeleted(id)
         }
         showUndo(

@@ -340,4 +340,10 @@ object ShiinaIcons {
         "chevron-up",
         "M5 15l7-7 7 7",
     )
+    /** IMP-169: hold a queued item; the Play icon resumes it. Two bars, same 1.9 stroke as Play. */
+    val Pause = stroke(
+        "pause",
+        "M8 5v14 M16 5v14",
+        width = 1.9f,
+    )
 }

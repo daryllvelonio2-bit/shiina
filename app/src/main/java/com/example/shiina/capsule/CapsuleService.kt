@@ -281,6 +281,9 @@ class CapsuleService : Service() {
                 val state by CapsuleStateHolder.visualState.collectAsState()
                 val chipLabel by CapsuleStateHolder.chipLabel.collectAsState()
                 var arcOpen by remember { mutableStateOf(false) }
+                // IMP-168: quick-action dock expanded state (long-press
+                // toggles; a slot tap, backdrop tap or drag closes it).
+                var dockOpen by remember { mutableStateOf(false) }
                 var cardOpen by remember { mutableStateOf(false) }
                 // Window geometry lives in plain state vars mirrored into
                 // params by the drag callbacks below (updateViewLayout).
@@ -335,6 +338,7 @@ class CapsuleService : Service() {
                         chipLabel = chipLabel,
                         collapsed = collapsed,
                         showArc = arcOpen && !collapsed,
+                        dockOpen = dockOpen,
                         onTap = {
                             when {
                                 collapsed -> collapsed = false
@@ -356,6 +360,35 @@ class CapsuleService : Service() {
                                 else -> {
                                     arcOpen = true
                                     cycleResize(SurfaceBranch.Arc)
+                                }
+                            }
+                            // IMP-168: a plain tap dismisses an open dock
+                            // (after the branch above ran) so the dock never
+                            // lingers over the collapsed body.
+                            if (dockOpen) {
+                                dockOpen = false
+                                cycleResize(SurfaceBranch.Compact)
+                            }
+                        },
+                        onLongPress = {
+                            // IMP-168 dock toggle: expands the quick-action
+                            // dock; long-press again (or a tile tap) closes
+                            // it. Collapsed dot long-press expands the body
+                            // first so the dock has somewhere to sit.
+                            when {
+                                collapsed -> {
+                                    collapsed = false
+                                    dockOpen = true
+                                    cycleResize(SurfaceBranch.Arc)
+                                }
+                                dockOpen -> {
+                                    dockOpen = false
+                                    cycleResize(SurfaceBranch.Compact)
+                                }
+                                else -> {
+                                    arcOpen = false
+                                    dockOpen = true
+                                    cycleResize(if (cardOpen) SurfaceBranch.Card else SurfaceBranch.Arc)
                                 }
                             }
                         },
@@ -389,6 +422,7 @@ class CapsuleService : Service() {
                                     // Edge snap: collapse to half-circle/dot at the edge.
                                     collapsed = true
                                     arcOpen = false
+                                    dockOpen = false
                                     cardOpen = false
                                     val snappedX = if (nearLeft) 0 else metricsNow.widthPixels - currentWidthPx()
                                     winX = snappedX
@@ -396,6 +430,7 @@ class CapsuleService : Service() {
                                     cycleResize(SurfaceBranch.Compact)
                                 } else {
                                     arcOpen = false
+                                    dockOpen = false
                                     cardOpen = false
                                     cycleResize(SurfaceBranch.Compact)
                                 }
@@ -407,18 +442,31 @@ class CapsuleService : Service() {
                             if (slotId == CapsuleShortcutsPrefs.SLOT_HIDE) {
                                 collapsed = true
                                 arcOpen = false
+                                dockOpen = false
                                 cardOpen = false
                                 cycleResize(SurfaceBranch.Compact)
                                 CapsuleStateHolder.publishVisualState(CapsuleVisualState.Dot)
+                            } else if (slotId == CapsuleShortcutsPrefs.SLOT_STOP_TASK) {
+                                // IMP-168 dock Stop tile: routes through the
+                                // guarded fireStop seam (host onStop stops
+                                // the live runs); the dock closes and the
+                                // capsule returns to its compact body. No
+                                // fake stop: unwired host notes honestly.
+                                dockOpen = false
+                                CapsuleStateHolder.fireStop()
+                                cycleResize(SurfaceBranch.Compact)
                             } else {
                                 arcOpen = false
+                                dockOpen = false
                                 CapsuleStateHolder.fireSlotAction(slotId)
-                                cardOpen = slotId == CapsuleShortcutsPrefs.SLOT_NEW_CHAT
+                                cardOpen = slotId == CapsuleShortcutsPrefs.SLOT_NEW_CHAT ||
+                                    slotId == CapsuleShortcutsPrefs.SLOT_VOICE_NOTE
                                 cycleResize(if (cardOpen) SurfaceBranch.Card else SurfaceBranch.Compact)
                             }
                         },
                         onCloseArc = {
                             arcOpen = false
+                            dockOpen = false
                             cycleResize(SurfaceBranch.Compact)
                         },
                         modifier = Modifier,
@@ -696,6 +744,11 @@ class CapsuleService : Service() {
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
             SurfaceBranch.Arc -> {
+                // Arc fan and IMP-168 dock share this expanded geometry:
+                // width 90% of screen, height 220dp, touch-modal off and
+                // FLAG_NOT_FOCUSABLE kept (dock tiles need taps, never
+                // key focus). The dock row sits below the body inside
+                // this window, so no new branch is needed.
                 p.width = (metrics.widthPixels * 0.9f).toInt().coerceAtLeast(dp(220))
                 p.height = dp(220)
                 p.flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()) or

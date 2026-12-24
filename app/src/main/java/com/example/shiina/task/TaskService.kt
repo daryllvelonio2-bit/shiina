@@ -348,6 +348,31 @@ class TaskService : Service() {
                     Log.i(TAG, "promoted queued run $runKey (IMP-169)")
                 }
             }
+            // IMP-169 queue manager: hold/release one capacity run, or the whole queue.
+            ACTION_PAUSE_QUEUED -> {
+                val runKey = intent.getStringExtra(EXTRA_RUN)
+                val paused = intent.getBooleanExtra(EXTRA_PAUSED, true)
+                val run = runKey?.let { center.byKey(it) }
+                if (run != null && if (paused) center.pauseQueued(run) else center.resumeQueued(run)) {
+                    Log.i(TAG, "queued run $runKey paused=$paused (IMP-169)")
+                    if (!paused) center.releaseReadyQueued().forEach { beginPromoted(it) }
+                }
+            }
+            ACTION_PAUSE_QUEUE -> {
+                val paused = intent.getBooleanExtra(EXTRA_PAUSED, true)
+                val held = if (paused) center.pauseAllQueued() else center.resumeAllQueued()
+                val glue = followUpGlue
+                val followHeld = when {
+                    glue == null -> 0
+                    paused -> if (glue.queue.pauseAll()) glue.queue.changes.value.count { !it.claimed } else 0
+                    else -> if (glue.queue.resumeAll()) glue.queue.changes.value.count { !it.claimed } else 0
+                }
+                Log.i(TAG, "queue paused=$paused capacity=$held followUps=$followHeld (IMP-169)")
+                if (!paused) {
+                    center.releaseReadyQueued().forEach { beginPromoted(it) }
+                    drainFollowUps(null)
+                }
+            }
         }
         // IMP-134: deferred while a channel delivery is in flight.
         maybeStopSelf()
@@ -802,6 +827,10 @@ class TaskService : Service() {
         const val ACTION_DRAIN_FOLLOWUPS = "com.example.shiina.task.DRAIN_FOLLOWUPS"
         const val ACTION_MOVE_QUEUED = "com.example.shiina.task.MOVE_QUEUED"
         const val ACTION_PROMOTE_QUEUED = "com.example.shiina.task.PROMOTE_QUEUED"
+        /** IMP-169 queue manager: hold or release one capacity-queued run ([EXTRA_PAUSED]). */
+        const val ACTION_PAUSE_QUEUED = "com.example.shiina.task.PAUSE_QUEUED"
+        /** IMP-169 queue manager: hold or release the whole queue (follow-ups + capacity). */
+        const val ACTION_PAUSE_QUEUE = "com.example.shiina.task.PAUSE_QUEUE"
 
         const val EXTRA_GOAL = "goal"
         const val EXTRA_CONVERSATION = "conversation"
@@ -815,6 +844,7 @@ class TaskService : Service() {
         const val EXTRA_PEER_REPLY_REFERENCE = "peer_reply_reference"
         const val EXTRA_CHANNEL_MESSAGE_ID = "channel_message_id"
         const val EXTRA_DELTA = "delta"
+        const val EXTRA_PAUSED = "paused"
         const val KEY_REPLY = "reply"
 
         /**
@@ -911,6 +941,66 @@ class TaskService : Service() {
                 context,
                 Intent(context, TaskService::class.java).setAction(ACTION_PROMOTE_QUEUED)
                     .putExtra(EXTRA_RUN, runKey),
+            )
+        }
+
+        /**
+         * IMP-169 queue manager: hold or release one capacity-queued run.
+         * Applied to the live center when the service is up (same process),
+         * and when releasing, any run freed into a seat is begun by the
+         * caller via [releaseReadyQueued] results — direct application
+         * returns the released runs' keys so ChatState can begin them
+         * through the service drain path.
+         */
+        fun pauseQueued(context: Context, runKey: String, paused: Boolean): Boolean {
+            val center = liveCenter
+            val run = center?.byKey(runKey)
+            if (run != null) {
+                val applied = if (paused) center.pauseQueued(run) else center.resumeQueued(run)
+                if (applied && !paused) {
+                    // Released: start whatever the freed seat allows now.
+                    dispatchService(
+                        context,
+                        Intent(context, TaskService::class.java).setAction(ACTION_PAUSE_QUEUED)
+                            .putExtra(EXTRA_RUN, runKey).putExtra(EXTRA_PAUSED, false),
+                    )
+                }
+                return applied
+            }
+            return dispatchService(
+                context,
+                Intent(context, TaskService::class.java).setAction(ACTION_PAUSE_QUEUED)
+                    .putExtra(EXTRA_RUN, runKey).putExtra(EXTRA_PAUSED, paused),
+            )
+        }
+
+        /**
+         * IMP-169 queue manager: hold or release the whole queue.
+         * Capacity holds and the follow-up queue's persisted global hold
+         * flip together; when the service is up the same call resumes
+         * claimable work (released capacity runs begin, follow-ups drain).
+         * Returns true when the hold state actually changed (or was dispatched).
+         */
+        fun pauseQueue(context: Context, paused: Boolean): Boolean {
+            val center = liveCenter
+            val glue = liveGlue
+            if (center != null) {
+                if (paused) center.pauseAllQueued() else center.resumeAllQueued()
+                glue?.queue?.let { if (paused) it.pauseAll() else it.resumeAll() }
+                // Re-dispatch only to begin/drain on release; holding needs no service work.
+                if (!paused) {
+                    return dispatchService(
+                        context,
+                        Intent(context, TaskService::class.java).setAction(ACTION_PAUSE_QUEUE)
+                            .putExtra(EXTRA_PAUSED, false),
+                    )
+                }
+                return true
+            }
+            return dispatchService(
+                context,
+                Intent(context, TaskService::class.java).setAction(ACTION_PAUSE_QUEUE)
+                    .putExtra(EXTRA_PAUSED, paused),
             )
         }
 

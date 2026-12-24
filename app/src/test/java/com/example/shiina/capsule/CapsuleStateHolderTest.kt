@@ -1,5 +1,7 @@
 package com.example.shiina.capsule
 
+import com.example.shiina.core.agent.RunProgress
+import com.example.shiina.core.agent.TaskState
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -282,6 +284,40 @@ class CapsuleStateHolderTest {
         assertTrue(!CapsuleStateHolder.fireSendWithImage("look"))
         assertEquals("Image send is not wired yet — image kept, nothing sent.", CapsuleStateHolder.lastNote.value)
         assertEquals(staged, CapsuleStateHolder.pendingImage.value)
+    }
+
+    // IMP-168: live ring fraction mapping. Replay uses (step-1)/total
+    // (step N in flight = N-1 finished), Task uses done/total; anything
+    // without an honest quantity (plain model step, Batch, Waiting,
+    // non-Running states) maps to null so the ring spins, never guesses.
+    @Test
+    fun progressFractionMapsReplayAndTaskQuantities() {
+        assertEquals(
+            0.25f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 2, note = "", progress = RunProgress.Replay(step = 2, total = 4)),
+            ),
+        )
+        assertEquals(
+            0.5f,
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Task(name = "List", done = 1, total = 2, boundary = null)),
+            ),
+        )
+        assertNull(
+            CapsuleStateHolder.progressFraction(TaskState.Running(step = 1, note = "")),
+        )
+        assertNull(
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Task(name = "List", done = null, total = null, boundary = null)),
+            ),
+        )
+        assertNull(
+            CapsuleStateHolder.progressFraction(
+                TaskState.Running(step = 1, note = "", progress = RunProgress.Batch(steps = 3)),
+            ),
+        )
+        assertNull(CapsuleStateHolder.progressFraction(TaskState.Idle))
     }
 
     @Test

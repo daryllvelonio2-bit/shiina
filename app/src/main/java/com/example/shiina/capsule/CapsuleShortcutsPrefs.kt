@@ -39,12 +39,50 @@ object CapsuleShortcutsPrefs {
     val FIXED_SLOT_IDS: List<String> = listOf(
         SLOT_NEW_CHAT,
         SLOT_VOICE_CALL,
+        SLOT_VOICE_NOTE,
+        SLOT_STOP_TASK,
         SLOT_TEACH,
         SLOT_OPEN_SHIINA,
         SLOT_ASK_SCREEN,
         SLOT_CLIPBOARD_ASK,
         SLOT_HIDE,
     )
+
+    /**
+     * IMP-168: configurable quick-action dock. The floating capsule's
+     * expanded dock shows [DOCK_SLOT_COUNT] tiles; unlike the four-slot arc
+     * above, its member list is persisted separately and defaults to the
+     * one-tap set the capsule test names (New chat, Ask Screen, Voice note,
+     * Open Shiina), plus Stop task while a task is running is added by the
+     * UI layer, not persisted here. Duplicates are allowed (the user may
+     * park Hide twice, as with the arc). [loadDockSlots] always returns
+     * exactly [DOCK_SLOT_COUNT] ids: missing entries pad with
+     * [SLOT_OPEN_SHIINA], extras truncate.
+     */
+    const val DOCK_SLOT_COUNT = 4
+
+    private const val KEY_DOCK_SLOTS = "dock_slot_ids"
+
+    /** First-run dock defaults: New chat, Ask Screen, Voice note, Open Shiina. */
+    private val DEFAULT_DOCK_SLOTS: List<String> = listOf(
+        SLOT_NEW_CHAT,
+        SLOT_ASK_SCREEN,
+        SLOT_VOICE_NOTE,
+        SLOT_OPEN_SHIINA,
+    )
+
+    fun loadDockSlots(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_DOCK_SLOTS, null)
+        val parsed = raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (parsed.isEmpty()) return DEFAULT_DOCK_SLOTS
+        // Always exactly DOCK_SLOT_COUNT slots: pad with Open Shiina, truncate extras.
+        return (parsed + List(DOCK_SLOT_COUNT) { SLOT_OPEN_SHIINA }).take(DOCK_SLOT_COUNT)
+    }
+
+    fun setDockSlots(context: Context, slots: List<String>) {
+        val normalised = (slots + List(DOCK_SLOT_COUNT) { SLOT_OPEN_SHIINA }).take(DOCK_SLOT_COUNT)
+        prefs(context).edit().putString(KEY_DOCK_SLOTS, normalised.joinToString(",")).apply()
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -175,6 +213,8 @@ object CapsuleShortcutsPrefs {
     fun labelFor(slotId: String): String = when {
         slotId == SLOT_NEW_CHAT -> "New chat"
         slotId == SLOT_VOICE_CALL -> "Voice call"
+        slotId == SLOT_VOICE_NOTE -> "Voice note"
+        slotId == SLOT_STOP_TASK -> "Stop task"
         slotId == SLOT_TEACH -> "Teach"
         slotId == SLOT_OPEN_SHIINA -> "Open Shiina"
         slotId == SLOT_ASK_SCREEN -> "Ask Screen"
@@ -187,6 +227,8 @@ object CapsuleShortcutsPrefs {
 
     const val SLOT_NEW_CHAT = "NEW_CHAT"
     const val SLOT_VOICE_CALL = "VOICE_CALL"
+    const val SLOT_VOICE_NOTE = "VOICE_NOTE"
+    const val SLOT_STOP_TASK = "STOP_TASK"
     const val SLOT_TEACH = "TEACH"
     const val SLOT_OPEN_SHIINA = "OPEN_SHIINA"
     const val SLOT_ASK_SCREEN = "ASK_SCREEN"

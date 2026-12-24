@@ -23,16 +23,19 @@ class CapsuleShortcutsPrefsTest {
     @Test
     fun slotConstantsAreStableIds() {
         assertEquals(4, CapsuleShortcutsPrefs.SLOT_COUNT)
+        assertEquals(4, CapsuleShortcutsPrefs.DOCK_SLOT_COUNT)
         assertEquals("SAVED_TASK:", CapsuleShortcutsPrefs.SAVED_TASK_PREFIX)
         assertEquals("NEW_CHAT", CapsuleShortcutsPrefs.SLOT_NEW_CHAT)
         assertEquals("VOICE_CALL", CapsuleShortcutsPrefs.SLOT_VOICE_CALL)
+        assertEquals("VOICE_NOTE", CapsuleShortcutsPrefs.SLOT_VOICE_NOTE)
+        assertEquals("STOP_TASK", CapsuleShortcutsPrefs.SLOT_STOP_TASK)
         assertEquals("TEACH", CapsuleShortcutsPrefs.SLOT_TEACH)
         assertEquals("OPEN_SHIINA", CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA)
         assertEquals("ASK_SCREEN", CapsuleShortcutsPrefs.SLOT_ASK_SCREEN)
         assertEquals("CLIPBOARD_ASK", CapsuleShortcutsPrefs.SLOT_CLIPBOARD_ASK)
         assertEquals("HIDE", CapsuleShortcutsPrefs.SLOT_HIDE)
         assertEquals(
-            listOf("NEW_CHAT", "VOICE_CALL", "TEACH", "OPEN_SHIINA", "ASK_SCREEN", "CLIPBOARD_ASK", "HIDE"),
+            listOf("NEW_CHAT", "VOICE_CALL", "VOICE_NOTE", "STOP_TASK", "TEACH", "OPEN_SHIINA", "ASK_SCREEN", "CLIPBOARD_ASK", "HIDE"),
             CapsuleShortcutsPrefs.FIXED_SLOT_IDS,
         )
     }
@@ -41,6 +44,8 @@ class CapsuleShortcutsPrefsTest {
     fun labelForFixedSlotsUsesHumanLabels() {
         assertEquals("New chat", CapsuleShortcutsPrefs.labelFor("NEW_CHAT"))
         assertEquals("Voice call", CapsuleShortcutsPrefs.labelFor("VOICE_CALL"))
+        assertEquals("Voice note", CapsuleShortcutsPrefs.labelFor("VOICE_NOTE"))
+        assertEquals("Stop task", CapsuleShortcutsPrefs.labelFor("STOP_TASK"))
         assertEquals("Teach", CapsuleShortcutsPrefs.labelFor("TEACH"))
         assertEquals("Open Shiina", CapsuleShortcutsPrefs.labelFor("OPEN_SHIINA"))
         assertEquals("Ask Screen", CapsuleShortcutsPrefs.labelFor("ASK_SCREEN"))

@@ -12,6 +12,8 @@ data class TaskRunSnapshot(
     val queued: Boolean,
     /** ChatLoopRunner's own minted RunId, once its onRunId callback has fired; null before. */
     val runnerRunId: String?,
+    /** IMP-169: true when the queue manager has this queued run held back; it will not start until resumed. */
+    val paused: Boolean = false,
 )
 
 /**
@@ -55,6 +57,7 @@ data class TaskCenterState(
                         phase = run.handlerPhase(isQueued),
                         queued = isQueued,
                         runnerRunId = run.runnerRunId,
+                        paused = isQueued && center.isPausedQueued(run),
                     )
                 },
             )

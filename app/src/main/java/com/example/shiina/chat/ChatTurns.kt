@@ -315,26 +315,27 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
 
 /**
  * IMP-165: the `< n/m >` alternative-branches switcher under a bubble whose
- * stored turn has siblings (regenerations / edited re-sends). Shown only
- * when the turn really has more than one version; the chevrons wrap.
+ * stored turn belongs to a group with siblings (regenerations / edited
+ * re-sends). Either the origin or a shown sibling resolves to the same
+ * group; shown only when the group really has more than one version; the
+ * chevrons wrap.
  */
 @Composable
 fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
     if (turnIndex == null || turnIndex < 0) return
-    val total = AltBranches.alternativesOf(emptyList(), state.altBranches, turnIndex).size
-    if (total <= 1) return
+    val group = state.altGroupOf(turnIndex) ?: return
+    val (origin, total, position) = group
     val c = LocalShiinaColors.current
-    val position = AltBranches.clampPosition(state.altSelections[turnIndex] ?: 0, total)
     Row(
         Modifier.fillMaxWidth().padding(bottom = 8.dp)
-            .testTag("chat/alt-switcher/$turnIndex"),
+            .testTag("chat/alt-switcher/$origin"),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "‹", style = ShiinaType.Body, color = c.ink3,
             modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                state.switchAlternative(turnIndex, AltBranches.nextPosition(position, total, forward = false))
+                state.switchAlternative(origin, AltBranches.nextPosition(position, total, forward = false))
             }.padding(horizontal = 10.dp, vertical = 6.dp),
         )
         Text(
@@ -344,7 +345,7 @@ fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
         Text(
             "›", style = ShiinaType.Body, color = c.ink3,
             modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                state.switchAlternative(turnIndex, AltBranches.nextPosition(position, total, forward = true))
+                state.switchAlternative(origin, AltBranches.nextPosition(position, total, forward = true))
             }.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }

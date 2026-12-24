@@ -40,6 +40,8 @@ class TaskCenter<R : Any>(
 ) {
     private val running = mutableListOf<R>()
     private val queued = mutableListOf<R>()
+    /** IMP-169: capacity-queued runs the user held back, held by identity like [queued]; a paused run is never promoted until resumed. */
+    private val pausedQueued = mutableListOf<R>()
     /** Slots for operating the phone at the same time, taken by task id ([keyOf]); released in [onEnded] when a task finishes. */
     val seats = PhoneSeats(seatCount)
     /** Migrating callers keep taking resources from here; actual ownership belongs to [resources]. */
@@ -133,22 +135,38 @@ class TaskCenter<R : Any>(
         val record = store.get(RunId(keyOf(run)))
         record?.let { store.save(it.copy(phase = RunPhase.Ended)) }
         record?.followUpId?.let(followUps::remove)
+        pausedQueued.removeAll { it === run }
         return queued.removeAll { it === run }
     }
 
     /** Task ended (or cancelled while queued); returns the tasks released from the queue by this and due to start. */
     @Synchronized
     fun onEnded(run: R): List<R> {
-        if (queued.removeAll { it === run }) return emptyList()
+        if (queued.removeAll { it === run }) {
+            pausedQueued.removeAll { it === run }
+            return emptyList()
+        }
         running.removeAll { it === run }
         resources.releaseOwner(keyOf(run))
         seats.release(keyOf(run))
+        return releaseReadyQueued()
+    }
+
+    /**
+     * IMP-169: release claimable capacity-queued runs into running while
+     * room remains, skipping runs the user paused (they keep their place)
+     * and runs blocked by conversation/workspace. Returns the released
+     * runs; the caller starts them. [onEnded] funnels through here.
+     */
+    @Synchronized
+    fun releaseReadyQueued(): List<R> {
         val started = mutableListOf<R>()
         while (queued.isNotEmpty() && running.size < limit().max) {
             val index = queued.indexOfFirst { candidate ->
                 val conv = conversationOf(candidate)
                 val ws = workspaceOf(candidate)
-                running.none { conversationOf(it) == conv || workspaceOf(it) == ws } &&
+                pausedQueued.none { it === candidate } &&
+                    running.none { conversationOf(it) == conv || workspaceOf(it) == ws } &&
                     queued.takeWhile { it !== candidate }.none {
                         conversationOf(it) == conv || workspaceOf(it) == ws
                     }
@@ -239,6 +257,57 @@ class TaskCenter<R : Any>(
         queued.add(0, run)
         return true
     }
+
+    /**
+     * IMP-169 queue manager: hold one capacity-queued run in place.
+     * It keeps its queue position but [onEnded]/[releaseReadyQueued]
+     * skip it until resumed. False when the run is not queued or already held.
+     */
+    @Synchronized
+    fun pauseQueued(run: R): Boolean {
+        if (queued.none { it === run } || pausedQueued.any { it === run }) return false
+        pausedQueued += run
+        return true
+    }
+
+    /** IMP-169 queue manager: release one capacity-queued run's hold. False when not queued or not held. */
+    @Synchronized
+    fun resumeQueued(run: R): Boolean {
+        if (queued.none { it === run }) return false
+        return pausedQueued.removeAll { it === run }
+    }
+
+    /** IMP-169 queue manager: whether [run] is a capacity-queued run the user has held back. */
+    @Synchronized
+    fun isPausedQueued(run: R): Boolean = pausedQueued.any { it === run }
+
+    /**
+     * IMP-169 queue manager: hold every capacity-queued run (in-memory
+     * holds, like the capacity queue itself). Returns how many were newly held.
+     */
+    @Synchronized
+    fun pauseAllQueued(): Int {
+        var held = 0
+        queued.forEach { run ->
+            if (pausedQueued.none { it === run }) {
+                pausedQueued += run
+                held++
+            }
+        }
+        return held
+    }
+
+    /** IMP-169 queue manager: release every capacity-queued hold. Returns how many were released. */
+    @Synchronized
+    fun resumeAllQueued(): Int {
+        val released = pausedQueued.size
+        pausedQueued.clear()
+        return released
+    }
+
+    /** IMP-169 queue manager: whether any capacity-queued run is currently held. */
+    @Synchronized
+    fun hasPausedQueued(): Boolean = pausedQueued.isNotEmpty()
 }
 
 /** Legacy name from the migration period; existing callers and tests may still gradually move to TaskCenter. */

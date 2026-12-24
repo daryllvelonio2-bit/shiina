@@ -51,12 +51,11 @@ object ChatPins {
         return q.isEmpty() || text.lowercase().contains(q)
     }
 
-    /** Visible indices whose text matches a plain text list; pinned stays. Pure.
-
-     * Matching visible indices when pairs are (id, text) handled below.
-
-Matching visible indices when pairs are (id, text): pinned ids always
-     * included even when their text does not match. Pure. */
+    /**
+     * Visible indices (in the given order) whose text contains [query],
+     * case-insensitive. A blank query matches nothing; pinned ids do NOT
+     * count as text matches here, so this is the number the search bar shows.
+     */
     fun matchingIndices(
         texts: List<Pair<String, String>>,
         query: String,
@@ -64,11 +63,29 @@ Matching visible indices when pairs are (id, text): pinned ids always
     ): List<Int> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
-        return texts.mapIndexedNotNull { index, (id, text) ->
+        return texts.mapIndexedNotNull { index, entry ->
             // texts are (messageId, text) pairs in visible order.
-            if (id in pinnedIds || text.lowercase().contains(q)) index else null
+            if (entry.second.lowercase().contains(q)) index else null
         }
     }
+
+    /**
+     * Whether one row id (message or task) survives the search filter:
+     * pinned messages always stay visible, everything else must match the
+     * query; a blank query shows every row. Pure.
+     */
+    fun isVisible(id: String, text: String, query: String, pinnedIds: Set<String>): Boolean {
+        if (query.trim().isEmpty()) return true
+        if (id in pinnedIds) return true
+        return text.lowercase().contains(query.trim().lowercase())
+    }
+
+    /**
+     * Whether one row id (message or task) survives the pinned-only filter:
+     * only pinned messages stay visible (a blank search query does not
+     * widen it back). Pure.
+     */
+    fun isPinnedVisible(id: String, pinnedIds: Set<String>): Boolean = id in pinnedIds
 
     /** Next match strictly after [current], wrapping at the end; -1 when none. Pure. */
     fun nextMatch(matches: List<Int>, current: Int): Int {
@@ -100,4 +117,10 @@ Matching visible indices when pairs are (id, text): pinned ids always
     /** Earliest index in [pinnedIds] present in [texts]; -1 when none. Pure. */
     fun firstPinnedIndex(texts: List<String>, pinnedIds: Set<Int>): Int =
         pinnedIds.filter { it in texts.indices }.minOrNull() ?: -1
+
+    /** 1-based position of [current] inside [matches] for the "i of n" label; 0 when not a match. Pure. */
+    fun matchPosition(matches: List<Int>, current: Int): Int {
+        val at = matches.indexOf(current)
+        return if (at < 0) 0 else at + 1
+    }
 }
