@@ -26,6 +26,8 @@ import android.widget.ImageView
 import android.widget.PopupMenu
 import android.widget.TextView
 import com.example.shiina.MainActivity
+import com.example.shiina.core.run.takeoverPoint
+import com.example.shiina.core.run.takeoverStroke
 import com.example.shiina.diagnostics.AgentScreenLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -217,7 +219,7 @@ object FloatingAgentScreen {
         var gestureDrag = false
         var longPressed = false
         var longPressTimer: Runnable? = null
-        val dragPoints = mutableListOf<Pair<Int, Int>>()
+        val dragPoints = mutableListOf<Pair<Float, Float>>()
         container.setOnTouchListener { v, ev ->
             val currentParams = params ?: return@setOnTouchListener false
             when (ev.actionMasked) {
@@ -271,10 +273,10 @@ object FloatingAgentScreen {
                         runCatching { wm.updateViewLayout(v, currentParams) }
                     }
                     if (gestureDrag && v.width > 0 && v.height > 0) {
-                        val gx = (ev.x * host.width / v.width).roundToInt().coerceIn(0, host.width - 1)
-                        val gy = (ev.y * host.height / v.height).roundToInt().coerceIn(0, host.height - 1)
-                        dragPoints += gx to gy
-                        if (dragPoints.size > 64) dragPoints.removeAt(0)
+                        // Keep view-space points; scaling happens once, at
+                        // stroke build time in ACTION_UP. Cap drops the
+                        // newest tail, never the down point at index 0.
+                        if (dragPoints.size < 64) dragPoints += ev.x to ev.y
                     }
                     true
                 }
@@ -284,22 +286,21 @@ object FloatingAgentScreen {
                         if (minimized) {
                             setMinimized(false)
                         } else if (v.width > 0 && v.height > 0 && abs(ev.x) <= v.width && abs(ev.y) <= v.height) {
-                            val tx = (ev.x * host.width / v.width).roundToInt().coerceIn(0, host.width - 1)
-                            val ty = (ev.y * host.height / v.height).roundToInt().coerceIn(0, host.height - 1)
-                            val points = dragPoints.toList()
+                            val (tx, ty) = takeoverPoint(
+                                ev.x, ev.y, v.width.toFloat(), v.height.toFloat(), host.width, host.height,
+                            )
+                            // IMP-181: one drag = one stroke through the
+                            // captured view-space path (down point first).
+                            val stroke = takeoverStroke(
+                                listOf(downX to downY) + dragPoints.toList(),
+                                previewWidth = v.width.toFloat(), previewHeight = v.height.toFloat(),
+                                inputWidth = host.width, inputHeight = host.height,
+                            )
                             dragPoints.clear()
                             when {
                                 longPressed -> scope.launch { host.press(tx, ty, 600L) }
-                                gestureDrag && points.size >= 2 -> {
-                                    val xs = IntArray(points.size + 1) { i ->
-                                        if (i == 0) (downX * host.width / v.width).roundToInt().coerceIn(0, host.width - 1) else points[i - 1].first
-                                    }
-                                    val ys = IntArray(points.size + 1) { i ->
-                                        if (i == 0) (downY * host.height / v.height).roundToInt().coerceIn(0, host.height - 1) else points[i - 1].second
-                                    }
-                                    val times = LongArray(xs.size) { (it * 50L) }
-                                    scope.launch { host.stroke(xs, ys, times) }
-                                }
+                                gestureDrag && stroke.first.isNotEmpty() ->
+                                    scope.launch { host.stroke(stroke.first, stroke.second, stroke.third) }
                                 else -> scope.launch { host.tap(tx, ty) }
                             }
                         }
@@ -365,14 +366,20 @@ object FloatingAgentScreen {
         val popup = PopupMenu(ctx, anchor)
         val menu = popup.menu
         menu.add(0, ID_BACK, 0, "Back")
-        menu.add(0, ID_HOME, 1, "Home")
-        menu.add(0, ID_RESIZE, 2, if (sizeStep == 2) "Smaller" else "Larger")
-        menu.add(0, ID_MINIMIZE, 3, if (minimized) "Restore" else "Minimize")
-        menu.add(0, ID_OPEN_APP, 4, "Open Shiina")
-        menu.add(0, ID_CLOSE, 5, "Close")
+        menu.add(0, ID_ENTER, 1, "Enter")
+        menu.add(0, ID_DELETE, 2, "Delete")
+        menu.add(0, ID_HOME, 3, "Home")
+        menu.add(0, ID_RESIZE, 4, if (sizeStep == 2) "Smaller" else "Larger")
+        menu.add(0, ID_MINIMIZE, 5, if (minimized) "Restore" else "Minimize")
+        menu.add(0, ID_OPEN_APP, 6, "Open Shiina")
+        menu.add(0, ID_CLOSE, 7, "Close")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 ID_BACK -> scope.launch { host.key(KeyEvent.KEYCODE_BACK) }
+                // IMP-181: Enter/Delete keys type into the focused field on
+                // the virtual display while the pop-out is over another app.
+                ID_ENTER -> scope.launch { host.key(KeyEvent.KEYCODE_ENTER) }
+                ID_DELETE -> scope.launch { host.key(KeyEvent.KEYCODE_DEL) }
                 ID_HOME -> scope.launch { host.home() }
                 ID_RESIZE -> cycleSize(host)
                 ID_MINIMIZE -> setMinimized(!minimized)
@@ -485,5 +492,7 @@ object FloatingAgentScreen {
     private const val ID_MINIMIZE = 4
     private const val ID_OPEN_APP = 5
     private const val ID_CLOSE = 6
+    private const val ID_ENTER = 7
+    private const val ID_DELETE = 8
     private const val LONG_PRESS_MS = 600L
 }

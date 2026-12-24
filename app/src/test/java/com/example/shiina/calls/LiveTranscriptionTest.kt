@@ -105,4 +105,63 @@ class LiveTranscriptionTest {
             state.transcriptText(),
         )
     }
+
+    // IMP-180: post-call WAV segmentation must not drop the final
+    // sentence when the file ends mid-speech (no SpeechEnd fires).
+    @Test fun segmentUtterancesFlushesTailUtteranceAtEndOfStream() {
+        fun win(vararg s: Short) = shortArrayOf(*s)
+        val windows = listOf(
+            win(0, 0),          // silence
+            win(100, 100),      // speech 1
+            win(200, 200),      // speech 1
+            win(0, 0),          // silence -> seals utterance 1
+            win(300, 300),      // speech 2 (tail — no trailing silence)
+            win(400, 400),      // speech 2
+        )
+        val speech = listOf(false, true, true, false, true, true)
+        val segments = segmentUtterances(windows, { i, _ -> speech[i] }) { 0f }
+        assertEquals(2, segments.size)
+        assertEquals(listOf<Short>(100, 100, 200, 200), segments[0].toList())
+        assertEquals(listOf<Short>(300, 300, 400, 400), segments[1].toList())
+    }
+
+    @Test fun segmentUtterancesDropsNothingAndAddsNothing() {
+        fun win(v: Short) = shortArrayOf(v)
+        val windows = listOf(win(0), win(1), win(2), win(3))
+        val speech = listOf(false, true, true, false)
+        val segments = segmentUtterances(windows, { i, _ -> speech[i] }) { 0f }
+        assertEquals(1, segments.size)
+        // Each speech window appears exactly once (the old loop added
+        // each chunk twice: once on Level, once on SpeechEnd).
+        assertEquals(listOf<Short>(1, 2), segments[0].toList())
+        // All-silence and all-speech edge cases.
+        assertEquals(0, segmentUtterances(windows, { _, _ -> false }) { 0f }.size)
+        val all = segmentUtterances(windows, { _, _ -> true }) { 0f }
+        assertEquals(1, all.size)
+        assertEquals(listOf<Short>(0, 1, 2, 3), all[0].toList())
+        assertEquals(0, segmentUtterances(emptyList(), { _, _ -> true }) { 0f }.size)
+    }
+
+    // IMP-180 (verify): the finishWav path (transcribePcmSegmented) feeds
+    // RMS levels into the real SileroVadDetector — the trailing speech
+    // window at end-of-stream (no SpeechEnd) must still be segmented,
+    // and each speech window counted exactly once.
+    @Test fun segmentUtterancesFlushesTailWithRealRmsLevels() {
+        fun win(v: Int) = ShortArray(512) { v.toShort() }
+        val windows = listOf(win(0), win(30000), win(30000), win(0), win(30000))
+        val detector = com.example.shiina.voice.SileroVadDetector(
+            com.example.shiina.voice.SileroVadDetector.VadConfig(minSpeechWindows = 1, minSilenceWindows = 1),
+        )
+        val segments = segmentUtterances(
+            windows = windows,
+            speechOf = { index, _ ->
+                val wasInSpeech = detector.inSpeech
+                detector.feedLevel(com.example.shiina.voice.StreamingVadCapture.rmsLevel(windows[index]))
+                wasInSpeech || detector.inSpeech
+            },
+        ) { chunk -> com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk) }
+        assertEquals(2, segments.size)
+        assertEquals(listOf(30000.toShort(), 30000.toShort()), segments[0].distinct().take(2))
+        assertEquals(512, segments[1].size)
+    }
 }

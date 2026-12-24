@@ -114,6 +114,18 @@ object VoiceCallAudioRouter {
                         it.copy(routeNote = "No Bluetooth headset is connected — connect earbuds and try again, or pick Speakerphone.")
                     }
                     false
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    // IMP-178 verify: API 31+ source of truth (as WIRED/SPEAKER
+                    // below). Deprecated SCO flags lag async connect, so accept
+                    // when comm device is Bluetooth or a BT device is available.
+                    val btTypes = setOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET, android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+                    val onComm = am.communicationDevice?.type in btTypes
+                    val btAvail = am.availableCommunicationDevices.any { it.type in btTypes }
+                    val legacyOn = @Suppress("DEPRECATION") am.isBluetoothScoOn
+                    runCatching { @Suppress("DEPRECATION") am.startBluetoothSco(); @Suppress("DEPRECATION") am.isBluetoothScoOn = true }
+                    val on = onComm || btAvail || legacyOn
+                    _state.update { it.copy(bluetoothOn = on, speakerOn = false, routeNote = if (on) "Bluetooth audio on." else "Bluetooth audio refused by the system — staying on the current route.") }
+                    on
                 } else {
                     val started = runCatching {
                         @Suppress("DEPRECATION") am.startBluetoothSco()

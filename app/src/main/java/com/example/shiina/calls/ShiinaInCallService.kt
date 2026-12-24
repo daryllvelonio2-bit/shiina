@@ -207,12 +207,11 @@ class ShiinaInCallService : InCallService() {
                             )
                         }
                         post.close()
-                    } else if (wav != null && wav.isFile) {
-                        CallSummariesStore.save(
-                            this@ShiinaInCallService,
-                            record.copy(audioPath = wav.absolutePath),
-                        )
                     }
+                    // IMP-180: no live lines and no readable WAV — nothing
+                    // to seal beyond the base record; (was a second
+                    // unreachable `wav != null` branch duplicating the
+                    // inner else above).
                 } else if (wav != null && wav.isFile) {
                     CallSummariesStore.save(
                         this@ShiinaInCallService,
@@ -271,11 +270,24 @@ class ShiinaInCallService : InCallService() {
             != PackageManager.PERMISSION_GRANTED
         ) return
         val callerNumber = call.details?.handle?.schemeSpecificPart
+        // IMP-179 verify: never auto-answer an emergency call — a PSAP
+        // callback (network-identified emergency property, or a literal
+        // emergency number) always rings for the user like a withheld
+        // number. Manual Answer on the active-call screen still works.
+        val emergencyProps = runCatching { call.details?.callProperties ?: 0 }.getOrDefault(0)
+        if ((emergencyProps and Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL) != 0 ||
+            (!callerNumber.isNullOrBlank() &&
+                com.example.shiina.remoteapp.TelecomCallPort.isEmergencyNumber(this, callerNumber))
+        ) return
         // IMP-180: contact-group inputs are resolved live (real Contacts
         // reads; unknown stays null/false and the policy then simply does
-        // not admit by group). The lookup is bounded (300 ms) — Telecom
-        // callbacks must stay prompt; a slow contacts provider returning
-        // late only means this ring was not group-admitted, never a wrong
+        // not admit by group). IMP-142: the lookup also runs when no group
+        // rules are set, so under "Unknown numbers" a saved Contact is
+        // never auto-answered (inContacts == true) — previously saved
+        // contacts were picked up because Contacts were never queried.
+        // The lookup is bounded (300 ms) — Telecom callbacks must stay
+        // prompt; a slow contacts provider returning late only means this
+        // ring fell back to the pre-IMP-142 behaviour, never a wrong
         // answer. Number identity uses the shared numbersMatch rule.
         val groupRules = AnswerPolicyStore.getGroupRules(this)
         val groupLookup = runBlockingLookup(callerNumber)
@@ -307,13 +319,17 @@ class ShiinaInCallService : InCallService() {
     }
 
     /**
-     * Bounded contacts-group lookup for the ringing caller (IMP-180).
+     * Bounded contacts lookup for the ringing caller (IMP-180/142).
      * Runs the suspending [ContactGroups.lookup] inline with a short
-     * budget on the service thread; timeout/absence yields null (group
-     * rules simply do not admit this ring) — never a block.
+     * budget on the service thread; timeout/absence yields null (the
+     * policy then keeps its plain not-listed/group behaviour, never a
+     * wrong answer). IMP-142: also runs with no group rules set, so
+     * "Unknown numbers" can exclude saved Contacts; only skipped when
+     * the caller's number is blank/short — the contact identity check
+     * below would be meaningless for it anyway.
      */
     private fun runBlockingLookup(number: String?): ContactGroups.Lookup? {
-        if (AnswerPolicyStore.getGroupRules(this).isEmpty()) return null
+        if (normalizeNumber(number).removePrefix("+").length < 7) return null
         return runCatching {
             kotlinx.coroutines.runBlocking {
                 kotlinx.coroutines.withTimeoutOrNull(300L) { ContactGroups.lookup(this@ShiinaInCallService, number) }

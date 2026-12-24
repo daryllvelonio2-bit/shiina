@@ -351,7 +351,17 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             onError = { error ->
                 controller.publishRouterError(error.message ?: "Listening failed.")
             },
-            onPartial = { routedPartial = it },
+            onPartial = { partial ->
+                routedPartial = partial
+                // IMP-178 duplex verify: vendor routed session has no SpeechStart
+                // hook, so first non-blank partial while TTS plays barges in
+                // (same live read/gate as system hook below; no-op once silent,
+                // so system onSpeechStart never double-fires).
+                if (!packEnabled && partial.isNotBlank() &&
+                    shouldBargeIn(handsFree, VoicePrefs.getBargeIn(appContext), readAloud.speaking.value, readAloud.isStreaming()) &&
+                    bargeIn()
+                ) { statusLine = "Interrupted — listening to you." }
+            },
         )
         routedSession = session
         runCatching { session.start() }

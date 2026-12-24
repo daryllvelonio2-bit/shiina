@@ -262,6 +262,13 @@ fun ActiveCallScreen(onBack: () -> Unit = {}) {
                 if (call.isVideoCall) {
                     Text("Video call", style = ShiinaType.Caption, color = c.ink3)
                 }
+                // IMP-179 verify: emergency calls are labelled as such
+                // (network-identified by Telecom, else literal emergency
+                // number — see CallStateHolder.toLive). Informational:
+                // Answer/Hangup below stay enabled for emergency calls.
+                if (call.isEmergencyCall) {
+                    Text("Emergency call", style = ShiinaType.Caption, color = c.bad)
+                }
             }
         }
         Spacer(Modifier.height(16.dp))

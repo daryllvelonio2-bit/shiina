@@ -22,6 +22,73 @@ import java.util.UUID
  * report — when there is no call, [current] is null and [checklist] says why
  * calls cannot be handled yet.
  */
+/**
+ * IMP-141: elapsed ms since [Call.Details.getConnectTimeMillis] — that value
+ * is an epoch instant, never a duration. Null when Telecom reports none;
+ * clamped at 0 so a clock skew can never yield a negative duration.
+ */
+internal fun elapsedSinceConnectMillis(connectTimeMillis: Long?, nowMillis: Long): Long? =
+    connectTimeMillis?.takeIf { it > 0 }?.let { (nowMillis - it).coerceAtLeast(0L) }
+
+/**
+ * IMP-179 verify: pure literal emergency-number fallback (911/112/999 on
+ * the digit-only form), matching [dialNumberBlocker]'s emergency line.
+ * The region-aware check (`TelephonyManager.isEmergencyNumber`, via
+ * `TelecomCallPort.isEmergencyNumber`) stays the caller's first gate
+ * where a Context is available (auto-answer); this holder-side check
+ * needs no Context because `toLive` has none.
+ */
+internal fun isLiteralEmergencyNumber(number: String?): Boolean {
+    val digits = number.orEmpty().filter { it.isDigit() }
+    return digits == "911" || digits == "112" || digits == "999"
+}
+
+/**
+ * IMP-141: pure per-call registry behind [CallStateHolder]'s multi-call
+ * tracking. Every live call keeps its OWN [LiveCall] entry keyed by
+ * telecomId (Details.creationTimeMillis), so a second call (call-waiting)
+ * cannot overwrite the first one's number/duration, and removing the
+ * primary promotes the next call with its own snapshot intact. Pure
+ * Kotlin — JVM-unit-tested without Android.
+ */
+internal class LiveCallRegistry {
+    private val byId = LinkedHashMap<String, CallStateHolder.LiveCall>()
+
+    @Synchronized fun get(id: String?): CallStateHolder.LiveCall? =
+        if (id == null) null else byId[id]
+
+    @Synchronized fun put(id: String, live: CallStateHolder.LiveCall) {
+        byId[id] = live
+    }
+
+    @Synchronized fun remove(id: String): CallStateHolder.LiveCall? = byId.remove(id)
+
+    @Synchronized fun removeByValue(predicate: (CallStateHolder.LiveCall) -> Boolean) {
+        val it = byId.values.iterator()
+        while (it.hasNext()) if (predicate(it.next())) it.remove()
+    }
+
+    @Synchronized fun update(
+        id: String,
+        transform: (CallStateHolder.LiveCall) -> CallStateHolder.LiveCall,
+    ): CallStateHolder.LiveCall? {
+        val cur = byId[id] ?: return null
+        val next = transform(cur)
+        byId[id] = next
+        return next
+    }
+
+    @Synchronized fun primaryId(): String? = byId.keys.firstOrNull()
+
+    @Synchronized fun primary(): CallStateHolder.LiveCall? = byId.values.firstOrNull()
+
+    @Synchronized fun entries(): List<CallStateHolder.LiveCall> = byId.values.toList()
+
+    @Synchronized fun size(): Int = byId.size
+
+    @Synchronized fun clear() = byId.clear()
+}
+
 object CallStateHolder {
 
     /** One live call as reported by Telecom. */
@@ -58,6 +125,17 @@ object CallStateHolder {
         val callerDisplayName: String? = null,
         /** IMP-179: raw `VideoProfile` state; non-zero means a video call. */
         val videoState: Int = 0,
+        /**
+         * IMP-179 verify: true when Telecom network-identifies this call
+         * as an emergency call (`PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL`
+         * in `Call.Details.getCallProperties()`), or when the remote
+         * number is a literal emergency number (911/112/999 — the same
+         * pure fallback [dialNumberBlocker] uses; the region-aware check
+         * for auto-answer lives in the service). Informational on the
+         * active-call screen: Answer/Hangup stay available — emergency
+         * calls must still be answerable by the user.
+         */
+        val isEmergencyCall: Boolean = false,
     ) {
         val isRinging: Boolean get() = state == Call.STATE_RINGING
         val isActive: Boolean get() = state == Call.STATE_ACTIVE
@@ -258,6 +336,19 @@ object CallStateHolder {
             callerDisplayName = runCatching { d?.callerDisplayName?.takeIf { it.isNotBlank() } }.getOrNull()
                 ?: previous?.callerDisplayName,
             videoState = runCatching { d?.videoState ?: previous?.videoState ?: 0 }.getOrDefault(0),
+            // IMP-179 verify: emergency identification copied from Telecom
+            // properties (network-identified), falling back to the literal
+            // emergency-number check on the handle number. Guarded like
+            // the fields above so an older Telecom stack cannot drop the
+            // mirrored call.
+            isEmergencyCall = runCatching {
+                val props = d?.callProperties ?: 0
+                (props and Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL) != 0 ||
+                    isLiteralEmergencyNumber(number) ||
+                    // Preserve a prior identification while Telecom has not
+                    // yet reported any properties mask (props == 0).
+                    (previous?.isEmergencyCall == true && props == 0)
+            }.getOrDefault(previous?.isEmergencyCall ?: false),
         )
     }
 

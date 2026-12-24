@@ -115,6 +115,39 @@ fun interface FollowUpProvider {
     fun draftFor(record: CallSummaryRecord, transcript: String): String?
 }
 
+/**
+ * IMP-180: pure utterance segmentation over per-window speech
+ * decisions (no Android, no STT, no detector state). [speechOf]
+ * answers per window (in window order); a run of speech windows is
+ * one utterance. An utterance still open at end-of-stream is flushed
+ * instead of dropped — the recorded file ended
+ * mid-speech, so no SpeechEnd ever fired for the final sentence.
+ */
+fun segmentUtterances(
+    windows: List<ShortArray>,
+    speechOf: (windowIndex: Int, level: Float) -> Boolean,
+    levelOf: (ShortArray) -> Float,
+): List<ShortArray> {
+    val out = mutableListOf<ShortArray>()
+    val utterance = mutableListOf<Short>()
+    var inSpeech = false
+    for ((index, chunk) in windows.withIndex()) {
+        if (speechOf(index, levelOf(chunk))) {
+            if (!inSpeech) {
+                inSpeech = true
+                utterance.clear()
+            }
+            utterance.addAll(chunk.toList())
+        } else if (inSpeech) {
+            out += utterance.toShortArray()
+            utterance.clear()
+            inSpeech = false
+        }
+    }
+    if (inSpeech && utterance.isNotEmpty()) out += utterance.toShortArray()
+    return out
+}
+
 class LiveCallTranscription(
     context: Context,
     private val summarizer: CallSummaryProvider? = null,
@@ -125,6 +158,8 @@ class LiveCallTranscription(
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var vadCapture: StreamingVadCapture? = null
+    // (LiveCallTranscription tail-flush drains via
+    // StreamingVadCapture.takeOpenUtterance, which is lock-guarded.)
 
     data class State(
         val running: Boolean = false,
@@ -214,7 +249,10 @@ class LiveCallTranscription(
                 if (vad.utteranceSeq != claimedSeq) {
                     claimedSeq = vad.utteranceSeq
                     val pcm = capture.utterancePcm
-                    if (pcm.isNotEmpty()) {
+                    // IMP-180 (verify): drain the buffer when claiming a
+                    // settled utterance, so finish()'s tail-flush can
+                    // never re-transcribe it as a duplicate line.
+                    if (pcm.isNotEmpty()) capture.takeOpenUtterance()
                         claim {
                             val text = transcribePcm(pcm)
                             if (!text.isNullOrBlank()) {
@@ -228,6 +266,21 @@ class LiveCallTranscription(
             }
         }
         return true
+    }
+
+    /**
+     * IMP-180 (verify): transcribe the utterance still open when capture
+     * stops. A call ending mid-speech never fires SpeechEnd, so without
+     * this the final sentence is dropped from the live transcript (the
+     * WAV path already keeps it via [segmentUtterances]). Best-effort:
+     * only from the CURRENT buffer, only while running; a normal
+     * SpeechEnd already claimed it (buffer cleared at SpeechEnd), so
+     * this never duplicates a settled line.
+     */
+    internal fun flushTailCapture(): ShortArray? {
+        val capture = vadCapture ?: return null
+        if (!_state.value.running) return null
+        return capture.takeOpenUtterance().takeIf { it.isNotEmpty() }
     }
 
     /** Append a host-transcribed line (vendor STT partials/finals, system recognizer). */
@@ -275,39 +328,52 @@ class LiveCallTranscription(
         return transcribePcmSegmented(samples)
     }
 
-    /** VAD-segment + transcribe raw PCM16; appends lines to state. */
+    /** VAD-segment + transcribe raw PCM16; appends lines to state.
+     *  IMP-180: an utterance still open at end-of-stream is flushed
+     *  (not dropped) — see [segmentUtterances]. The old loop lost it:
+     *  it only transcribed on SpeechEnd, which a file ending
+     *  mid-speech never fires, silently dropping the final sentence.
+     *  It also appended every Level window while in speech, so each
+     *  chunk was added twice per window (Level, then SpeechEnd). */
     suspend fun transcribePcmSegmented(pcm: ShortArray): List<TranscriptLine> {
         val detector = com.example.shiina.voice.SileroVadDetector()
         val window = 512
-        val utterance = mutableListOf<Short>()
-        val out = mutableListOf<TranscriptLine>()
-        var inSpeech = false
+        val windows = mutableListOf<ShortArray>()
         var i = 0
         while (i < pcm.size) {
             val end = minOf(i + window, pcm.size)
-            val chunk = pcm.copyOfRange(i, end)
-            val events = detector.feedLevel(com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk))
-            for (event in events) {
-                when (event) {
-                    is com.example.shiina.voice.VadEvent.SpeechStart -> {
-                        inSpeech = true
-                        utterance.clear()
-                    }
-                    is com.example.shiina.voice.VadEvent.SpeechEnd -> {
-                        utterance.addAll(chunk.toList())
-                        val text = transcribePcm(utterance.toShortArray())
-                        if (!text.isNullOrBlank()) {
-                            val line = TranscriptLine(System.currentTimeMillis(), "mic", text.trim())
-                            out += line
-                            _state.update { it.copy(lines = it.lines + line) }
-                        }
-                        utterance.clear()
-                        inSpeech = false
-                    }
-                    is com.example.shiina.voice.VadEvent.Level -> if (inSpeech) utterance.addAll(chunk.toList())
-                }
-            }
+            windows += pcm.copyOfRange(i, end)
             i = end
+        }
+        // The detector is the speech oracle; segmentUtterances owns the
+        // accumulate/flush bookkeeping (incl. the end-of-stream tail).
+        // speechOf feeds each window exactly once, in order. A window
+        // counts as speech when the detector was in speech before its
+        // feed (the window that fires SpeechEnd still belongs to the
+        // utterance, as Level-first ordering in SileroVadDetector
+        // implies) or is in speech after it (the window that fires
+        // SpeechStart). Reading only post-feed inSpeech would drop
+        // that trailing SpeechEnd window; reading only pre-feed state
+        // would drop the SpeechStart window.
+        val segments = segmentUtterances(
+            windows = windows,
+            speechOf = { index, _ ->
+                val wasInSpeech = detector.inSpeech
+                detector.feedLevel(
+                    com.example.shiina.voice.StreamingVadCapture.rmsLevel(windows[index]),
+                )
+                wasInSpeech || detector.inSpeech
+            },
+            levelOf = { chunk -> com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk) },
+        )
+        val out = mutableListOf<TranscriptLine>()
+        for (segment in segments) {
+            val text = transcribePcm(segment)
+            if (!text.isNullOrBlank()) {
+                val line = TranscriptLine(System.currentTimeMillis(), "mic", text.trim())
+                out += line
+                _state.update { it.copy(lines = it.lines + line) }
+            }
         }
         return out
     }
@@ -328,6 +394,28 @@ class LiveCallTranscription(
     suspend fun finish(record: CallSummaryRecord): CallSummaryRecord {
         // Await the in-flight utterance BEFORE cancelling the collector,
         // so the last line is not lost; bounded (2 s) so seal never hangs.
+        withTimeoutOrNull(2_000L) {
+            while (true) {
+                val done = synchronized(busyLock) {
+                    if (busy == 0) null else pending.firstOrNull()
+                } ?: break
+                done.await()
+            }
+        }
+        // IMP-180 (verify): flush the still-open tail utterance (call
+        // ended mid-speech -> no SpeechEnd fired) BEFORE stop() cancels.
+        flushTailCapture()?.let { tail ->
+            claim {
+                val text = transcribePcm(tail)
+                if (!text.isNullOrBlank()) {
+                    val line = TranscriptLine(System.currentTimeMillis(), "mic", text.trim())
+                    _state.update { it.copy(lines = it.lines + line) }
+                }
+            }
+        }
+        // Re-await: the tail claim above is the last unit; finish() must
+        // not seal before it lands (claim runs under the busy lock that
+        // the await loop above already drained once).
         withTimeoutOrNull(2_000L) {
             while (true) {
                 val done = synchronized(busyLock) {
@@ -566,7 +654,10 @@ object ContactGroups {
                         if (numbersMatch(number, stored)) {
                             inContacts = true
                             if (starIdx >= 0 && cursor.getInt(starIdx) != 0) favorite = true
-                            break
+                            // IMP-180 (verify): do NOT break — a second row
+                            // for the same number may carry the starred
+                            // contact; breaking at the first match made
+                            // Favorites unreliable.
                         }
                     }
                 }

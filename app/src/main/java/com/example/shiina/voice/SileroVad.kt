@@ -406,6 +406,13 @@ class StreamingVadCapture(
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** IMP-180 (verify): snapshot + clear of the utterance still open
+     *  mid-speech (no SpeechEnd yet), for hosts flushing the tail when
+     *  capture stops. Empty when nothing is open / already delivered. */
+    fun takeOpenUtterance(): ShortArray = synchronized(lock) {
+        if (utterance.isEmpty()) ShortArray(0) else utterance.toShortArray().also { utterance.clear() }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var record: AudioRecord? = null
