@@ -55,6 +55,7 @@ import com.example.shiina.core.learn.memory.MemorySource
 import com.example.shiina.core.learn.memory.MemoryStatus
 import com.example.shiina.core.learn.memory.MetaView
 import com.example.shiina.core.learn.memory.RecordScope
+import com.example.shiina.core.learn.memory.SearchHit
 import com.example.shiina.core.learn.knowledge.AppKnowledgeDraft
 import com.example.shiina.core.learn.knowledge.AppKnowledgeStage
 import com.example.shiina.core.learn.knowledge.FrontMatter
@@ -67,6 +68,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.SearchField
 import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ShiinaTextField
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -81,7 +83,7 @@ import java.util.Date
 import java.util.Locale
 
 /** User-facing memory categories offered when writing a memory by hand. */
-private enum class MemoryCategory(val label: String, val kind: MemoryKind, val keyword: String) {
+internal enum class MemoryCategory(val label: String, val kind: MemoryKind, val keyword: String) {
     AboutYou("About you", MemoryKind.fact, "category:about_you"),
     Preferences("Preferences", MemoryKind.preference, "category:preferences"),
     Projects("Projects", MemoryKind.fact, "category:projects"),
@@ -404,6 +406,28 @@ fun MemoryScreen(
             SearchField(value = query, onValueChange = { query = it }, placeholder = "Search memories")
             Spacer(Modifier.height(12.dp))
         }
+        // IMP-103: auto-save toggle — when OFF, a timed-out remember is
+        // denied instead of parked (ChatModels reads the same pref).
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Auto-save timed-out remembers", style = ShiinaType.Body, color = colors.ink)
+                Text(
+                    "Saves as active memory when nobody answers in 15 s; review in Auto-saved.",
+                    style = ShiinaType.Caption, color = colors.ink3,
+                )
+            }
+            ShiinaSwitch(
+                checked = autoSaveOn,
+                onCheckedChange = { on ->
+                    autoSaveOn = on
+                    scope.launch(Dispatchers.IO) { MemoryAutoSavePrefs.setEnabled(context, on) }
+                },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         when (tab) {
             MemoryTab.Memories -> {
                 ScopeFilterBar(
@@ -425,6 +449,11 @@ fun MemoryScreen(
                             folderFilter = clean
                         }
                     },
+                    // IMP-152: ScopeFilterBar lists subfolders keyed on
+                    // scopeFilter only; bump its reload tick when a new
+                    // explicit folder is created so Work (0) appears in
+                    // the folder menu without a manual refresh.
+                    refreshKey = scopedTick,
                 )
                 ScopedRecordsSection(
                     runtime = runtime,
@@ -434,6 +463,35 @@ fun MemoryScreen(
                     onTick = { scopedTick++ },
                     onOpenFolder = { folderFilter = it },
                 )
+                // IMP-103: FTS5 hits across Global + Sessions. Only
+                // session-scope hits render here (Global hits already
+                // show in the category list below, filtered in memory);
+                // when a scope filter is active its hits show instead.
+                // Each hit carries its folder link (tap → filter the
+                // browser to that folder in that scope) and Pin/Unpin.
+                if (trimmedQuery.isNotEmpty()) {
+                    val shownHits = if (scopeFilter != null) searchHits
+                    else searchHits.filter { it.scope != RecordScope.Global }
+                    if (shownHits.isNotEmpty()) {
+                        MemorySearchHitsSection(
+                            hits = shownHits,
+                            onPinToggle = { hit ->
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        runtime.storeDb().setPinned(hit.scope, hit.id, !hit.pinned)
+                                    }
+                                    searchTick++
+                                    scopedTick++
+                                }
+                            },
+                            onOpenFolder = { hit ->
+                                scopeFilter = hit.scope
+                                folderFilter = hit.folder
+                            },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
                 if (items.isEmpty()) {
                     Spacer(Modifier.height(48.dp))
                     Text(
@@ -445,7 +503,6 @@ fun MemoryScreen(
                     ShiinaButton(text = "Write one yourself", onClick = { showAdd = true })
                     notice?.let { FooterNote(it) }
                 } else {
-                    val trimmedQuery = query.trim()
                     var filtered = if (trimmedQuery.isEmpty()) items else items.filter { item ->
                         item.content.contains(trimmedQuery, ignoreCase = true) ||
                             categoryOf(item).label.contains(trimmedQuery, ignoreCase = true) ||
@@ -490,6 +547,21 @@ fun MemoryScreen(
                                     items = categoryItems,
                                     onEdit = { editing = it },
                                     onDelete = { deleting = it },
+                                    onPinToggle = { item ->
+                                        // IMP-103: Pin/Unpin on the main list.
+                                        // MemoryItem rows are Global-scope
+                                        // records (SqliteMemoryPersistence),
+                                        // so the store pin is the Global pin;
+                                        // scoped records mirror it by id.
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                runtime.store().setPinned(item.id, !item.pinned)
+                                                runtime.storeDb().setPinned(RecordScope.Global, item.id, !item.pinned)
+                                            }
+                                            searchTick++
+                                            scopedTick++
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -497,7 +569,7 @@ fun MemoryScreen(
                     Spacer(Modifier.height(8.dp))
                     ShiinaButton(text = "Write one yourself", onClick = { showAdd = true }, large = false)
 
-                    if (pendingImports > 0 || counts.pending > 0) {
+                    if (pendingImports > 0 || counts.pending > 0 || conflictCount > 0) {
                         GroupLabel("Waiting on this device")
                         GroupCard {
                             if (pendingImports > 0) {
@@ -706,6 +778,9 @@ private fun ScopeFilterBar(
     folderFilter: String,
     onFolder: (String) -> Unit,
     onAddFolder: (String) -> Unit,
+    // IMP-152: bumped by the caller after createFolder so a brand-new
+    // empty folder appears in the menu (subfolders load is keyed on it).
+    refreshKey: Int = 0,
 ) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
@@ -719,8 +794,8 @@ private fun ScopeFilterBar(
     var folderMenu by remember { mutableStateOf(false) }
     var showNewFolder by remember { mutableStateOf(false) }
     // Subfolders of the selected scope, from the store metadata index.
-    var subs by remember(scopeFilter) { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
-    LaunchedEffect(scopeFilter) {
+    var subs by remember(scopeFilter, refreshKey) { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
+    LaunchedEffect(scopeFilter, refreshKey) {
         withContext(Dispatchers.IO) {
             val db = MemoryRuntime.of(context).storeDb()
             subs = (scopeFilter ?: RecordScope.Global).let { db.subfolders(it, "") }
@@ -815,6 +890,7 @@ private fun MemorySection(
     items: List<MemoryItem>,
     onEdit: (MemoryItem) -> Unit,
     onDelete: (MemoryItem) -> Unit,
+    onPinToggle: (MemoryItem) -> Unit = {},
 ) {
     val colors = LocalShiinaColors.current
     GroupLabel("$label · ${items.size}")
@@ -845,6 +921,16 @@ private fun MemorySection(
                         )
                     }
                 }
+                // IMP-103: Pin/Unpin on every main-list row. Tinted when
+                // pinned so the state reads at a glance (the meta line
+                // already names "· Pinned").
+                IconButton(onClick = { onPinToggle(item) }) {
+                    Icon(
+                        ShiinaIcons.Pin,
+                        contentDescription = if (item.pinned) "Unpin memory" else "Pin memory",
+                        tint = if (item.pinned) colors.accent else colors.ink3,
+                    )
+                }
                 IconButton(onClick = { onEdit(item) }) {
                     Icon(ShiinaIcons.Pencil, contentDescription = "Edit memory", tint = colors.ink3)
                 }
@@ -857,6 +943,82 @@ private fun MemorySection(
                     Modifier.fillMaxWidth().height(0.5.dp).background(colors.hair)
                         .padding(horizontal = 16.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * IMP-103: FTS5 search hits that the in-memory Global list cannot show —
+ * session-scope records (any scope when a scope filter is active).
+ * Grouped by the same five categories as the main list; each row names
+ * its scope + folder (the folder link: tap the folder chip to filter
+ * the scoped browser to that folder) and carries Pin/Unpin. Snippets
+ * are the store's redacted excerpts.
+ */
+@Composable
+private fun MemorySearchHitsSection(
+    hits: List<SearchHit>,
+    onPinToggle: (SearchHit) -> Unit,
+    onOpenFolder: (SearchHit) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    MemoryCategory.entries.forEach { category ->
+        val categoryHits = hits.filter { memoryHitCategory(it) == category }
+        if (categoryHits.isNotEmpty()) {
+            GroupLabel("${category.label} · ${categoryHits.size} in search")
+            GroupCard {
+                categoryHits.forEachIndexed { idx, hit ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                memoryHitLine(hit), style = ShiinaType.Body, color = colors.ink,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (hit.snippet.isNotBlank()) {
+                                Text(
+                                    hit.snippet, style = ShiinaType.Caption, color = colors.ink2,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val meta = buildString {
+                                append(hit.scope.wire)
+                                if (hit.pinned) append(" · Pinned")
+                                append(" · ")
+                                append(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(hit.updatedAt)))
+                            }
+                            Text(meta, style = ShiinaType.Caption, color = colors.ink3)
+                            // Folder link: tap to open that folder in its scope.
+                            TextButton(onClick = { onOpenFolder(hit) }) {
+                                Icon(
+                                    ShiinaIcons.Folder, contentDescription = null,
+                                    tint = colors.accent, modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text(
+                                    memoryHitFolderLabel(hit.folder),
+                                    style = ShiinaType.Caption, color = colors.accent,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onPinToggle(hit) }) {
+                            Icon(
+                                ShiinaIcons.Pin,
+                                contentDescription = if (hit.pinned) "Unpin memory" else "Pin memory",
+                                tint = if (hit.pinned) colors.accent else colors.ink3,
+                            )
+                        }
+                    }
+                    if (idx < categoryHits.lastIndex) {
+                        Spacer(
+                            Modifier.fillMaxWidth().height(0.5.dp).background(colors.hair)
+                                .padding(horizontal = 16.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1387,7 +1549,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                 }
             }
             Spacer(Modifier.height(8.dp))
-            MemoryInputBox("Paste JSON to import", importText, onValueChange = { importText = it })
+            MemoryInputBox("Paste JSON or Markdown to import", importText, onValueChange = { importText = it })
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
@@ -1414,7 +1576,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                             }
                         }
                     },
-                ) { Text("Import JSON", color = colors.accent) }
+                ) { Text("Import", color = colors.accent) }
             }
             importNote?.let { note ->
                 Text(note, style = ShiinaType.Caption, color = colors.ink3)
@@ -1670,6 +1832,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
  * or deny both (confirm dialog in the caller). Two pending rows put
  * "Waiting" on both sides.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConflictCard(
     conflict: MemoryConflict,

@@ -76,6 +76,8 @@ data class PlanDraft(
     val windowStart: String = "22:00",
     val windowEnd: String = "02:00",
     val preauthorizedCallNumber: String = "",
+    /** IMP-183: missed-run catch-up policy id (see PlanTimeline.kt). Null = default (CatchUpOnce). */
+    val catchUpPolicyId: String? = null,
     /** When a copied first run lands exactly on a clock time repeated by a DST fallback, keep its offset; if the time field text and zone are unchanged, save by that exact instant, regardless of the repeat mode. */
     val copiedFirstAt: ZonedDateTime? = null,
 )
@@ -153,6 +155,7 @@ fun TriggerDefinition.toPlanDraft(): PlanDraft {
         windowStart = custom?.let { formatExecutionWindowMinute(it.startMinute) } ?: "22:00",
         windowEnd = custom?.let { formatExecutionWindowMinute(it.endMinute) } ?: "02:00",
         preauthorizedCallNumber = preauthorizedCallNumber.orEmpty(),
+        catchUpPolicyId = catchUpPolicyId,
     )
 }
 
@@ -308,6 +311,10 @@ fun editedTrigger(
         executionWindowZone = execution?.first,
         executionWindows = execution?.second.orEmpty(),
         preauthorizedCallNumber = preauthorizedCallNumber,
+        // IMP-183: the draft always carries the policy (toPlanDraft seeds
+        // it from the original; a new plan leaves it null = default), so
+        // an edit never silently resets a plan's missed-run choice.
+        catchUpPolicyId = draft.catchUpPolicyId,
     )
     return if (original == null) updated else updated.withConditionHistoryFrom(original)
 }
