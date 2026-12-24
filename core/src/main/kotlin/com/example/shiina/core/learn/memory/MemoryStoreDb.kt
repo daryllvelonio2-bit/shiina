@@ -553,7 +553,7 @@ class MemoryStoreDb(
     fun purgeTrash(maxAgeMs: Long = 30L * 24 * 3600 * 1000) {
         val cutoff = clock() - maxAgeMs
         synchronized(lock) {
-            val scopeRows = db.queryAll("SELECT scope FROM trash WHERE deleted_at < ?", listOf(cutoff))
+            val scopeRows = db.queryAll("SELECT scope FROM trash WHERE deleted_at <= ?", listOf(cutoff))
             val scopes = scopeRows.map { it["scope"] as String }
             val keys = scopes.flatMap { scope ->
                 db.queryAll("SELECT id FROM records WHERE scope = ?", listOf(scope))

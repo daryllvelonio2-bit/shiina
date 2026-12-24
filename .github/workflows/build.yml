@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: "Regenerate snapshot goldens and upload them as an artifact"
+        type: boolean
+        default: false
 
 # The release step publishes the APK this build produced, so the app's own
 # Update page (update/Updater.kt) has something to download and install.
@@ -50,7 +55,21 @@ jobs:
           # so Android accepts the APK as an update and the in-app updater can
           # tell newer from current.
           SHIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew :app:assembleDebug :core:test :app:testDebugUnitTest --build-cache --console=plain
+        run: |
+          if [ "${{ inputs.update_snapshots }}" == "true" ]; then
+            ./gradlew :core:test -PupdateSnapshots --console=plain || true
+          else
+            ./gradlew :app:assembleDebug :core:test :app:testDebugUnitTest --build-cache --console=plain
+          fi
+      - name: Upload regenerated snapshots
+        if: ${{ inputs.update_snapshots }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldens
+          path: |
+            core/src/test/resources/loop-snapshots/
+            core/src/test/resources/prompt-surface/
+            core/src/test/resources/prompts/
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
