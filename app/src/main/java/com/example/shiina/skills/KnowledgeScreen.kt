@@ -33,7 +33,6 @@ import com.example.shiina.core.learn.memory.MemoryStatus
 import com.example.shiina.memory.MemoryRoot
 import com.example.shiina.memory.MemoryTab
 import com.example.shiina.memory.MemoryRuntime
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -253,10 +252,6 @@ fun KnowledgeRoot(
                 pendingImportRequests = if (openRequest?.import != null) 1 else 0,
             ),
         )
-        FooterNote(
-            "Guides are the bundled catalog. Learned notes live on this device and are appended to " +
-                "that app's guide when Shiina works in it. Memories are counted from the on-device store."
-        )
     }
 
     writingFor?.let { entry ->
@@ -416,15 +411,15 @@ fun MemoryImportSection(state: MemoryImportUiState) {
         }
         ListRow(
             "Past-job summaries",
-            subtitle = if (state.taskSummaries == 0) "None recorded yet" else "${state.taskSummaries} recorded (used for \u201cdo it like last time\u201d searches)",
+            subtitle = if (state.taskSummaries == 0) "None recorded yet" else "${state.taskSummaries} recorded",
             chevron = false,
         )
         ListRow(
             "Import requests",
             subtitle = if (state.pendingImportRequests > 0) {
-                "${state.pendingImportRequests} queued — open Skills to preview the shared skill"
+                "${state.pendingImportRequests} queued — open Skills to preview"
             } else {
-                "None queued — a skill file shared to Shiina opens the import preview in Skills"
+                "None queued"
             },
             chevron = false,
         )

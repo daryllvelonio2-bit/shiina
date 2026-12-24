@@ -55,7 +55,6 @@ import com.example.shiina.core.tool.Verb
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SkillEntry
 import com.example.shiina.settings.SkillsRegistry
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -711,8 +710,7 @@ fun SkillsRoot(
                     )
                     Text(
                         if (onDraftFromChat == null) {
-                            "Turn the current conversation's last instruction into a draft skill. " +
-                                "Unavailable here: the host did not supply a chat callback."
+                            "Unavailable in this view."
                         } else {
                             "Turn the current conversation's last instruction into a draft skill."
                         },
@@ -764,10 +762,6 @@ fun SkillsRoot(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
-        FooterNote(
-            "Skills are stored on this device. Link-imported skills can check for updates from their " +
-                "source; skills written here have no upstream to check."
-        )
     }
 
     personalSelected?.let { s ->

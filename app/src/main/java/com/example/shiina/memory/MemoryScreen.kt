@@ -415,7 +415,7 @@ fun MemoryScreen(
             Column(Modifier.weight(1f)) {
                 Text("Auto-save timed-out remembers", style = ShiinaType.Body, color = colors.ink)
                 Text(
-                    "Saves as active memory when nobody answers in 15 s; review in Auto-saved.",
+                    "Saves automatically after 15 s.",
                     style = ShiinaType.Caption, color = colors.ink3,
                 )
             }
@@ -1480,11 +1480,6 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
     }
     GroupCard(note = "Export / import") {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                "Export all memories (Global and every session) to a file, or import a JSON export back. Imported rows keep their exported scope.",
-                style = ShiinaType.Caption, color = colors.ink3,
-            )
-            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     enabled = !busy,
@@ -1715,11 +1710,6 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
         GroupCard {
             Column(Modifier.padding(16.dp)) {
                 Text("Nothing waiting.", style = ShiinaType.Body, color = colors.ink2)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Things Shiina noticed will appear here for your approval.",
-                    style = ShiinaType.Caption, color = colors.ink3,
-                )
                 learnedNotesFooter()?.let { footer ->
                     Spacer(Modifier.height(6.dp))
                     Text(footer, style = ShiinaType.Caption, color = colors.ink3)

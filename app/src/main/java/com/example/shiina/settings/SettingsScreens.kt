@@ -578,7 +578,7 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
     PlainPage(title = "Advanced", onBack = onBack) {
         // One group: the former Extensions/Other split carried no
         // navigation or value difference (indexes are allowed to be lists).
-        GroupCard(note = "Proxy applies to model and web requests.") {
+        GroupCard {
             // Checklist #64: reuse the appContext already read above instead
             // of a second LocalContext.current per row. The proxy value stays
             // a SettingsPrefs read (cached snapshot, refreshed on every

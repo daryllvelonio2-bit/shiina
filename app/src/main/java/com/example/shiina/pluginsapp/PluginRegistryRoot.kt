@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.files.rememberOpenDocumentTreeLauncher
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -146,14 +145,14 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 title = if (importing) "Importing…" else "Import plugin folder",
-                subtitle = "Copies a folder into filesDir/plugins/. Nothing runs until you enable the plugin.",
+                subtitle = "Runs only after you enable it.",
                 icon = com.example.shiina.ui.theme.ShiinaIcons.FolderPlus,
                 first = true, chevron = false,
                 onClick = { if (!importing) treeLauncher() },
             )
             ListRow(
                 title = "Import plugin zip",
-                subtitle = ".zip unpacked into filesDir/plugins/ (zip-slip guarded).",
+                subtitle = "Unpacks a .zip plugin.",
                 icon = com.example.shiina.ui.theme.ShiinaIcons.FolderPlus,
                 chevron = false,
                 onClick = {
@@ -179,7 +178,7 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
                     modifier = Modifier.padding(16.dp),
                 )
                 list.isEmpty() -> Text(
-                    "No plugins in filesDir/plugins/ yet. Import a folder or zip above.",
+                    "No plugins yet. Import a folder or zip above.",
                     style = ShiinaType.Body, color = c.ink3,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -232,9 +231,6 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
             }
         }
 
-        FooterNote(
-            "Plugins are stored as files under filesDir/plugins/. Enabled plugins' tools run during agent tasks via the in-process sh runner (PluginScriptRunner), and a promptTransform script can rewrite the system prompt; enabling a plugin with scripts shows a disclosure first. There is no Run/Test button on this page. Skills live on the Skills page — they are not plugins.",
-        )
     }
 
     val target = detail
