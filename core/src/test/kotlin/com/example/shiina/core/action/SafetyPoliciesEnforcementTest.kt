@@ -196,7 +196,7 @@ class SafetyPoliciesEnforcementTest {
             m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
             approvals = auto, selfPackage = "com.shiina.self",
         ).run("open yourself")
-        assertEquals("own_app", m.result190(0).s190("error"))
+        assertEquals("own_app", m.result190(1).s190("error"))
         assertEquals("com.gmail", s.app)
     }
 
@@ -210,7 +210,7 @@ class SafetyPoliciesEnforcementTest {
             m, toolDispatcher(s), "BASE", confirmations = ConfirmationGate(),
             approvals = auto, selfPackage = "com.shiina.self",
         ).run("open notes")
-        assertEquals("true", m.result190(0).s190("ok"))
+        assertEquals("true", m.result190(1).s190("ok"))
         assertEquals("com.notes", s.app)
     }
 
@@ -278,7 +278,7 @@ class SafetyPoliciesEnforcementTest {
         val s = Screen190("com.gmail")
         val m = FakeModel(launch190("com.bank"), GIVE_UP190)
         loop(m, s, policies).run("open bank")
-        assertEquals("policy_denied", m.result190(0).s190("error"))
+        assertEquals("policy_denied", m.result190(1).s190("error"))
         assertEquals("com.gmail", s.app)
     }
 
@@ -289,7 +289,7 @@ class SafetyPoliciesEnforcementTest {
         val s = Screen190("com.gmail")
         val m = FakeModel(launch190("com.bank"), GIVE_UP190)
         loop(m, s, policies).run("open bank")
-        assertEquals("confirmation_required", m.result190(0).s190("error"))
+        assertEquals("confirmation_required", m.result190(1).s190("error"))
         assertEquals("com.gmail", s.app)
     }
 

@@ -2,7 +2,10 @@ package com.example.shiina.settings
 
 import com.example.shiina.core.model.Capabilities
 import com.example.shiina.core.model.ChatModel
+import com.example.shiina.core.model.GroupMember
+import com.example.shiina.core.model.GroupStrategy
 import com.example.shiina.core.model.Message
+import com.example.shiina.core.model.ModelGroup
 import com.example.shiina.core.model.ModelReply
 import com.example.shiina.core.model.StreamingChatModel
 import com.example.shiina.core.model.StopReason

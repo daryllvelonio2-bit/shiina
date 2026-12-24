@@ -211,8 +211,9 @@ class ConfirmDecision(
             val forced = askRule && ((hit == null && risk.ask == null) ||
                 ApprovalPolicy.decide(risk, provenance) == Approval.Allow)
             if (forced) {
-                return approve(tool, checked, origin, hit, risk, fresh ?: snap, typing, seen, forceAsk = true)
-                    ?: Decision.Required(hit ?: Irreversible(IrrevAction.other, pkg ?: tool), risk.ask)
+                // approve() == null is an allow (matching grant consumed); fall
+                // through to the normal Clear below, never Required.
+                approve(tool, checked, origin, hit, risk, fresh ?: snap, typing, seen, forceAsk = true)?.let { return it }
             }
         }
         approve(tool, checked, origin, hit, risk, fresh ?: snap, typing, seen)?.let { return it }
