@@ -64,7 +64,7 @@ import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ShiinaTextField
-import com.example.shiina.ui.components.ValueTone
+
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.CancellationException
@@ -114,9 +114,9 @@ data class AutoLearnedSkillUi(
 )
 
 /**
- * IMP-068: a personal skill is shown once in "Saved with full text", so the
- * device registry / auto-learned lists must omit names already present there
- * (and auto-learned must not repeat a registry name).
+ * IMP-068: the unified list shows each skill once (full-text personal store
+ * wins), so these filters keep registry/auto-learned lists free of names
+ * already present in a higher-priority store.
  */
 internal fun uniqueDeviceSkills(
     registry: List<SkillEntry>,
@@ -134,6 +134,133 @@ internal fun uniqueAutoLearnedSkills(
     val shown = (personal.map { it.name.lowercase() } + registry.map { it.name.lowercase() }).toSet()
     return auto.filterNot { it.name.lowercase() in shown }
 }
+
+/** Status filter for the unified personal-skills list (IMP-068). */
+internal enum class PersonalSkillFilter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Trial("Trial"),
+    Pending("Pending"),
+    Paused("Paused"),
+}
+
+/**
+ * Origin badge (IMP-068), from real [PersonalSkill] fields only:
+ * `source == SOURCE_USER` (`createdByUser`, written by Teach/`skill_save`)
+ * is provably "Taught"; `source == SOURCE_IMPORTED` (`imported`), a
+ * standard-format import (`standardImport`), or any recorded [SkillOrigin]
+ * is "Imported". Everything else has `source == null`, which core defines
+ * as distilled from a completed task, so it is honestly "Auto".
+ */
+internal fun personalSkillBadge(skill: PersonalSkill): String = when {
+    skill.createdByUser -> "Taught"
+    skill.imported || skill.standardImport || skill.origin != null -> "Imported"
+    else -> "Auto"
+}
+
+/** Registry-only rows (no full text) have no user/import provenance recorded. */
+internal fun registrySkillBadge(entry: SkillEntry): String =
+    if (entry.pendingReview) "Pending" else "Device"
+
+/** Whether [skill] passes [filter]: Paused = suspended, Pending = pending status (drafts live in the approval section below; `list()` excludes them). */
+internal fun personalSkillMatches(skill: PersonalSkill, filter: PersonalSkillFilter): Boolean = when (filter) {
+    PersonalSkillFilter.All -> true
+    PersonalSkillFilter.Active -> skill.status == SkillStatus.active
+    PersonalSkillFilter.Trial -> skill.status == SkillStatus.trial
+    PersonalSkillFilter.Pending -> skill.status == SkillStatus.pending
+    PersonalSkillFilter.Paused -> skill.status == SkillStatus.suspended
+}
+
+/** Whether a registry-only row passes [filter]: pendingReview = Pending; enabled = Active; disabled = Paused; never Trial. */
+internal fun registrySkillMatches(entry: SkillEntry, filter: PersonalSkillFilter): Boolean = when (filter) {
+    PersonalSkillFilter.All -> true
+    PersonalSkillFilter.Active -> !entry.pendingReview && entry.enabled
+    PersonalSkillFilter.Trial -> false
+    PersonalSkillFilter.Pending -> entry.pendingReview
+    PersonalSkillFilter.Paused -> !entry.pendingReview && !entry.enabled
+}
+
+/**
+ * One row of the unified list (IMP-068): a full-text personal skill wins over
+ * a same-named registry entry, so a taught skill is rendered exactly once.
+ */
+internal sealed interface UnifiedSkillRow {
+    val name: String
+    val badge: String
+    /** IMP-068 origin badge text shown on the row (same value as [badge]). */
+    val originBadge: String get() = badge
+    /** Full-text skill when this row has one; null for registry-only/auto-learned rows. */
+    val personal: PersonalSkill? get() = null
+    /** Registry entry when this row is registry-only; null otherwise. */
+    val registryEntry: SkillEntry? get() = null
+    val description: String get() = ""
+    val enabled: Boolean get() = true
+    val pendingReview: Boolean get() = false
+
+    data class FullText(val skill: PersonalSkill) : UnifiedSkillRow {
+        override val name: String get() = skill.name
+        override val badge: String get() = personalSkillBadge(skill)
+        override val personal: PersonalSkill? get() = skill
+    }
+
+    data class RegistryOnly(val entry: SkillEntry) : UnifiedSkillRow {
+        override val name: String get() = entry.name
+        override val badge: String get() = registrySkillBadge(entry)
+        override val registryEntry: SkillEntry? get() = entry
+        override val description: String get() = entry.description
+        override val enabled: Boolean get() = entry.enabled
+        override val pendingReview: Boolean get() = entry.pendingReview
+    }
+
+    /** Host-supplied auto-learned rows with no store counterpart (legacy path). */
+    data class AutoLearned(val item: AutoLearnedSkillUi) : UnifiedSkillRow {
+        override val name: String get() = item.name
+        override val badge: String get() = "Auto"
+        override val description: String get() = item.description
+        // Legacy host rows carry only a trial flag: it maps to the Trial/Active
+        // filter, never to registry pending-review (no registry row exists).
+        override val enabled: Boolean get() = !item.trial
+        override val pendingReview: Boolean get() = false
+    }
+}
+
+/** Build the unified, deduplicated list: personal skills first, then registry-only, then leftover auto-learned. */
+internal fun unifiedSkillRows(
+    personal: List<PersonalSkill>,
+    registry: List<SkillEntry>,
+    autoLearned: List<AutoLearnedSkillUi>,
+): List<UnifiedSkillRow> {
+    val seen = mutableSetOf<String>()
+    val rows = mutableListOf<UnifiedSkillRow>()
+    personal.forEach { s ->
+        val key = s.name.lowercase()
+        if (seen.add(key)) rows += UnifiedSkillRow.FullText(s)
+    }
+    registry.forEach { e ->
+        val key = e.name.lowercase()
+        if (seen.add(key)) rows += UnifiedSkillRow.RegistryOnly(e)
+    }
+    autoLearned.forEach { a ->
+        val key = a.name.lowercase()
+        if (seen.add(key)) rows += UnifiedSkillRow.AutoLearned(a)
+    }
+    return rows
+}
+
+/** Apply the status filter chip to the unified rows. */
+internal fun filterUnifiedRows(rows: List<UnifiedSkillRow>, filter: PersonalSkillFilter): List<UnifiedSkillRow> =
+    rows.filter { row ->
+        when (row) {
+            is UnifiedSkillRow.FullText -> personalSkillMatches(row.skill, filter)
+            is UnifiedSkillRow.RegistryOnly -> registrySkillMatches(row.entry, filter)
+            is UnifiedSkillRow.AutoLearned -> when (filter) {
+                PersonalSkillFilter.All -> true
+                PersonalSkillFilter.Trial -> row.item.trial
+                PersonalSkillFilter.Active -> !row.item.trial
+                PersonalSkillFilter.Pending, PersonalSkillFilter.Paused -> false
+            }
+        }
+    }
 
 /** FileProvider authority as declared in the manifest (verified present there). */
 fun skillShareAuthority(context: Context): String = context.packageName + ".fileprovider"
@@ -189,7 +316,7 @@ fun shareFile(context: Context, file: File, mime: String): Boolean {
 const val NO_BODY_STORE_NOTE =
     "This row is in the name/description registry only — it has no full text stored here, " +
         "so editing updates the description (the skill goes back to pending review). " +
-        "Skills saved with their full text appear under Learned automatically below."
+        "Skills saved with their full text appear once in the unified list above."
 
 /** Markdown for a registry entry: a supplied auto-learned body if present, else a generated header. */
 fun skillMarkdownOf(entry: SkillEntry, autoLearned: List<AutoLearnedSkillUi>): String {
@@ -240,25 +367,8 @@ fun SkillTextField(label: String, value: String, singleLine: Boolean = true, onC
 }
 
 /**
- * Mount contract: `SkillsRoot(onBack)` from the Skills destination.
- *
- * Reads both real stores: the name/description [SkillsRegistry] (device
- * skills) and the on-device core `PersonalSkills` store (full-text skills
- * saved by chat tools, import, or Teach — listed under "Saved with full
- * text" with view/edit/enable/share/restore/delete/update-check). Pending
- * drafts in the personal store are listed with approve/reject.
- *
- * @param onDraftFromChat when non-null, "Write this down" invokes it with
- *   the current conversation context (chat access is the host's).
- *   When null the button is disabled with an honest reason.
- * @param autoLearned legacy host-supplied rows; when empty the section is
- *   derived from the real personal store instead.
- * @param onPromoteTrial legacy callback, unused: trial->regular is earned
- *   by a verified use in core, never a manual button.
- * @param importRequest P150: a skill shared into the app, opened in the import
- *   preview on entry. When null, a queued `MemoryRuntime.openRequest` import
- *   is consumed the same way (and cleared on exit), so the host only has to
- *   queue the request and push this screen.
+ * IMP-068: the unified list replaces the three stacked sections here — every
+ * skill appears exactly once regardless of which store(s) record it.
  */
 @Composable
 fun SkillsRoot(
@@ -340,8 +450,11 @@ fun SkillsRoot(
     fun personalByName(name: String): PersonalSkill? =
         personal.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
-    val shownSkills = uniqueDeviceSkills(skills, personal)
-    val shownLearned = uniqueAutoLearnedSkills(autoLearned, personal, skills)
+    // IMP-068: one unified list; each skill appears exactly once (personal
+    // store wins over registry-only and auto-learned duplicates).
+    val unified = unifiedSkillRows(personal, skills, autoLearned)
+    var filter by remember { mutableStateOf(PersonalSkillFilter.All) }
+    val shown = filterUnifiedRows(unified, filter)
 
     if (showImport) {
         SkillImportRoot(
@@ -357,88 +470,20 @@ fun SkillsRoot(
     }
 
     PlainPage(title = "Skills", onBack = onBack) {
-        GroupLabel("Device skills · ${shownSkills.size}")
-        GroupCard {
-            if (shownSkills.isEmpty()) {
-                ListRow(
-                    if (skills.isEmpty()) "No skills yet" else "Full-text skills are listed below",
-                    subtitle = if (skills.isEmpty()) "Import or write one below" else "Every device skill here is shown once under Saved with full text",
-                    chevron = false, first = true,
-                )
-            }
-            shownSkills.forEachIndexed { idx, s ->
-                val isChecked = s.name in checked
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            // P145: a registry row with a full-text counterpart opens its
-                            // detail (view/edit/share/restore/check-updates/delete);
-                            // registry-only rows keep the description-only dialog.
-                            .clickable {
-                                personalByName(s.name)?.let { personalSelected = it }
-                                    ?: run { selected = s }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(SkillsRegistry.displayName(s.name), style = ShiinaType.Body, color = colors.ink)
-                            Text(
-                                s.description.ifBlank {
-                                    when {
-                                        s.pendingReview -> "Awaiting review"
-                                        s.enabled -> "Enabled skill"
-                                        else -> "Paused skill"
-                                    }
-                                },
-                                style = ShiinaType.Caption, color = colors.ink3,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                            if (s.pendingReview) {
-                                Text(
-                                    "Pending review", style = ShiinaType.Caption, color = colors.warn,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        if (s.pendingReview) {
-                            Text(
-                                "Review", style = ShiinaType.Caption, color = colors.warn,
-                                modifier = Modifier.clickable {
-                                    SkillsRegistry.approve(context, s.name); refresh()
-                                }.padding(horizontal = 8.dp, vertical = 10.dp),
-                            )
-                        } else {
-                            ShiinaSwitch(
-                                checked = s.enabled,
-                                onCheckedChange = { v ->
-                                    SkillsRegistry.setEnabled(context, s.name, v); refresh()
-                                },
-                            )
-                        }
-                        Text(
-                            if (isChecked) "☑" else "☐",
-                            style = ShiinaType.Body, color = colors.ink2,
-                            modifier = Modifier.clickable {
-                                checked = if (isChecked) checked - s.name else checked + s.name
-                            }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        )
-                    }
-                    if (idx > 0) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp)
-                                .background(colors.hair),
-                        )
-                    }
-                }
+        // IMP-068: status filter chips above one merged list.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PersonalSkillFilter.entries.forEach { f ->
+                SelectChip(f.label, selected = filter == f) { filter = f }
             }
         }
-
         if (checked.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             ShiinaButton("Share ${checked.size} as zip", {
-                val entries = shownSkills.filter { it.name in checked }.map { it.name to bodyOf(it) }
+                val entries = unified.filter { it.name in checked }.map { it.name to bodyOf(SkillEntry(it.name, it.description, it.enabled, it.pendingReview)) }
                 val zip = writeSkillsZip(context, entries)
                 note = if (zip != null && shareFile(context, zip, "application/zip")) {
                     null
@@ -449,17 +494,19 @@ fun SkillsRoot(
             }, large = false)
         }
 
-        Spacer(Modifier.height(12.dp))
-        GroupLabel("Saved with full text · ${personal.size}")
+        GroupLabel("Personal skills · ${shown.size}${if (shown.size != unified.size) " of ${unified.size}" else ""}")
         GroupCard {
-            if (personal.isEmpty()) {
+            if (shown.isEmpty()) {
                 ListRow(
-                    "Nothing saved with full text yet",
-                    subtitle = "Skills saved by chat, imported, or taught appear here with their full text",
+                    if (unified.isEmpty()) "No skills yet" else "No skills match this filter",
+                    subtitle = if (unified.isEmpty()) "Import or teach one below" else "Try All, or another status",
                     chevron = false, first = true,
                 )
             }
-            personal.forEachIndexed { idx, s ->
+            shown.forEachIndexed { idx, row ->
+                val item = row
+                // Personal row (full text stored): switch toggles suspended/active.
+                (row as? UnifiedSkillRow.FullText)?.skill?.let { s ->
                 val meta = SkillMeta.of(s.markdown)
                 val suspended = s.status == SkillStatus.suspended
                 val trial = s.status == SkillStatus.trial
@@ -471,10 +518,21 @@ fun SkillsRoot(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                meta.display ?: SkillsRegistry.displayName(s.name),
-                                style = ShiinaType.Body, color = colors.ink,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    meta.display ?: SkillsRegistry.displayName(s.name),
+                                    style = ShiinaType.Body, color = colors.ink,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    row.originBadge, style = ShiinaType.Caption, color = colors.ink2,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                        .background(colors.fill, androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
                             Text(
                                 meta.description.ifBlank {
                                     when {
@@ -514,6 +572,87 @@ fun SkillsRoot(
                     }
                     if (idx > 0) {
                         Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(colors.hair))
+                    }
+                }
+                }
+                // Registry-only row (no body): pending review keeps Review; the
+                // enable switch and multi-select checkbox stay as before.
+                if (item.personal == null) {
+                    val entry = SkillEntry(
+                        item.name, item.description,
+                        enabled = item.enabled, pendingReview = item.pendingReview,
+                    )
+                    val isChecked = entry.name in checked
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { selected = entry }
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        SkillsRegistry.displayName(entry.name), style = ShiinaType.Body, color = colors.ink,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        row.originBadge, style = ShiinaType.Caption, color = colors.ink2,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                            .background(colors.fill, androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Text(
+                                    entry.description.ifBlank {
+                                        when {
+                                            entry.pendingReview -> "Awaiting review"
+                                            entry.enabled -> "Enabled skill"
+                                            else -> "Paused skill"
+                                        }
+                                    },
+                                    style = ShiinaType.Caption, color = colors.ink3,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                                if (entry.pendingReview) {
+                                    Text(
+                                        "Pending review", style = ShiinaType.Caption, color = colors.warn,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (row is UnifiedSkillRow.RegistryOnly && entry.pendingReview) {
+                                Text(
+                                    "Review", style = ShiinaType.Caption, color = colors.warn,
+                                    modifier = Modifier.clickable {
+                                        SkillsRegistry.approve(context, entry.name); refresh()
+                                    }.padding(horizontal = 8.dp, vertical = 10.dp),
+                                )
+                            } else if (row is UnifiedSkillRow.RegistryOnly) {
+                                ShiinaSwitch(
+                                    checked = entry.enabled,
+                                    onCheckedChange = { v ->
+                                        SkillsRegistry.setEnabled(context, entry.name, v); refresh()
+                                    },
+                                )
+                            }
+                            Text(
+                                if (isChecked) "☑" else "☐",
+                                style = ShiinaType.Body, color = colors.ink2,
+                                modifier = Modifier.clickable {
+                                    checked = if (isChecked) checked - entry.name else checked + entry.name
+                                }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            )
+                        }
+                        if (idx > 0) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp)
+                                    .background(colors.hair),
+                            )
+                        }
                     }
                 }
             }
@@ -557,20 +696,37 @@ fun SkillsRoot(
             }
         }
 
-        if (shownLearned.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            GroupLabel("Learned automatically · ${shownLearned.size}")
-            AutoLearnedSection(
-                items = shownLearned,
-                onDraftFromChat = onDraftFromChat,
-                onPromoteTrial = null,
-                onOpen = { name ->
-                    personalByName(name)?.let { personalSelected = it }
-                        ?: shownLearned.firstOrNull { it.name == name }?.let {
-                            selected = SkillEntry(it.name, it.description, enabled = true, pendingReview = it.trial)
-                        }
-                },
-            )
+        // IMP-068: "Write this down" lived in the removed auto-learned section footer; kept as its own card.
+        Spacer(Modifier.height(12.dp))
+        GroupCard {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Write this down", style = ShiinaType.Body,
+                        color = if (onDraftFromChat == null) colors.ink3 else colors.ink,
+                    )
+                    Text(
+                        if (onDraftFromChat == null) {
+                            "Turn the current conversation's last instruction into a draft skill. " +
+                                "Unavailable here: the host did not supply a chat callback."
+                        } else {
+                            "Turn the current conversation's last instruction into a draft skill."
+                        },
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                ShiinaButton(
+                    "Draft it",
+                    { onDraftFromChat?.invoke("") },
+                    enabled = onDraftFromChat != null, large = false,
+                    modifier = Modifier.width(110.dp),
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -960,87 +1116,6 @@ fun SkillEditDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-// ------------------------------------------------------------------ auto-learned (P146)
-
-@Composable
-fun AutoLearnedSection(
-    items: List<AutoLearnedSkillUi>,
-    onDraftFromChat: ((String) -> Unit)? = null,
-    onPromoteTrial: ((String) -> Unit)? = null,
-    onOpen: (String) -> Unit = {},
-) {
-    val c = LocalShiinaColors.current
-    GroupCard {
-        if (items.isEmpty()) {
-            ListRow(
-                "Nothing learned yet",
-                subtitle = "No auto-learned skills are recorded on this device",
-                chevron = false, first = true,
-            )
-        }
-        items.forEachIndexed { idx, item ->
-            Column(Modifier.fillMaxWidth()) {
-                ListRow(
-                    title = item.name,
-                    subtitle = item.description.ifBlank {
-                        if (item.trial) "Trial — not verified yet" else "Learned from a completed task"
-                    },
-                    value = if (item.trial) "Trial" else "Regular",
-                    valueTone = if (item.trial) ValueTone.Warn else ValueTone.Plain,
-                    chevron = false, first = idx == 0,
-                ) { onOpen(item.name) }
-                if (item.trial) {
-                    if (onPromoteTrial != null) {
-                        Text(
-                            "Make regular",
-                            style = ShiinaType.Caption, color = c.accent,
-                            modifier = Modifier.clickable { onPromoteTrial(item.name) }
-                                .padding(start = 16.dp, bottom = 10.dp, top = 2.dp),
-                        )
-                    } else {
-                        Text(
-                            "Trial skills become regular after a verified use; there is no manual " +
-                                "promote action in the store yet.",
-                            style = ShiinaType.Hint, color = c.ink3,
-                            modifier = Modifier.padding(start = 16.dp, bottom = 10.dp),
-                        )
-                    }
-                }
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Write this down", style = ShiinaType.Body,
-                    color = if (onDraftFromChat == null) c.ink3 else c.ink,
-                )
-                Text(
-                    if (onDraftFromChat == null) {
-                        "Turn the current conversation's last instruction into a draft skill. " +
-                            "Unavailable here: the host did not supply a chat callback."
-                    } else {
-                        "Turn the current conversation's last instruction into a draft skill."
-                    },
-                    style = ShiinaType.Caption, color = c.ink3,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            ShiinaButton(
-                "Draft it",
-                // The host supplies the current conversation's last user instruction
-                // through this callback; this screen has no ChatState access (chat/*).
-                { onDraftFromChat?.invoke("") },
-                enabled = onDraftFromChat != null, large = false,
-                modifier = Modifier.width(110.dp),
-            )
-        }
-    }
 }
 
 // ------------------------------------------------------------------ personal skills (P145 full text)

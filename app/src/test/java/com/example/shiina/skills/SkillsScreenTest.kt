@@ -64,4 +64,28 @@ class SkillsScreenTest {
         val auto = listOf(AutoLearnedSkillUi("taught"), AutoLearnedSkillUi("registry-only"), AutoLearnedSkillUi("fresh"))
         assertEquals(listOf("fresh"), uniqueAutoLearnedSkills(auto, personal, registry).map { it.name })
     }
+
+    @Test
+    fun unifiedListShowsEachSkillOnceWithOriginBadge() {
+        val taught = skill(null).copy(name = "Taught", source = "user")
+        val imported = skill(SkillOrigin(kind = SkillOrigin.KIND_GITHUB)).copy(name = "Imported")
+        val learned = skill(null).copy(name = "AutoOne", learnedFrom = "task-1")
+        val registryDup = SkillEntry("taught")
+        val autoDup = AutoLearnedSkillUi("imported")
+        val registryOnly = SkillEntry("reg-only", description = "desc")
+        val autoOnly = AutoLearnedSkillUi("fresh", trial = true)
+        val rows = unifiedSkillRows(listOf(taught, imported, learned), listOf(registryDup, registryOnly), listOf(autoDup, autoOnly, AutoLearnedSkillUi("taught")))
+        assertEquals(listOf("Taught", "Imported", "AutoOne", "reg-only", "fresh"), rows.map { it.name })
+        assertEquals(listOf("Taught", "Imported", "Auto", "Device", "Auto"), rows.map { it.originBadge })
+        // Trial auto row is the only Trial-filter hit; taught user-sourced is Active-not-trial.
+        assertEquals(listOf("fresh"), filterUnifiedRows(rows, PersonalSkillFilter.Trial).map { it.name })
+        assertEquals(listOf("Taught", "Imported", "AutoOne", "reg-only"), filterUnifiedRows(rows, PersonalSkillFilter.Active).map { it.name })
+        // Registry-only paused row reads Paused.
+        val pausedRows = unifiedSkillRows(emptyList(), listOf(SkillEntry("off", enabled = false)), emptyList())
+        assertEquals(listOf("off"), filterUnifiedRows(pausedRows, PersonalSkillFilter.Paused).map { it.name })
+        assertEquals(emptyList<String>(), filterUnifiedRows(pausedRows, PersonalSkillFilter.Active).map { it.name })
+        // Every row appears exactly once even when all three stores name it.
+        val allThree = unifiedSkillRows(listOf(skill(null).copy(name = "Same")), listOf(SkillEntry("same")), listOf(AutoLearnedSkillUi("same")))
+        assertEquals(listOf("Same"), allThree.map { it.name })
+    }
 }

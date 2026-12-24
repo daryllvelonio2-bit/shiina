@@ -224,6 +224,7 @@ fun SavedTaskDialog(
                                 },
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         TextButton(
                             enabled = BlanksEngine.validName(fieldName.trim()),
                             onClick = {

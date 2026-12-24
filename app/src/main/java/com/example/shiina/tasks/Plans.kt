@@ -2,20 +2,21 @@ package com.example.shiina.tasks
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -733,7 +734,6 @@ private fun PlanDivider() {
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanRow(
     plan: Plan,
@@ -755,6 +755,7 @@ private fun PlanRow(
     var testResult by remember(plan.id) { mutableStateOf<String?>(null) }
     var testing by remember(plan.id) { mutableStateOf(false) }
     var policyPicker by remember(plan.id) { mutableStateOf(false) }
+    var overflowMenu by remember(plan.id) { mutableStateOf(false) }
     val policy = CatchUpPolicy.fromId(plan.definition.catchUpPolicyId)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -779,66 +780,99 @@ private fun PlanRow(
             }
             ShiinaSwitch(checked = plan.isEnabled, onCheckedChange = onToggle)
         }
-        // Actions wrap (#14c, IMP-069): six TextButtons in one Row clipped
-        // off-screen on narrow phones. FlowRow keeps every action reachable;
-        // none is dropped — the set is identical, only the layout wraps.
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+        // Actions row (IMP-069): Run now + Edit stay inline; the six-plus
+        // secondary actions live in a ⋯ overflow menu (repo Box+DropdownMenu
+        // convention, cf. MiniAppsScreen/FileLibraryScreen), so nothing clips
+        // on narrow phones. Callbacks/labels are unchanged — only placement.
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onEdit) { Text("Edit", color = c.ink2) }
             TextButton(onClick = { onRunNow?.invoke() }) { Text("Run now", color = c.accent) }
-            // IMP-183 dry-run: available on every plan (validates the
-            // schedule even without a condition). It never runs the goal.
-            TextButton(
-                enabled = !testing,
-                onClick = {
-                    if (onTestCondition != null) {
-                        onTestCondition()
-                        return@TextButton
-                    }
-                    testing = true
-                    testResult = null
-                    scope.launch {
-                        val dry = runCatching {
-                            LocalScheduleAdmin.dryRunPlan(context, plan.id, nowMs)
-                        }.getOrElse { e ->
-                            com.example.shiina.core.trigger.PlanDryRun(
-                                scheduleOk = false,
-                                scheduleMessage = e.message ?: e.javaClass.simpleName,
-                                upcomingMs = emptyList(),
-                                condition = null,
-                                wouldFireNow = false,
-                            )
-                        }
-                        testing = false
-                        val conditionText = when (val cond = dry.condition) {
-                            null -> if (plan.definition.conditionGoal.isNullOrBlank()) {
-                                "No condition on this plan — schedule checked only."
-                            } else {
-                                "Condition not checked."
+            Box {
+                Box(
+                    Modifier.size(40.dp).clickable { overflowMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        ShiinaIcons.MoreDots,
+                        contentDescription = "More actions for ${plan.title.take(60)}",
+                        tint = c.ink3,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = overflowMenu,
+                    onDismissRequest = { overflowMenu = false },
+                ) {
+                    // IMP-183 dry-run: available on every plan (validates the
+                    // schedule even without a condition). It never runs the goal.
+                    DropdownMenuItem(
+                        text = { Text(if (testing) "Testing…" else "Test condition", color = c.accent) },
+                        enabled = !testing,
+                        onClick = {
+                            overflowMenu = false
+                            if (onTestCondition != null) {
+                                onTestCondition()
+                                return@DropdownMenuItem
                             }
-                            is ConditionOutcome.Checked ->
-                                if (cond.met) "Condition met${cond.evidence?.let { " — $it" }.orEmpty()}"
-                                else "Condition not met${cond.evidence?.let { " — $it" }.orEmpty()}"
-                            is ConditionOutcome.Error -> cond.reason
-                        }
-                        val verdict = when {
-                            !dry.scheduleOk -> "Schedule problem: ${dry.scheduleMessage}"
-                            dry.wouldFireNow -> "Dry-run only (nothing ran): schedule OK, condition allows firing now. ${dry.scheduleMessage}"
-                            else -> "Dry-run only (nothing ran): ${dry.scheduleMessage}"
-                        }
-                        testResult = "$verdict $conditionText"
+                            testing = true
+                            testResult = null
+                            scope.launch {
+                                val dry = runCatching {
+                                    LocalScheduleAdmin.dryRunPlan(context, plan.id, nowMs)
+                                }.getOrElse { e ->
+                                    com.example.shiina.core.trigger.PlanDryRun(
+                                        scheduleOk = false,
+                                        scheduleMessage = e.message ?: e.javaClass.simpleName,
+                                        upcomingMs = emptyList(),
+                                        condition = null,
+                                        wouldFireNow = false,
+                                    )
+                                }
+                                testing = false
+                                val conditionText = when (val cond = dry.condition) {
+                                    null -> if (plan.definition.conditionGoal.isNullOrBlank()) {
+                                        "No condition on this plan — schedule checked only."
+                                    } else {
+                                        "Condition not checked."
+                                    }
+                                    is ConditionOutcome.Checked ->
+                                        if (cond.met) "Condition met${cond.evidence?.let { " — $it" }.orEmpty()}"
+                                        else "Condition not met${cond.evidence?.let { " — $it" }.orEmpty()}"
+                                    is ConditionOutcome.Error -> cond.reason
+                                }
+                                val verdict = when {
+                                    !dry.scheduleOk -> "Schedule problem: ${dry.scheduleMessage}"
+                                    dry.wouldFireNow -> "Dry-run only (nothing ran): schedule OK, condition allows firing now. ${dry.scheduleMessage}"
+                                    else -> "Dry-run only (nothing ran): ${dry.scheduleMessage}"
+                                }
+                                testResult = "$verdict $conditionText"
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Catch-up: ${policy.label}", color = c.ink2) },
+                        onClick = { overflowMenu = false; policyPicker = true },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("History", color = c.ink2) },
+                        onClick = { overflowMenu = false; onHistory() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Copy", color = c.ink2) },
+                        onClick = { overflowMenu = false; onCopy() },
+                    )
+                    if (onEditFromChat != null) {
+                        DropdownMenuItem(
+                            text = { Text("Edit from chat", color = c.ink2) },
+                            onClick = { overflowMenu = false; onEditFromChat() },
+                        )
                     }
-                },
-            ) { Text(if (testing) "Testing…" else "Test condition", color = c.accent) }
-            TextButton(onClick = { policyPicker = true }) { Text("Catch-up: ${policy.label}", color = c.ink2) }
-            TextButton(onClick = onHistory) { Text("History", color = c.ink2) }
-            TextButton(onClick = onCopy) { Text("Copy", color = c.ink2) }
-            if (onEditFromChat != null) {
-                TextButton(onClick = onEditFromChat) { Text("Edit from chat", color = c.ink2) }
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = c.bad) },
+                        onClick = { overflowMenu = false; onDelete() },
+                    )
+                }
             }
-            TextButton(onClick = onDelete) { Text("Delete", color = c.bad) }
         }
         if (testResult != null) {
             Text(testResult!!, style = ShiinaType.Caption, color = c.ink2,
