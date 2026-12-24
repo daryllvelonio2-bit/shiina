@@ -200,7 +200,20 @@ fun RunRecordDetail(record: RunRecord, onBack: () -> Unit, onOpenPlayback: () ->
             // live). OTLP export itself is wired (OtlpSender); the blocked
             // row remains only if OtlpExport.BLOCKED_REASONS grows again.
             val context = LocalContext.current
-            val tracePresent = remember(record.id) { OtlpExport.traceArchiveExists(context, record.id) }
+            // IMP-015: trace/events/frames existence are file checks — off Main.
+            val recordFiles by produceState(
+                initialValue = Triple(false, false, false),
+                record.id,
+            ) {
+                value = withContext(Dispatchers.IO) {
+                    Triple(
+                        OtlpExport.traceArchiveExists(context, record.id),
+                        RunPlaybackStore.eventsFile(context, record.id) != null,
+                        RunEventsStore.hasFrames(context, record.id),
+                    )
+                }
+            }
+            val tracePresent = recordFiles.first
             if (OtlpExport.BLOCKED_REASONS.isEmpty()) {
                 val endpointConfigured by produceState(initialValue = false, record.id) {
                     value = withContext(Dispatchers.IO) {
@@ -263,8 +276,8 @@ fun RunRecordDetail(record: RunRecord, onBack: () -> Unit, onOpenPlayback: () ->
             // P238 playback: openable exactly when a persisted timeline exists
             // for this run (trace spans and/or an events.jsonl); otherwise the
             // row names the exact missing files and never navigates.
-            val eventsPresent = remember(record.id) { RunPlaybackStore.eventsFile(context, record.id) != null }
-            val framesPresent = remember(record.id) { RunEventsStore.hasFrames(context, record.id) }
+            val eventsPresent = recordFiles.second
+            val framesPresent = recordFiles.third
             val playable = tracePresent || eventsPresent
             ListRow(
                 "Playback",

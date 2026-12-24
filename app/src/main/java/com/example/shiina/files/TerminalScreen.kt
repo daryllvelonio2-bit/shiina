@@ -410,6 +410,38 @@ private fun TerminalTabSession(
     // the bottom of the scrollback; scrolling up to read pauses it.
     var followOutput by remember(workspace) { mutableStateOf(true) }
     val termScope = rememberCoroutineScope()
+    // IMP-017: snapshot publication is throttled to one per 16ms. The PTY
+    // reader feeds the emulator without snapshotting (feedText) and calls
+    // scheduleSnapFlush(); the deep copy in snapshot() runs only on the
+    // leading edge or the trailing flush. snapFlushLock guards the
+    // schedule: pending is set only after a feed completes and cleared
+    // only before its snapshot, so a feed landing during a publish
+    // re-schedules instead of being lost.
+    val snapFlushLock = remember(workspace) { Any() }
+    var snapFlushScheduled by remember(workspace) { mutableStateOf(false) }
+    var snapPending by remember(workspace) { mutableStateOf(false) }
+    var lastSnapPublishMs by remember(workspace) { mutableStateOf(0L) }
+    fun scheduleSnapFlush() {
+        val waitMs: Long
+        synchronized(snapFlushLock) {
+            if (snapFlushScheduled) return
+            snapFlushScheduled = true
+            waitMs = (lastSnapPublishMs + 16L - System.currentTimeMillis()).coerceAtLeast(0L)
+        }
+        termScope.launch(Dispatchers.IO) {
+            if (waitMs > 0L) delay(waitMs)
+            val doPublish = synchronized(snapFlushLock) {
+                snapFlushScheduled = false
+                val pending = snapPending
+                snapPending = false
+                pending
+            }
+            if (doPublish) {
+                termSnapshot = emulator.snapshot()
+                synchronized(snapFlushLock) { lastSnapPublishMs = System.currentTimeMillis() }
+            }
+        }
+    }
     val scroll = rememberScrollState()
     val termScroll = rememberScrollState()
     // Ordered writer queue: one writer coroutine instead of a new Thread
@@ -466,6 +498,9 @@ private fun TerminalTabSession(
         // last size until they are shown again.
         if (!active) return@LaunchedEffect
         emulator.resize(measuredCols, measuredRows)
+        // Re-publish the resized grid so the measured frame replaces the
+        // stale-size snapshot now, not on the next output chunk.
+        termSnapshot = emulator.snapshot()
         liveShell?.resize(measuredCols, measuredRows)
     }
 
@@ -521,10 +556,11 @@ private fun TerminalTabSession(
                 val buf = ByteArray(4096)
                 val bytes = ByteBuffer.allocate(8192)
                 val chars = CharBuffer.allocate(8192)
-                // IMP-017: coalesce bursty output into 16ms snapshot
-                // publications instead of recomposing per 4KB read chunk.
-                var pendingSnap: TermSnapshot? = null
-                var lastPublishMs = 0L
+                // IMP-017: coalesce bursty output into one snapshot
+                // publication per 16ms instead of recomposing per 4KB read
+                // chunk. Feeding never snapshots (feedText); the deep copy
+                // runs only in scheduleSnapFlush() (above) or the EOF
+                // flush below.
                 fun pump(endOfInput: Boolean) {
                     bytes.flip()
                     while (true) {
@@ -533,13 +569,11 @@ private fun TerminalTabSession(
                         val text = chars.toString()
                         chars.clear()
                         if (text.isNotEmpty()) {
-                            pendingSnap = emulator.feed(text)
-                            val nowMs = System.currentTimeMillis()
-                            if (nowMs - lastPublishMs >= 16L) {
-                                termSnapshot = pendingSnap!!
-                                pendingSnap = null
-                                lastPublishMs = nowMs
-                            }
+                            // feedText never snapshots: a burst of chunks
+                            // costs parsing only, no 1000-row deep copy.
+                            emulator.feedText(text)
+                            synchronized(snapFlushLock) { snapPending = true }
+                            scheduleSnapFlush()
                             // Terminal queries (DA, cursor position, window
                             // size) are answered on the shell's input so
                             // TUIs that wait for them do not stall.
@@ -555,17 +589,19 @@ private fun TerminalTabSession(
                     val n = s.output.read(buf)
                     if (n < 0) {
                         pump(endOfInput = true)
-                        pendingSnap?.let { termSnapshot = it }
-                        pendingSnap = null
+                        // EOF flush: publish the final grid so the last
+                        // frame (and the failure-mode default) is shown,
+                        // bypassing the throttle. Pending scheduled
+                        // flushes then publish nothing (snapPending false).
+                        synchronized(snapFlushLock) { snapPending = false }
+                        termSnapshot = emulator.snapshot()
                         break
                     }
                     bytes.put(buf, 0, n)
                     pump(endOfInput = false)
-                    pendingSnap?.let {
-                        termSnapshot = it
-                        pendingSnap = null
-                        lastPublishMs = System.currentTimeMillis()
-                    }
+                    // No per-read publish: pump() already scheduled the
+                    // throttled (leading/trailing) flush above; publishing
+                    // here recomposed on every 4KB chunk.
                 }
             }.onFailure { shellError = it.message ?: it::class.simpleName }
         }
@@ -1470,6 +1506,18 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
 
     @Synchronized
     fun feed(text: String): TermSnapshot {
+        feedText(text)
+        return snapshot()
+    }
+
+    /**
+     * Parse [text] into the grid without snapshotting. The reader loop
+     * feeds per decode step and must not pay the full-grid deep copy in
+     * [snapshot] per chunk (IMP-017); tests and one-shot callers use
+     * [feed], which adds the snapshot back.
+     */
+    @Synchronized
+    fun feedText(text: String) {
         var i = 0
         while (i < text.length) {
             val ch = text[i]
@@ -1481,7 +1529,6 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
                 i++
             }
         }
-        return snapshot()
     }
 
     /** Responses to terminal queries seen since the last drain, in order. */
