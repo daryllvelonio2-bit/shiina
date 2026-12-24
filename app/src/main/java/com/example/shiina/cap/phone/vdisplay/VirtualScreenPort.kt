@@ -525,8 +525,18 @@ class VirtualScreenPort(
 
     /** Map a `/workspace/...` sandbox path to a real file under filesDir/workspace (same roots and escape refusal as the fallback port). */
     private fun workspaceFile(path: String): File? {
+        // IMP-146: strip every leading slash so an absolute child can never
+        // escape the root via File(parent, child) resolution, and require a
+        // separator-boundary canonical containment (a bare startsWith lets
+        // "workspace-evil" satisfy a "workspace" root).
         val rel = path.removePrefix("/workspace/").removePrefix("/workspace")
+            .trimStart('/').trimStart('\\')
         if (rel.isBlank() || rel.split('/').any { it == ".." || it == "." }) return null
+        fun inside(file: File, root: File): Boolean {
+            val rp = root.canonicalPath
+            val fp = file.canonicalPath
+            return fp == rp || fp.startsWith(rp + File.separator)
+        }
         val roots = listOf(
             File(appContext.filesDir, "workspace"),
             File(appContext.filesDir, "sandbox/workspace"),
@@ -534,10 +544,10 @@ class VirtualScreenPort(
         )
         for (root in roots) {
             val f = File(root, rel)
-            if (f.exists() && f.isFile && f.canonicalPath.startsWith(root.canonicalPath)) return f
+            if (f.exists() && f.isFile && inside(f, root)) return f
         }
         val direct = File(appContext.filesDir, rel)
-        if (direct.exists() && direct.isFile && direct.canonicalPath.startsWith(appContext.filesDir.canonicalPath)) {
+        if (direct.exists() && direct.isFile && inside(direct, appContext.filesDir)) {
             return direct
         }
         return null

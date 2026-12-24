@@ -65,9 +65,9 @@ class HelperHub internal constructor(
     private val detachScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     /** Push the (empty) device-file policy; Shiina has no directory-grant store yet, so the helper denies all. */
-    fun syncDeviceFiles(): Boolean = synchronized(deviceFilesLock) {
-        val sh = shell.value ?: return@synchronized false
-        syncDeviceFilesLocked(sh, 0L)
+    fun syncDeviceFiles(): Boolean {
+        val sh = shell.value ?: return false
+        return syncDeviceFilesLocked(sh, 0L)
     }
 
     private fun syncDeviceFilesLocked(sh: IShiinaShell, revision: Long): Boolean {
@@ -80,15 +80,24 @@ class HelperHub internal constructor(
         } catch (_: Exception) { false }
     }
 
-    private inline fun deviceFileCall(block: (IShiinaShell) -> Bundle): Bundle = synchronized(deviceFilesLock) {
-        val sh = shell.value ?: return@synchronized Bundle().apply { putString("status", "policy_unsynced") }
-        if (!syncDeviceFilesLocked(sh, 0L)) return@synchronized Bundle().apply { putString("status", "policy_unsynced") }
+    // IMP-146: never hold deviceFilesLock across a Binder call — a slow or
+    // wedged helper would block _shell updates (offer/attach/detach) and
+    // serialize every file call behind one hang. The policy push is
+    // idempotent (fixed session, revision 0, empty roots), so concurrent
+    // syncs are harmless; identity is re-checked after the call.
+    private inline fun deviceFileCall(block: (IShiinaShell) -> Bundle): Bundle {
+        val sh = shell.value ?: return policyUnsynced()
+        if (!syncDeviceFilesLocked(sh, 0L)) return policyUnsynced()
         val response = block(sh)
         if (shell.value !== sh) {
             response.getParcelable<ParcelFileDescriptor>("fd")?.close()
-            Bundle().apply { putString("status", "policy_changed") }
-        } else response
+            return policyChanged()
+        }
+        return response
     }
+
+    private fun policyUnsynced() = Bundle().apply { putString("status", "policy_unsynced") }
+    private fun policyChanged() = Bundle().apply { putString("status", "policy_changed") }
 
     /** List a directory with the helper's shell privileges; fields and errors: see IShiinaShell.listFiles. */
     fun listFiles(path: String, afterName: String?, limit: Int): Bundle = deviceFileCall { it.listFiles(path, afterName, limit) }
