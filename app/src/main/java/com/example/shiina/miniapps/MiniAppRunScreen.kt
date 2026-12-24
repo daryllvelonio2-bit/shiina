@@ -275,15 +275,20 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             override suspend fun read(path: String, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
                 val f = dataFile(runtime, appId, path)
                 if (!f.isFile) ByteArray(0) else f.inputStream().use { input ->
+                    // IMP-022: read at most `cap` bytes, but grow the buffer
+                    // from the file's own size — a small file never pays a
+                    // full-cap (up to 16 MB) preallocation.
                     val cap = maxBytes.coerceIn(1, 16 * 1024 * 1024)
-                    val buf = ByteArray(cap)
-                    var off = 0
-                    while (off < cap) {
-                        val n = input.read(buf, off, cap - off)
+                    val out = java.io.ByteArrayOutputStream(minOf(f.length().coerceAtLeast(1L), cap.toLong()).toInt())
+                    val chunk = ByteArray(8192)
+                    var remaining = cap
+                    while (remaining > 0) {
+                        val n = input.read(chunk, 0, minOf(chunk.size, remaining))
                         if (n <= 0) break
-                        off += n
+                        out.write(chunk, 0, n)
+                        remaining -= n
                     }
-                    if (off == cap) buf else buf.copyOf(off)
+                    out.toByteArray()
                 }
             }
 

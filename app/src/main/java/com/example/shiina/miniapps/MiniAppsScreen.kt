@@ -93,6 +93,12 @@ fun MiniAppsRoot(
     val runtime = remember { MiniAppsRuntime.get(context) }
     val scope = rememberCoroutineScope()
     val changes by runtime.changes.collectAsState()
+    // IMP-022: enabled state comes from the cached StateFlow (parsed once on
+    // IO below), so row recompositions never touch ui-prefs.json.
+    val enabledMap by MiniAppEnabledStore.enabledFlow.collectAsState()
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { MiniAppEnabledStore.ensureLoaded(context) }
+    }
     var resumes by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -152,7 +158,7 @@ fun MiniAppsRoot(
         val list = apps
         val filtered = list.orEmpty().filter { e ->
             (search.isBlank() || e.name.contains(search, true) || e.id.contains(search, true)) &&
-                (!enabledOnly || MiniAppEnabledStore.isEnabled(context, e.id))
+                (!enabledOnly || (enabledMap[e.id] ?: true))
         }
         // IMP-174: visual card grid with icon.png previews; tapping a card
         // still opens the app (the row stack below keeps management). The
@@ -209,7 +215,7 @@ fun MiniAppsRoot(
                         subtitle = "${e.id} · v${e.version} · ${originLabel(e.origin)}",
                         icon = ShiinaIcons.Grid,
                         first = i == 0,
-                        value = if (MiniAppEnabledStore.isEnabled(context, e.id)) "On" else "Off",
+                        value = if (enabledMap[e.id] ?: true) "On" else "Off",
                         chevron = true,
                         onClick = {
                             if (onOpenRun != null) onOpenRun(e.id)
@@ -227,11 +233,16 @@ fun MiniAppsRoot(
                             Text("Delete", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
                         }
                         Spacer(Modifier.weight(1f))
-                        val on = MiniAppEnabledStore.isEnabled(context, e.id)
+                        val on = enabledMap[e.id] ?: true
                         ShiinaSwitch(
                             checked = on,
                             onCheckedChange = { checked ->
-                                MiniAppEnabledStore.setEnabled(context, e.id, checked)
+                                // IMP-022: the StateFlow publish updates this
+                                // row (and the enabled filter) immediately;
+                                // the file write runs on IO.
+                                scope.launch(Dispatchers.IO) {
+                                    MiniAppEnabledStore.setEnabled(context, e.id, checked)
+                                }
                                 message = if (checked) "${e.name} enabled in this list." else "${e.name} hidden from the enabled filter (still installed)."
                             },
                         )
@@ -480,39 +491,62 @@ object MiniAppEnabledStore {
     private fun file(context: android.content.Context) =
         java.io.File(java.io.File(context.filesDir, MiniAppsRuntime.ROOT), "ui-prefs.json")
 
-    // IMP-022: reactive cached StateFlow so list recompositions never re-read
-    // and re-parse ui-prefs.json per row. Loaded lazily on first access;
-    // [setEnabled] updates the flow and persists. Starts as null until the
-    // first load()'s result is published.
-    private val _enabled = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>?>(null)
-    val enabledFlow: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>?> = _enabled
+    // IMP-022: the parsed map lives in a StateFlow so list recompositions
+    // read memory only. ui-prefs.json is parsed once by [ensureLoaded]
+    // (the list screen calls it on Dispatchers.IO); [setEnabled] publishes
+    // the new map before persisting, so a toggle updates instantly. An
+    // absent id (or a missing/corrupt file) means enabled, as before.
+    private val _enabled = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val enabledFlow: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>> = _enabled
 
-    private fun load(context: android.content.Context): MutableMap<String, Boolean> {
-        _enabled.value?.let { return it.toMutableMap() }
-        val loaded = runCatching {
-            val f = file(context)
-            if (!f.isFile) return mutableMapOf()
-            val obj = (kotlinx.serialization.json.Json.parseToJsonElement(f.readText()) as? kotlinx.serialization.json.JsonObject)
-                ?: return mutableMapOf()
-            obj.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBoolean() ?: true }
-                .toMutableMap()
-        }.getOrDefault(mutableMapOf())
-        _enabled.value = loaded.toMap()
-        return loaded
+    @Volatile
+    private var loaded = false
+    private val lock = Any()
+
+    /** Parse ui-prefs.json into [enabledFlow] once. Blocking file I/O — call on Dispatchers.IO. */
+    fun ensureLoaded(context: android.content.Context) {
+        if (loaded) return
+        synchronized(lock) {
+            if (loaded) return
+            val parsed = runCatching {
+                val f = file(context)
+                if (!f.isFile) emptyMap()
+                else {
+                    val obj = (kotlinx.serialization.json.Json.parseToJsonElement(f.readText())
+                        as? kotlinx.serialization.json.JsonObject)
+                    obj?.mapValues { (_, v) ->
+                        (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBoolean() ?: true
+                    } ?: emptyMap()
+                }
+            }.getOrDefault(emptyMap())
+            _enabled.value = parsed
+            loaded = true
+        }
     }
 
-    fun isEnabled(context: android.content.Context, id: String): Boolean = load(context)[id] ?: true
+    fun isEnabled(context: android.content.Context, id: String): Boolean {
+        if (!loaded) ensureLoaded(context)
+        return _enabled.value[id] ?: true
+    }
 
+    /** Publish the new map, then persist it. Blocking file write — call on Dispatchers.IO. */
     fun setEnabled(context: android.content.Context, id: String, enabled: Boolean) {
-        val map = load(context)
-        map[id] = enabled
-        _enabled.value = map.toMap()
-        val f = file(context)
-        f.parentFile?.mkdirs()
-        val obj = kotlinx.serialization.json.buildJsonObject {
-            map.forEach { (k, v) -> put(k, kotlinx.serialization.json.JsonPrimitive(v)) }
+        if (!loaded) ensureLoaded(context)
+        // Serialized so rapid toggles publish and persist in order. A failed
+        // write leaves the published map correct in memory; only the
+        // restart-survival of that one choice is lost.
+        synchronized(lock) {
+            val updated = _enabled.value + (id to enabled)
+            _enabled.value = updated
+            runCatching {
+                val f = file(context)
+                f.parentFile?.mkdirs()
+                val obj = kotlinx.serialization.json.buildJsonObject {
+                    updated.forEach { (k, v) -> put(k, kotlinx.serialization.json.JsonPrimitive(v)) }
+                }
+                f.writeText(obj.toString())
+            }
         }
-        f.writeText(obj.toString())
     }
 }
 

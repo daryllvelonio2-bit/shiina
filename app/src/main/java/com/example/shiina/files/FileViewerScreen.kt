@@ -152,6 +152,11 @@ private fun thumbnailSampleSize(width: Int, height: Int, targetPx: Int): Int {
     return sample
 }
 
+/** Plain mutable slot for the HtmlViewer WebView handle (no snapshot state). */
+private class WebViewHolder {
+    var value: WebView? = null
+}
+
 /** Downsampled first-frame decode of a local image file; null on any failure. */
 internal fun decodeFileThumbnail(file: File, targetPx: Int = 192): Bitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -213,23 +218,33 @@ fun FileKindVisual(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val kind = remember(name, mime, isDirectory) { fileDisplayKindFor(name, mime, isDirectory) }
-    val thumbKey = file?.let { "${it.absolutePath}:${it.lastModified()}:${it.length()}" }
-        ?: uri?.toString()
+    // IMP-021 residual: the row must not stat the file (lastModified/length)
+    // on Main — that ran per visible row on every recomposition once the
+    // cache seeded synchronously. The key is still path+mtime+length for
+    // files (a changed file decodes fresh, never serves stale); it is now
+    // computed inside the same off-Main decode below, and the synchronous
+    // seed reads the plain-path key. SAF rows keep the (content-addressed)
+    // uri string as their key.
+    val pathKey = file?.absolutePath
+    val thumbKey = pathKey ?: uri?.toString()
     // IMP-021: seed from the process-wide LruCache so a cache hit shows the
     // thumbnail synchronously with no decode; only a miss decodes (off-Main).
     val thumb by produceState<Bitmap?>(thumbKey?.let { FileThumbCache.get(it) }, kind, thumbKey) {
         if (kind != FileDisplayKind.Image || thumbKey == null) {
             value = null
         } else {
-            FileThumbCache.get(thumbKey)?.let { value = it; return@produceState }
             val decoded = withContext(Dispatchers.IO) {
-                when {
+                // Stat + key + decode all off-Main: the cache key carries
+                // mtime+length, so a file changed since it was cached
+                // decodes fresh instead of serving the stale bitmap.
+                val key = file?.let { "${it.absolutePath}:${it.lastModified()}:${it.length()}" }
+                val cached = if (file != null) FileThumbCache.get(key!!) else FileThumbCache.get(thumbKey)
+                cached ?: when {
                     file != null -> decodeFileThumbnail(file)
                     uri != null -> decodeUriThumbnail(context, uri)
                     else -> null
-                }
+                }?.also { decodedBmp -> FileThumbCache.put(key ?: thumbKey, decodedBmp) }
             }
-            if (decoded != null) FileThumbCache.put(thumbKey, decoded)
             value = decoded
         }
     }
@@ -877,27 +892,35 @@ private fun highlighted(text: String, matches: List<IntRange>, current: Int): an
 private fun HtmlViewer(file: File) {
     val c = LocalShiinaColors.current
     var query by remember(file.absolutePath) { mutableStateOf("") }
-    var webView by remember(file.absolutePath) { mutableStateOf<WebView?>(null) }
+    // IMP-021 residual: the WebView handle and its find listener live in
+    // remember (not mutableState) so factory/onRelease never write snapshot
+    // state during composition, and the load happens exactly once in the
+    // factory — never from update, which re-runs on every Find keystroke.
+    // Because the identity is stable across recompositions, typing in Find
+    // during the async HTML read no longer removes/recreates (and destroys)
+    // the AndroidView mid-load.
+    val webViewHolder = remember(file.absolutePath) { WebViewHolder() }
+    val webView: WebView? get() = webViewHolder.value
     var count by remember(file.absolutePath) { mutableIntStateOf(0) }
     var stepped by remember(file.absolutePath) { mutableIntStateOf(0) }
     // Real count/active match from the WebView itself (same plumbing as the
     // browser's find bar) — without this the count label could never update
     // and prev/next were gated off forever.
-    DisposableEffect(webView) {
-        webView?.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
-            if (query.isNotEmpty() && isDoneCounting) {
-                count = numberOfMatches
-                stepped = if (numberOfMatches == 0) 0 else activeMatchOrdinal.coerceIn(1, numberOfMatches)
+    DisposableEffect(file.absolutePath) {
+        onDispose {
+            webViewHolder.value?.let { wv ->
+                wv.setFindListener(null)
+                wv.destroy()
             }
+            webViewHolder.value = null
         }
-        onDispose { webView?.setFindListener(null) }
     }
     val html by produceState<String?>(null, file.absolutePath) {
         value = runCatching { readBytesCapped(file, HTML_CAP_BYTES) }
             .getOrNull()
             ?.let { (bytes, _, _) -> bytes.toString(Charsets.UTF_8) }
     }
-    LaunchedEffect(query, webView) {
+    LaunchedEffect(query, file.absolutePath) {
         val wv = webView ?: return@LaunchedEffect
         if (query.isEmpty()) {
             count = 0
@@ -941,15 +964,22 @@ private fun HtmlViewer(file: File) {
                         wv.settings.javaScriptEnabled = false
                         wv.settings.builtInZoomControls = true
                         wv.settings.displayZoomControls = false
-                        webView = wv
+                        webViewHolder.value = wv
+                        wv.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+                            if (query.isNotEmpty() && isDoneCounting) {
+                                count = numberOfMatches
+                                stepped = if (numberOfMatches == 0) 0 else activeMatchOrdinal.coerceIn(1, numberOfMatches)
+                            }
+                        }
                         // Base URL is the file itself, so relative resources resolve next to it.
                         wv.loadDataWithBaseURL(file.toURI().toString(), content, "text/html", "UTF-8", null)
+                        if (query.isNotBlank()) runCatching { wv.findAllAsync(query) }
                     }
                 },
                 onRelease = { wv ->
                     wv.setFindListener(null)
                     wv.destroy()
-                    if (webView === wv) webView = null
+                    if (webViewHolder.value === wv) webViewHolder.value = null
                 },
                 modifier = Modifier.fillMaxSize(),
             )

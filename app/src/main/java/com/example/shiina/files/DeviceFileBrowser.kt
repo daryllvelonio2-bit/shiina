@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -467,11 +469,19 @@ fun DeviceFileBrowserRoot(
 @Composable
 fun rememberOpenDocumentTreeLauncher(onGranted: (Uri) -> Unit): () -> Unit {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            TreeBrowser.takePermission(context, uri)
-            RecentFolders.remember(context, uri)
-            onGranted(uri)
+            // IMP-021 residual: takePersistableUriPermission + the recents
+            // SharedPreferences write ran on Main in this callback. Persist
+            // off-Main, then hand the granted uri to the caller.
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    TreeBrowser.takePermission(context, uri)
+                    RecentFolders.remember(context, uri)
+                }
+                onGranted(uri)
+            }
         }
     }
     return remember(launcher) { { launcher.launch(null) } }
