@@ -35,6 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -325,20 +329,34 @@ private fun openSettings(context: Context, intent: Intent) {
 }
 
 @Composable
-private fun StepBadge(state: StepMarkUi, index: Int) {
+private fun StepBadge(state: StepMarkUi, index: Int, ticked: Boolean = false, current: Boolean = false) {
     val c = LocalShiinaColors.current
-    when (state) {
-        StepMarkUi.Done -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.okSoft), contentAlignment = Alignment.Center) {
-            Icon(ShiinaIcons.Check, contentDescription = null, tint = c.ok, modifier = Modifier.size(14.dp))
-        }
-        StepMarkUi.Skipped -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
-            Text("–", style = ShiinaType.Caption, color = c.ink3)
-        }
-        StepMarkUi.Current -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
-            Text("${index + 1}", style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.onAccent)
-        }
-        StepMarkUi.Todo -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
-            Text("${index + 1}", style = ShiinaType.Caption, color = c.ink3)
+    // IMP-071: one merged node per badge — TalkBack reads the status word
+    // (done/skipped/current/step N) instead of the bare glyph/number; the
+    // check icon and number text stay visible exactly as before.
+    val badgeDescription = when (state) {
+        StepMarkUi.Done -> if (ticked) "Step ${index + 1}, done, on" else "Step ${index + 1}, done"
+        StepMarkUi.Skipped -> "Step ${index + 1}, skipped"
+        StepMarkUi.Current -> "Step ${index + 1}, current"
+        StepMarkUi.Todo -> "Step ${index + 1}" + if (current) ", current" else ""
+    }
+    Box(
+        Modifier.size(24.dp).clip(CircleShape)
+            .semantics(mergeDescendants = true) { contentDescription = badgeDescription },
+    ) {
+        when (state) {
+            StepMarkUi.Done -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.okSoft), contentAlignment = Alignment.Center) {
+                Icon(ShiinaIcons.Check, contentDescription = null, tint = c.ok, modifier = Modifier.size(14.dp))
+            }
+            StepMarkUi.Skipped -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
+                Text("–", style = ShiinaType.Caption, color = c.ink3)
+            }
+            StepMarkUi.Current -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
+                Text("${index + 1}", style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.onAccent)
+            }
+            StepMarkUi.Todo -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
+                Text("${index + 1}", style = ShiinaType.Caption, color = c.ink3)
+            }
         }
     }
 }
@@ -409,8 +427,8 @@ fun PhoneSetupWizard(
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Phone control", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
-            Text("Not now", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onNotNow() }.padding(8.dp))
-            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+            Text("Not now", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable(role = Role.Button) { onNotNow() }.padding(8.dp))
+            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable(role = Role.Button) { onBack() }.padding(8.dp))
         }
 
         if (finished) {
@@ -461,10 +479,15 @@ fun PhoneSetupWizard(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().then(
-                                if (ticked) Modifier.clickable { revisit = idx } else Modifier,
-                            ),
+                                if (ticked) Modifier.clickable(role = Role.Button) { revisit = idx } else Modifier,
+                            ).semantics {
+                                if (ticked) {
+                                    role = Role.Button
+                                    stateDescription = "On"
+                                }
+                            },
                         ) {
-                            StepBadge(mark, idx)
+                            StepBadge(mark, idx, ticked = ticked, current = isCurrent)
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 if (notRequired) "${step.title} — not on this phone" else step.title,
@@ -517,13 +540,13 @@ fun PhoneSetupWizard(
                                 Text(
                                     "This usually means an earlier step is off. Back to ${PHONE_STEPS[suspectIdx].title.lowercase()}",
                                     style = ShiinaType.Caption, color = c.warn,
-                                    modifier = Modifier.fillMaxWidth().clickable { revisit = suspectIdx }.padding(8.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { revisit = suspectIdx }.padding(8.dp),
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "It's on, next", style = ShiinaType.Caption, color = c.ink2,
-                                modifier = Modifier.fillMaxWidth().clickable {
+                                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) {
                                     // Escape hatch only: the tick itself still comes from the
                                     // device value, so this just moves the highlight
                                     // to the next required step without claiming the switch is on.
@@ -536,7 +559,7 @@ fun PhoneSetupWizard(
                             if (step.kind == PhoneStepKind.Accessibility || step.kind == PhoneStepKind.PairingCode) {
                                 Text(
                                     "Skip this step", style = ShiinaType.Caption, color = c.ink2,
-                                    modifier = Modifier.fillMaxWidth().clickable {
+                                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) {
                                         skipped = skipped + step.kind
                                         revisit = null
                                     }.padding(8.dp),
@@ -544,7 +567,7 @@ fun PhoneSetupWizard(
                             }
                             Text(
                                 "Having trouble?", style = ShiinaType.Caption, color = c.accent,
-                                modifier = Modifier.fillMaxWidth().clickable { showTrouble = true }.padding(8.dp),
+                                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { showTrouble = true }.padding(8.dp),
                             )
                             if (lastError != null) {
                                 Spacer(Modifier.height(4.dp))
@@ -560,7 +583,7 @@ fun PhoneSetupWizard(
         Spacer(Modifier.height(12.dp))
         Text(
             "Not now", style = ShiinaType.Body, color = c.ink2,
-            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onNotNow() }.padding(10.dp),
+            modifier = Modifier.align(Alignment.CenterHorizontally).clickable(role = Role.Button) { onNotNow() }.padding(10.dp),
         )
         Spacer(Modifier.height(24.dp))
     }
@@ -849,7 +872,7 @@ fun TroubleshootingSheet(state: SettingsState, checks: PhoneChecks, lastError: S
                         Spacer(Modifier.height(6.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
-                                .clickable { openSettings(context, s.intent(context)) }
+                                .clickable(role = Role.Button) { openSettings(context, s.intent(context)) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             Text(s.actionLabel, style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.ink)

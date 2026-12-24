@@ -234,7 +234,7 @@ fun McpServersRoot(onBack: () -> Unit) {
         GroupLabel("Presets")
         GroupCard {
             Text(
-                "No preset catalog is bundled in this build (core McpCatalog.Empty). " +
+                "No preset catalog is bundled in this build. " +
                     "Add a server by endpoint above; stdio presets need a local process runner that is not wired in the app yet.",
                 style = ShiinaType.Body, color = c.ink3,
                 modifier = Modifier.padding(16.dp),

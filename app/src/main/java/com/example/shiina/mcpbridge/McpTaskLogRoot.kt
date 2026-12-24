@@ -93,7 +93,7 @@ fun McpTaskLogRoot(onBack: () -> Unit) {
             }
         }
         FooterNote(
-            "Newest first. Stored in filesDir/mcp/remote_task_log.json, newest 100 entries. " +
+            "Newest first. Kept on this phone only, newest 100 entries. " +
                 "Goals pass core redaction before storage; this log only records, it never blocks a request.",
         )
     }

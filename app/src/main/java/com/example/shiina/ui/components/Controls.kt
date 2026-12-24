@@ -322,7 +322,7 @@ fun ListRow(
         RowSlots(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .testTag("settings/row/${testTagSlug(title)}")
-                .then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
+                .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button) { onClick() } else Modifier)
                 // Role is set only on the clickable node itself (above):
                 // a merged semantics block here would swallow this row's
                 // title/value text into a contentDescription and hide the
@@ -431,7 +431,7 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
                 onCheckedChange(value)
             }
             .semantics {
-                stateDescription = if (checked) "On" else "Off"
+                stateDescription = if (checked) "on" else "off"
                 this.selected = checked
             },
         contentAlignment = Alignment.Center,
@@ -481,7 +481,7 @@ fun ShiinaButton(
             // Non-merged: role lives on the clickable below; merging here
             // would fold the label text into a description instead of
             // leaving it findable as text for uiautomator/Compose tests.
-            .semantics { role = Role.Button }
+            .semantics { role = Role.Button; stateDescription = if (enabled) "" else "Button, disabled" }
             .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
             .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
             .clickable(enabled = enabled, role = Role.Button) { onClick() },
@@ -520,17 +520,20 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
                 .testTag("settings/radio/${testTagSlug(title)}")
                 // IMP-071: selectable(Role.RadioButton) carries checked state for
                 // TalkBack; non-merged keeps title/subtitle searchable.
-                .then(
-                    if (enabled) Modifier.selectable(
-                        selected = selected,
-                        role = Role.RadioButton,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onClick() } else Modifier,
-                )
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onClick() }
                 .semantics {
                     this.selected = selected
-                    stateDescription = if (selected) "Selected" else "Not selected"
+                    stateDescription = when {
+                        !enabled -> if (selected) "checked, disabled" else "not checked, disabled"
+                        selected -> "checked"
+                        else -> "not checked"
+                    }
                 }
                 .padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
             verticalAlignment = Alignment.CenterVertically,
@@ -560,7 +563,7 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
             ) { onClick() }
             .semantics {
                 this.selected = selected
-                stateDescription = if (selected) "Selected" else "Not selected"
+                stateDescription = if (selected) "checked" else "not checked"
             }
             .background(if (selected) c.ink else c.fill)
             .padding(horizontal = 14.dp),

@@ -110,7 +110,7 @@ object RelayProbe {
             conn.disconnect()
             "GET $raw -> HTTP $code (${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())})"
         } catch (e: Exception) {
-            "GET $raw failed: ${e.message ?: e.toString()}"
+            "GET $raw failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 }
