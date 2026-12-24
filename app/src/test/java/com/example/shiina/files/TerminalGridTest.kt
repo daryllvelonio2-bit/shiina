@@ -12,7 +12,8 @@ import org.junit.Test
  * (opencode's prompt box) rendered below the surface and were clipped.
  *
  * Device numbers below: density 1.7 (720x1540 override), Body lineHeight
- * 22sp = 37.4px, surface padding 12dp = 20.4px.
+ * 22sp = 37.4px, surface padding 12dp = 20.4px. The grid now fills
+ * the surface edge to edge (no spare-cell reserve), so fits are exact.
  */
 class TerminalGridTest {
 
@@ -24,7 +25,7 @@ class TerminalGridTest {
         // No IME: surface is the window minus the 80dp extra-keys bar.
         val surfacePx = 1404
         val rows = terminalRowsForHeight(surfacePx, pitchPx, padPx, fallback = 18)
-        assertEquals(35, rows)
+        assertEquals(36, rows)
         assertTrue(rows * pitchPx + padPx * 2 <= surfacePx)
     }
 
@@ -32,18 +33,18 @@ class TerminalGridTest {
     fun rowsWithImeUpFitTheSurface() {
         val surfacePx = 920
         val rows = terminalRowsForHeight(surfacePx, pitchPx, padPx, fallback = 18)
-        assertEquals(22, rows)
+        assertEquals(23, rows)
         assertTrue(rows * pitchPx + padPx * 2 <= surfacePx)
     }
 
     @Test
     fun trimmedGlyphPitchWouldOverflowAtRealPitch() {
-        // The old ~31px trimmed-glyph pitch yielded 42 rows; rendered at
+        // The old ~31px trimmed-glyph pitch yielded 44 rows; rendered at
         // the real 37.4px pitch that frame is taller than the surface,
         // which is why the bottom rows (the prompt) disappeared.
         val surfacePx = 1404
         val rows = terminalRowsForHeight(surfacePx, 31f, padPx, fallback = 18)
-        assertEquals(42, rows)
+        assertEquals(44, rows)
         assertTrue(rows * pitchPx + padPx * 2 > surfacePx)
     }
 
@@ -53,7 +54,7 @@ class TerminalGridTest {
         val surfacePx = 720
         val cellPx = 15.8f
         val cols = terminalColsForWidth(surfacePx, cellPx, padPx, fallback = 39)
-        assertEquals(41, cols)
+        assertEquals(42, cols)
         assertTrue(cols * cellPx + padPx * 2 <= surfacePx)
     }
 

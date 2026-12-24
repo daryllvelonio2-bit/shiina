@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -241,6 +242,24 @@ private data class DeletedSnapshot(
 
 private data class UndoBarState(val message: String, val onUndo: () -> Unit)
 
+/**
+ * IMP-082: the rows the bulk bar's "Select all" can tick.
+ * Pure (id-to-section pairs + hit ids in, id set out) so
+ * DrawerSelectAllTest can pin the surface rules without a device:
+ * archived view ticks archived rows, a blank-query flat surface ticks
+ * every non-archived session, and a non-blank query ticks search hits.
+ */
+fun visibleSelectAllIds(
+    archivedView: Boolean,
+    query: String,
+    sessionSections: List<Pair<String, String>>,
+    searchHitIds: List<String>,
+): Set<String> = when {
+    archivedView -> sessionSections.filter { it.second == "Archived" }.map { it.first }.toSet()
+    query.isNotBlank() -> searchHitIds.toSet()
+    else -> sessionSections.filter { it.second != "Archived" }.map { it.first }.toSet()
+}
+
 @Composable
 fun DrawerContent(
     sessions: List<SessionRow>,
@@ -458,6 +477,7 @@ fun DrawerContent(
                 onClick = { onRowClick(row) },
                 onLongClick = { menuActions.open(row.id) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
+                selectionChecked = if (selectMode) row.id in selectedIds else null,
             )
             if (menuActions.isOpen(row.id)) {
                 ConversationMenu(
@@ -541,6 +561,8 @@ fun DrawerContent(
                 onOpenSessionMemory = onOpenSessionMemory,
                 projects = projects,
                 currentSessionId = currentSessionId,
+                selectMode = selectMode,
+                selectedIds = selectedIds,
             )
         } else {
             // IMP-016: the long conversation sections are LazyColumn items
@@ -588,6 +610,8 @@ fun DrawerContent(
                                 projectsStore.assign(row.id, projectId)
                             },
                             onOpenSessionMemory = onOpenSessionMemory,
+                            selectMode = selectMode,
+                            selectedIds = selectedIds,
                         )
                     }
                 }
@@ -610,6 +634,8 @@ fun DrawerContent(
                                     projectsStore.assign(row.id, projectId)
                                 },
                                 onOpenSessionMemory = onOpenSessionMemory,
+                                selectMode = selectMode,
+                                selectedIds = selectedIds,
                             )
                         }
                     }
@@ -656,6 +682,14 @@ fun DrawerContent(
             }
         }
 
+        // IMP-082: "Select all" ticks the rows on whichever surface shows.
+        val visibleDrawerIds: Set<String> = visibleSelectAllIds(
+            archivedView = archivedView,
+            query = query,
+            sessionSections = sessions.map { it.id to it.section },
+            searchHitIds = searchHits.map { it.id },
+        )
+
         // Floating bottom stack: undo bar (when shown), then the search pill + settings gear.
         Box(Modifier.fillMaxWidth()) {
             // No bar background: the search pill and the settings gear float
@@ -685,6 +719,13 @@ fun DrawerContent(
                             style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink,
                             modifier = Modifier.weight(1f),
                         )
+                        // IMP-082: bulk-select the visible surface's rows in one
+                        // tap (still respects the ticked set — nothing is
+                        // widened silently beyond what the drawer shows).
+                        TextButton(
+                            enabled = visibleDrawerIds.isNotEmpty(),
+                            onClick = { selectedIds = visibleDrawerIds },
+                        ) { Text("Select all", color = c.ink) }
                         TextButton(
                             enabled = selectedIds.isNotEmpty(),
                             onClick = {
@@ -709,7 +750,14 @@ fun DrawerContent(
                     onQueryChange = { query = it; searching = it.isNotEmpty() || searching },
                     searching = searching,
                     onCancelSearch = {
-                        // IMP-082: Cancel also dismisses the keyboard.
+                        // IMP-082: Cancel dismisses the keyboard — clears the
+                        // query, exits search mode, clears focus and hides
+                        // the IME. DrawerGlass reuses this one callback for
+                        // both its Cancel text and its clear (X) glyph, so
+                        // the X exits search the same way (the field drops
+                        // focus rather than staying focused on an empty
+                        // query); searching stays true only while the field
+                        // itself keeps focus (onSearchFocused / Back below).
                         query = ""; searching = false
                         focusManager.clearFocus()
                         keyboardController?.hide()
@@ -1029,6 +1077,9 @@ private fun ProjectsSection(
     onAssignProject: (SessionRow, String?) -> Unit,
     onOpenSessionMemory: (String) -> Unit = {},
     currentSessionId: String = "",
+    // IMP-082: live multi-select state so project rows show checks too.
+    selectMode: Boolean = false,
+    selectedIds: Set<String> = emptySet(),
 ) {
     val c = LocalShiinaColors.current
     val byId = sessions.associateBy { it.id }
@@ -1108,6 +1159,7 @@ private fun ProjectsSection(
                                 onClick = { onRowClick(row) },
                                 onLongClick = { menuActions.open(row.id) },
                                 onMemoryClick = { onOpenSessionMemory(row.id) },
+                                selectionChecked = if (selectMode) row.id in selectedIds else null,
                             )
                             if (menuActions.isOpen(row.id)) {
                                 ConversationMenu(
@@ -1151,6 +1203,9 @@ fun ChatSearch(
     onMenuAction: (SessionRow, ConversationAction) -> Unit = { _, _ -> },
     onAssignProject: (SessionRow, String?) -> Unit = { _, _ -> },
     onOpenSessionMemory: (String) -> Unit = {},
+    // IMP-082: live multi-select state so search rows show checks too.
+    selectMode: Boolean = false,
+    selectedIds: Set<String> = emptySet(),
 ) {
     val c = LocalShiinaColors.current
     Text(
@@ -1173,6 +1228,7 @@ fun ChatSearch(
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
+                selectionChecked = if (selectMode) row.id in selectedIds else null,
             )
             // Long-press in search must show the same menu as elsewhere;
             // anchoring it here is what the shared holder (or legacy
@@ -1207,6 +1263,10 @@ fun ConversationEntry(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMemoryClick: (() -> Unit)? = null,
+    // IMP-082: multi-select affordance — null outside select mode; in
+    // select mode a checked row shows an accent check disc (and stays
+    // menu-openable via long-press as before).
+    selectionChecked: Boolean? = null,
 ) {
     val c = LocalShiinaColors.current
     val isCurrent = row.id == currentId
@@ -1221,11 +1281,35 @@ fun ConversationEntry(
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) c.fill else androidx.compose.ui.graphics.Color.Transparent)
+            .background(
+                if (selectionChecked == true || isCurrent) c.fill
+                else androidx.compose.ui.graphics.Color.Transparent,
+            )
+            .then(
+                if (selectionChecked == true) Modifier.border(1.dp, c.accent, RoundedCornerShape(12.dp))
+                else Modifier,
+            )
             .then(tapModifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionChecked != null) {
+            Box(
+                Modifier.size(22.dp).clip(CircleShape)
+                    .background(if (selectionChecked) c.accent else androidx.compose.ui.graphics.Color.Transparent)
+                    .then(if (selectionChecked) Modifier else Modifier.border(1.dp, c.ink3, CircleShape))
+                    .semantics { stateDescription = if (selectionChecked) "Selected" else "Not selected" },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selectionChecked) {
+                    Icon(
+                        ShiinaIcons.Check, contentDescription = null, tint = c.surface,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+        }
         if (row.running) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
             Spacer(Modifier.width(10.dp))
@@ -1310,6 +1394,8 @@ fun ArchiveEntry(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMemoryClick: (() -> Unit)? = null,
+    // IMP-082: see ConversationEntry.selectionChecked.
+    selectionChecked: Boolean? = null,
 ) {
     ConversationEntry(
         row = row,
@@ -1317,6 +1403,7 @@ fun ArchiveEntry(
         onClick = onClick,
         onLongClick = onLongClick,
         onMemoryClick = onMemoryClick,
+        selectionChecked = selectionChecked,
     )
 }
 
@@ -1342,6 +1429,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
     onOpenSessionMemory: (String) -> Unit = {},
     projects: List<ProjectRecord>,
     currentSessionId: String = "",
+    // IMP-082: live multi-select state so archived rows show checks too.
+    selectMode: Boolean = false,
+    selectedIds: Set<String> = emptySet(),
 ) {
     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
         ArchiveHeader(count = rows.size, onBack = onBack)
@@ -1364,6 +1454,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                             onClick = { onRowClick(row) },
                             onLongClick = { onRowLongPress(row) },
                             onMemoryClick = { onOpenSessionMemory(row.id) },
+                            selectionChecked = if (selectMode) row.id in selectedIds else null,
                         )
                         if (menuActions.isOpen(row.id)) {
                             ConversationMenu(

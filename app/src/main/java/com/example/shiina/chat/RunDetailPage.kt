@@ -33,12 +33,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -1033,13 +1036,14 @@ fun InteractiveOperationScreen(
     BackHandler { handBack { onClose() } }
 
     Box(modifier.fillMaxSize().background(c.bg)) {
-        Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
             Text("Interactive operation", style = ShiinaType.Title, color = c.ink)
             Text(running.title, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(16.dp))
             // P61 touch overlay: the live preview IS the touch surface.
-            // The screenshot is shown FillBounds, so a tap fraction maps
-            // linearly to device pixels. Taps inject through userInput
+            // The screenshot is shown with ContentScale.Fit inside a box
+            // capped at the bitmap's own aspect (IMP-083), so a tap
+            // fraction maps linearly to device pixels. Taps inject through userInput
             // only while this screen's session owns Manual; in Automatic
             // they are refused with a hint (the Tap centre button below
             // stays as the labelled fallback when no frame is readable).
@@ -1088,6 +1092,34 @@ fun InteractiveOperationScreen(
                     bmp?.width?.takeIf { it > 0 } ?: metrics.widthPixels,
                     bmp?.height?.takeIf { it > 0 } ?: metrics.heightPixels,
                 )
+            }
+            // IMP-083: ContentScale.Fit letterboxes/caps the preview, so a
+            // tap fraction of the Box is not always a fraction of the drawn
+            // picture. Convert Box fractions to drawn-image fractions
+            // using the bitmap aspect vs the Box aspect (size is read in
+            // the pointerInput block below via these helpers' callers):
+            // centred fit => offset = (box - drawn)/2 on the padded axis.
+            // Fractions outside the drawn image clamp to its edge so a
+            // letterbox tap lands on the nearest picture edge, not beyond.
+            fun fitFractionX(fx: Float, boxW: Float, boxH: Float): Float {
+                val bmp = touchBmp ?: return fx.coerceIn(0f, 1f)
+                if (boxW <= 0f || boxH <= 0f || bmp.width <= 0 || bmp.height <= 0) return fx.coerceIn(0f, 1f)
+                val boxAspect = boxW / boxH
+                val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
+                if (bmpAspect >= boxAspect) return fx.coerceIn(0f, 1f) // full width, no side bars
+                val drawnW = boxH * bmpAspect
+                val start = (boxW - drawnW) / 2f
+                return ((fx * boxW - start) / drawnW).coerceIn(0f, 1f)
+            }
+            fun fitFractionY(fy: Float, boxW: Float, boxH: Float): Float {
+                val bmp = touchBmp ?: return fy.coerceIn(0f, 1f)
+                if (boxW <= 0f || boxH <= 0f || bmp.width <= 0 || bmp.height <= 0) return fy.coerceIn(0f, 1f)
+                val boxAspect = boxW / boxH
+                val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
+                if (bmpAspect <= boxAspect) return fy.coerceIn(0f, 1f) // full height, no top/bottom bars
+                val drawnH = boxW / bmpAspect
+                val start = (boxH - drawnH) / 2f
+                return ((fy * boxH - start) / drawnH).coerceIn(0f, 1f)
             }
             fun injectTouch(fractionX: Float, fractionY: Float, longPress: Boolean) {
                 val m = manualNow
@@ -1168,8 +1200,14 @@ fun InteractiveOperationScreen(
             }
             Box(
                 // IMP-083: portrait frames keep their aspect (was fixed 300dp
-                // + FillBounds, squashing portrait screenshots).
-                Modifier.fillMaxWidth()
+                // + FillBounds, squashing portrait screenshots) without
+                // growing unbounded: a tall portrait frame at full width
+                // (9:19.5 on 360dp ~= 780dp) would push the takeover
+                // buttons/type field off-screen. heightIn caps the box and
+                // ContentScale.Fit letterboxes inside it, keeping taps on
+                // the shown picture accurate (fractions are of the drawn
+                // image: Fit centres it, so edge taps still land in-frame).
+                Modifier.fillMaxWidth().heightIn(max = 420.dp)
                     .then(
                         if (touchBmp != null && touchBmp!!.height > 0) {
                             Modifier.aspectRatio(touchBmp!!.width.toFloat() / touchBmp!!.height.toFloat())
@@ -1189,8 +1227,20 @@ fun InteractiveOperationScreen(
                         val longMs = viewConfiguration.longPressTimeoutMillis
                         awaitEachGesture {
                             val down = awaitFirstDown()
-                            val startFx = if (size.width > 0) down.position.x / size.width else 0f
-                            val startFy = if (size.height > 0) down.position.y / size.height else 0f
+                            // IMP-083: fractions of the drawn picture (Fit
+                            // may letterbox), so taps land where shown.
+                            val startFx = if (size.width > 0) {
+                                fitFractionX(
+                                    down.position.x / size.width,
+                                    size.width.toFloat(), size.height.toFloat(),
+                                )
+                            } else 0f
+                            val startFy = if (size.height > 0) {
+                                fitFractionY(
+                                    down.position.y / size.height,
+                                    size.width.toFloat(), size.height.toFloat(),
+                                )
+                            } else 0f
                             var dragged = false
                             var longFired = false
                             val tracker = VelocityTracker()
@@ -1217,19 +1267,25 @@ fun InteractiveOperationScreen(
                                         heldJob.cancel()
                                     }
                                     if (!change.pressed) {
-                                        val endFx = if (size.width > 0) change.position.x / size.width else 0f
-                                        val endFy = if (size.height > 0) change.position.y / size.height else 0f
+                                        val endFx = if (size.width > 0) {
+                                            fitFractionX(
+                                                change.position.x / size.width,
+                                                size.width.toFloat(), size.height.toFloat(),
+                                            )
+                                        } else 0f
+                                        val endFy = if (size.height > 0) {
+                                            fitFractionY(
+                                                change.position.y / size.height,
+                                                size.width.toFloat(), size.height.toFloat(),
+                                            )
+                                        } else 0f
                                         when {
                                             dragged -> {
                                                 val v = tracker.calculateVelocity()
                                                 val vel = hypot(v.x.toDouble(), v.y.toDouble()).toFloat()
                                                 injectSwipe(startFx, startFy, endFx, endFy, vel)
                                             }
-                                            !longFired -> injectTouch(
-                                                if (size.width > 0) change.position.x / size.width else 0f,
-                                                if (size.height > 0) change.position.y / size.height else 0f,
-                                                longPress = false,
-                                            )
+                                            !longFired -> injectTouch(endFx, endFy, longPress = false)
                                         }
                                         change.consume()
                                         break

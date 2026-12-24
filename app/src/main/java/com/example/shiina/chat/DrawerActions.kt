@@ -396,6 +396,12 @@ fun ProjectNameDialog(
  * Key=value editor for a project's env vars: one "KEY=value" line per
  * row, Add row / remove row. Blank or malformed lines are dropped on
  * save; keys are trimmed, values keep their spaces after the first '='.
+ * IMP-082: values are Keystore-sealed at rest (ProjectStore) and must
+ * never be printed in plaintext — the field below masks the whole line
+ * with a password transformation (so neither the KEY nor the value is
+ * readable on screen; the row stays editable because the mask is
+ * visual only and the full typed string round-trips through
+ * parseEnvRows unchanged), and the hint says values are masked.
  */
 @Composable
 fun ProjectEnvDialog(project: ProjectRecord, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
@@ -411,7 +417,7 @@ fun ProjectEnvDialog(project: ProjectRecord, onDismiss: () -> Unit, onSave: (Map
         title = { Text("Environment — ${project.name}") },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                Text("One KEY=value per line. Saved with the project.", style = ShiinaType.Hint, color = c.ink3)
+                Text("One KEY=value per line. Values are masked and saved sealed with the project.", style = ShiinaType.Hint, color = c.ink3)
                 Spacer(Modifier.height(8.dp))
                 rows.forEachIndexed { index, value ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -420,6 +426,10 @@ fun ProjectEnvDialog(project: ProjectRecord, onDismiss: () -> Unit, onSave: (Map
                             value = value,
                             onValueChange = { rows[index] = it },
                             singleLine = true,
+                            // IMP-082: password-mask the whole KEY=value line so a
+                            // sealed env value never shows in plaintext (the
+                            // stored string is untouched — visual mask only).
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             textStyle = ShiinaType.Body.copy(color = c.ink),
                             modifier = Modifier.weight(1f)
                                 .clip(RoundedCornerShape(10.dp)).background(c.fill)
