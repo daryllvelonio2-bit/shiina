@@ -23,8 +23,10 @@ class RunHandle internal constructor(
 
     /** IMP-158: the job running this run. The app layer attaches a
      *  [ChildAgentRunner] to it so cancelling the parent job interrupts
-     *  live children even when the cancel bypasses the stop button. */
-    internal var job: Job? = null
+     *  live children even when the cancel bypasses the stop button.
+     *  Public getter: `:app`'s attachToParent reads it across the module
+     *  boundary (internal does not cross modules). */
+    var job: Job? = null
 
     suspend fun send(input: RunInput): InputReceipt = inbox.send(input)
     fun cancel(): InputReceipt = inbox.cancel()
