@@ -29,6 +29,7 @@ android {
         versionName = if (buildNumber > 0) "0.1.$buildNumber" else "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
+        buildConfigField("String", "REPO_URL", "\"https://github.com/daryllvelonio2-bit/shiina\"")
     }
 
     signingConfigs {
