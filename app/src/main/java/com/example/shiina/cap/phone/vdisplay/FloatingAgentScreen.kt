@@ -216,6 +216,7 @@ object FloatingAgentScreen {
         var dragging = false
         var gestureDrag = false
         var longPressed = false
+        var longPressTimer: Runnable? = null
         val dragPoints = mutableListOf<Pair<Int, Int>>()
         container.setOnTouchListener { v, ev ->
             val currentParams = params ?: return@setOnTouchListener false
@@ -232,6 +233,15 @@ object FloatingAgentScreen {
                     gestureDrag = false
                     longPressed = false
                     dragPoints.clear()
+                    // A purely static hold fires no MOVE, so arm a timer:
+                    // past the threshold with no movement, this counts as a
+                    // long-press. Movement past slop cancels it below.
+                    longPressTimer?.let { mainHandler.removeCallbacks(it) }
+                    val timer = Runnable {
+                        if (!dragging && !gestureDrag && !minimized) longPressed = true
+                    }
+                    longPressTimer = timer
+                    if (!minimized) mainHandler.postDelayed(timer, LONG_PRESS_MS)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -242,6 +252,7 @@ object FloatingAgentScreen {
                         longPressed = true
                     }
                     if (!dragging && !gestureDrag && hypot(dx, dy) > touchSlop) {
+                        longPressTimer?.let { mainHandler.removeCallbacks(it) }
                         // Past slop quickly = a stroke inside the video; past
                         // the pill area = window move. Video covers the whole
                         // container, so only touches in the top strip move it.
@@ -268,6 +279,7 @@ object FloatingAgentScreen {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    longPressTimer?.let { mainHandler.removeCallbacks(it) }
                     if (!dragging) {
                         if (minimized) {
                             setMinimized(false)
@@ -292,6 +304,14 @@ object FloatingAgentScreen {
                             }
                         }
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    longPressTimer?.let { mainHandler.removeCallbacks(it) }
+                    dragPoints.clear()
+                    dragging = false
+                    gestureDrag = false
+                    longPressed = false
                     true
                 }
                 else -> false

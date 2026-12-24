@@ -31,6 +31,14 @@ sealed interface Delivery {
     data class Ask(
         override val id: String, override val threadId: String, val askId: String,
         val kind: Kind, val text: String,
+        /**
+         * IMP-182: a confirming ask may offer an "allow for this task"
+         * button alongside allow-once/refuse. Mirrors TaskState
+         * WaitingConfirmation.taskWide (non-money must-ask actions only):
+         * payment confirms never carry this, so no channel button can
+         * widen a payment grant. Restored deliveries keep null = false.
+         */
+        val taskWide: Boolean = false,
     ) : Delivery {
         enum class Kind { Input, Confirm, Takeover }
     }

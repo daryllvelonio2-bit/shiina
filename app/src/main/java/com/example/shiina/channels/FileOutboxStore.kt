@@ -42,6 +42,8 @@ class FileOutboxStore(private val file: File) : com.example.shiina.core.run.Outb
         val threadId: String,
         val askId: String? = null,
         val askKind: String? = null,
+        /** IMP-182: persisted delivery restores the taskWide button offer. */
+        val taskWide: Boolean = false,
         val text: String? = null,
         val restored: Boolean = false,
         val title: String? = null,
@@ -131,7 +133,7 @@ class FileOutboxStore(private val file: File) : com.example.shiina.core.run.Outb
     private fun DeliveryRecord.toDto(): RecordDto {
         val peerDto = PeerDto(peer.channelId, peer.peerId, peer.threadId, peer.group, peer.replyReference)
         val deliveryDto = when (val d = delivery) {
-            is Delivery.Ask -> DeliveryDto("ask", d.id, d.threadId, askId = d.askId, askKind = d.kind.name, text = d.text)
+            is Delivery.Ask -> DeliveryDto("ask", d.id, d.threadId, askId = d.askId, askKind = d.kind.name, text = d.text, taskWide = d.taskWide)
             is Delivery.Result -> DeliveryDto("result", d.id, d.threadId, text = d.text, restored = d.restored, title = d.title)
             is Delivery.Image -> DeliveryDto("image", d.id, d.threadId, uri = d.uri, name = d.name, size = d.size, sha256 = d.sha256)
             is Delivery.Progress -> DeliveryDto("progress", d.id, d.threadId, text = d.text)
@@ -149,6 +151,7 @@ class FileOutboxStore(private val file: File) : com.example.shiina.core.run.Outb
                 askId = delivery.askId.orEmpty(),
                 kind = runCatching { Delivery.Ask.Kind.valueOf(delivery.askKind.orEmpty()) }.getOrDefault(Delivery.Ask.Kind.Input),
                 text = delivery.text.orEmpty(),
+                taskWide = delivery.taskWide,
             )
             "result" -> Delivery.Result(
                 id = delivery.id, threadId = delivery.threadId,

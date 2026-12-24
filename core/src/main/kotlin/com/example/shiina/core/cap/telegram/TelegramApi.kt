@@ -273,11 +273,13 @@ class TelegramApi(
 
     suspend fun sendMessage(botToken: String, chatId: Long, text: String, replyMarkup: JsonObject? = null): Long? {
         var firstMessageId: Long? = null
-        for ((index, chunk) in ChannelText.prepare(text, ChannelMarkup.Plain, MAX_MESSAGE_CHARS).withIndex()) {
-            // Buttons only make sense on the last chunk (the question text).
+        val chunks = ChannelText.prepare(text, ChannelMarkup.Plain, MAX_MESSAGE_CHARS)
+        for ((index, chunk) in chunks.withIndex()) {
+            // Buttons ride the LAST chunk (the question text ending) so a
+            // long ask never strands them on an earlier split part.
             val payload = json.encodeToString(
                 SendMessageRequest.serializer(),
-                SendMessageRequest(chatId, chunk, if (index == 0 && replyMarkup != null) replyMarkup else null),
+                SendMessageRequest(chatId, chunk, if (index == chunks.lastIndex && replyMarkup != null) replyMarkup else null),
             )
             val body = executePostJson(botToken, "sendMessage", payload)
             val env = json.decodeFromString(

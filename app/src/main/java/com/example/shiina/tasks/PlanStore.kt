@@ -71,17 +71,21 @@ fun planDueState(plan: Plan, nowMs: Long): PlanDueState {
         return PlanDueState(false, 0L, 0L, if (def.enabled) "Scheduled" else "Paused")
     }
     val by = nowMs - def.nextAtMs
-    val intervalMs = def.intervalMs
-    val missed = when {
-        // Calendar slots are not cheaply countable here; core claimDue merges
-        // missed slots into a single catch-up, so report honestly as one.
-        def.calendarTime != null -> 1L
-        intervalMs != null && intervalMs > 0 -> by / intervalMs
-        else -> 0L
-    }
+    // IMP-183: honest missed count (interval steps, real calendar slots,
+    // one-shot = 1), then worded by this plan's catch-up policy.
+    val missed = com.example.shiina.core.trigger.overdueSlotCount(def, nowMs)
+    val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(def.catchUpPolicyId)
     val label = when {
-        missed > 0L -> "Overdue — $missed missed · will catch up once"
-        by >= 60_000L -> "Overdue by ${by / 60_000} min"
+        missed > 1L -> when (policy) {
+            com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED ->
+                "Overdue — $missed missed · will be skipped"
+            com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH ->
+                "Overdue — $missed missed · will run each"
+            com.example.shiina.core.trigger.CatchUpPolicy.CATCH_UP_ONCE ->
+                "Overdue — $missed missed · will catch up once"
+        }
+        missed == 1L && by >= 60_000L -> "Overdue by ${by / 60_000} min"
+        missed == 1L -> "Due now"
         else -> "Due now"
     }
     return PlanDueState(true, by, missed, label)

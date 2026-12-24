@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.telecom.Call
+import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
@@ -33,7 +34,7 @@ object CallStateHolder {
         val startedAtMillis: Long = System.currentTimeMillis(),
         val connectedAtMillis: Long? = null,
         val connectDurationMillis: Long? = null,
-        /** IMP-141 audio controls: current route (Call.AudioState.ROUTE_*)
+        /** IMP-141 audio controls: current route (CallAudioState.ROUTE_*)
          *  and mute, mirrored from Telecom; -1/0 when unknown. */
         val audioRoute: Int = -1,
         val audioMuted: Boolean = false,
@@ -320,8 +321,8 @@ object CallStateHolder {
      * route. Returns true only when the route request was accepted.
      */
     fun toggleSpeaker(): Boolean {
-        val on = _current.value?.audioRoute == Call.AudioState.ROUTE_SPEAKER
-        val target = if (on) Call.AudioState.ROUTE_EARPIECE else Call.AudioState.ROUTE_SPEAKER
+        val on = _current.value?.audioRoute == CallAudioState.ROUTE_SPEAKER
+        val target = if (on) CallAudioState.ROUTE_EARPIECE else CallAudioState.ROUTE_SPEAKER
         return setAudioRoute(target)
     }
 

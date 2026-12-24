@@ -471,6 +471,8 @@ fun PlansRoot(
     var deleting by remember { mutableStateOf<Plan?>(null) }
     var historyFor by remember { mutableStateOf<Plan?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // IMP-183: List (grouped rows, default) vs Timeline (next-5 calendar).
+    var timelineMode by remember { mutableStateOf(false) }
 
     fun refresh() { tick++ }
 
@@ -516,17 +518,36 @@ fun PlansRoot(
         }
         Spacer(Modifier.height(4.dp))
 
-        // IMP-183 timeline: next few honest fire times per plan, soonest
+        // IMP-183 timeline: next 5 honest fire times per plan, soonest
         // first, with overdue counts and each plan's catch-up policy.
+        // Shown in default List mode as a compact upcoming strip, and in
+        // Timeline mode as the full calendar ordering.
         if (plans.isNotEmpty()) {
             val timeline = remember(plans, tick) {
-                plansTimeline(plans.map { it.definition }, nowMs, count = 3)
+                plansTimeline(plans.map { it.definition }, nowMs, count = 5)
+            }
+            val overdueCount = timeline.count { it.overdueSlots > 0 }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (timelineMode) "Timeline — next 5 per plan" else "Upcoming (next 5 per plan)",
+                    style = ShiinaType.Caption, color = c.ink3,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { timelineMode = !timelineMode }) {
+                    Text(if (timelineMode) "List" else "Timeline", color = c.accent)
+                }
             }
             GroupLabel("Timeline")
             GroupCard {
                 timeline.forEachIndexed { index, entry ->
                     val def = entry.definition
                     val policy = CatchUpPolicy.fromId(def.catchUpPolicyId)
+                    val missedState = planDueState(
+                        Plan(def, emptyList()), nowMs,
+                    )
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
@@ -534,11 +555,15 @@ fun PlansRoot(
                             def.reminderText ?: def.goal.take(80),
                             style = ShiinaType.Body, color = c.ink, maxLines = 1,
                         )
-                        if (entry.overdueSlots > 0) {
+                        if (entry.overdueSlots > 0 || missedState.overdue) {
                             Text(
-                                "Overdue — ${entry.overdueSlots} missed · ${policy.label.lowercase()}",
+                                missedState.label + " · ${entry.overdueSlots} missed slot(s)",
                                 style = ShiinaType.Caption, color = c.warn,
                             )
+                        } else if (!def.enabled) {
+                            Text("Paused", style = ShiinaType.Caption, color = c.ink3)
+                        } else {
+                            Text("Active", style = ShiinaType.Caption, color = c.ok)
                         }
                         Text(
                             entry.upcomingMs.joinToString(" · ") { at ->
@@ -553,6 +578,13 @@ fun PlansRoot(
                     }
                     if (index < timeline.lastIndex) PlanDivider()
                 }
+            }
+            if (overdueCount > 0) {
+                Text(
+                    "$overdueCount plan(s) have missed runs. Their catch-up policy above decides what happens on wake.",
+                    style = ShiinaType.Caption, color = c.warn,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -630,7 +662,7 @@ fun PlansRoot(
         Spacer(Modifier.height(12.dp))
         ShiinaButton(text = "New plan", onClick = { creating = true })
         Text(
-            "Alarms may not run on time if exact alarms or unrestricted battery are off (see Readiness above). Overdue plans are marked and catch up once when due.",
+            "Alarms may not run on time if exact alarms or unrestricted battery are off (see Readiness above). Overdue plans are marked and catch up per their Missed-run policy on wake.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
@@ -752,33 +784,50 @@ private fun PlanRow(
         ) {
             TextButton(onClick = onEdit) { Text("Edit", color = c.ink2) }
             TextButton(onClick = { onRunNow?.invoke() }) { Text("Run now", color = c.accent) }
-            if (plan.definition.conditionGoal != null) {
-                TextButton(
-                    enabled = !testing,
-                    onClick = {
-                        if (onTestCondition != null) {
-                            onTestCondition()
-                            return@TextButton
+            // IMP-183 dry-run: available on every plan (validates the
+            // schedule even without a condition). It never runs the goal.
+            TextButton(
+                enabled = !testing,
+                onClick = {
+                    if (onTestCondition != null) {
+                        onTestCondition()
+                        return@TextButton
+                    }
+                    testing = true
+                    testResult = null
+                    scope.launch {
+                        val dry = runCatching {
+                            LocalScheduleAdmin.dryRunPlan(context, plan.id, nowMs)
+                        }.getOrElse { e ->
+                            com.example.shiina.core.trigger.PlanDryRun(
+                                scheduleOk = false,
+                                scheduleMessage = e.message ?: e.javaClass.simpleName,
+                                upcomingMs = emptyList(),
+                                condition = null,
+                                wouldFireNow = false,
+                            )
                         }
-                        testing = true
-                        testResult = null
-                        scope.launch {
-                            val outcome = runCatching {
-                                LocalScheduleAdmin.dryRunCondition(context, plan.id)
-                            }.getOrElse { e ->
-                                ConditionOutcome.Error(e.message ?: e.javaClass.simpleName)
+                        testing = false
+                        val conditionText = when (val cond = dry.condition) {
+                            null -> if (plan.definition.conditionGoal.isNullOrBlank()) {
+                                "No condition on this plan — schedule checked only."
+                            } else {
+                                "Condition not checked."
                             }
-                            testing = false
-                            testResult = when (outcome) {
-                                is ConditionOutcome.Checked ->
-                                    if (outcome.met) "Condition met${outcome.evidence?.let { " — $it" }.orEmpty()}"
-                                    else "Condition not met${outcome.evidence?.let { " — $it" }.orEmpty()}"
-                                is ConditionOutcome.Error -> outcome.reason
-                            }
+                            is ConditionOutcome.Checked ->
+                                if (cond.met) "Condition met${cond.evidence?.let { " — $it" }.orEmpty()}"
+                                else "Condition not met${cond.evidence?.let { " — $it" }.orEmpty()}"
+                            is ConditionOutcome.Error -> cond.reason
                         }
-                    },
-                ) { Text(if (testing) "Testing…" else "Test condition", color = c.accent) }
-            }
+                        val verdict = when {
+                            !dry.scheduleOk -> "Schedule problem: ${dry.scheduleMessage}"
+                            dry.wouldFireNow -> "Dry-run only (nothing ran): schedule OK, condition allows firing now. ${dry.scheduleMessage}"
+                            else -> "Dry-run only (nothing ran): ${dry.scheduleMessage}"
+                        }
+                        testResult = "$verdict $conditionText"
+                    }
+                },
+            ) { Text(if (testing) "Testing…" else "Test condition", color = c.accent) }
             TextButton(onClick = { policyPicker = true }) { Text("Catch-up: ${policy.label}", color = c.ink2) }
             TextButton(onClick = onHistory) { Text("History", color = c.ink2) }
             TextButton(onClick = onCopy) { Text("Copy", color = c.ink2) }

@@ -272,10 +272,11 @@ object PlanScheduler {
      *
      * IMP-183 catch-up policy: plans whose policy is SKIP_MISSED are
      * advanced past their overdue slots instead of entering the ledger,
-     * so a skipped run never appears as missed work. CATCH_UP_ONCE and
-     * RUN_EACH both enter the ledger once here (existing behaviour);
-     * RUN_EACH replays are expanded by the host drain via
-     * [com.example.shiina.core.trigger.catchUpRunCount].
+     * so a skipped run never appears as missed work. CATCH_UP_ONCE
+     * enters the ledger once, at the stored slot. RUN_EACH enters once
+     * per missed slot (each at its real slot time, capped at 24) so a
+     * host drain that simply runs every ledger entry replays each
+     * missed run honestly.
      */
     fun recordDue(context: Context, nowMs: Long = System.currentTimeMillis(), source: String = "alarm"): List<String> {
         val app = context.applicationContext
@@ -291,12 +292,51 @@ object PlanScheduler {
                         com.example.shiina.keepalive.LocalScheduleAdmin.upsert(app, plan.definition.copy(nextAtMs = next))
                     }
                 }
+            } else if (policy == com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH) {
+                val count = com.example.shiina.core.trigger.catchUpRunCount(plan.definition, nowMs, policy)
+                if (count <= 0) return@forEach
+                // Replay times: the stored slot plus each interval/calendar
+                // step strictly before now, same order the runs were missed.
+                val slots = runEachSlotTimes(plan.definition, nowMs, count)
+                slots.forEach { slotMs ->
+                    DueLedger.record(app, plan.id, slotMs, source, nowMs)
+                }
+                if (slots.isNotEmpty()) recorded += plan.id
             } else {
                 DueLedger.record(app, plan.id, plan.nextRunMs, source, nowMs)
                 recorded += plan.id
             }
         }
         return recorded
+    }
+
+    /** IMP-183: the [count] missed slot times for a RUN_EACH plan, oldest first. */
+    private fun runEachSlotTimes(
+        def: com.example.shiina.core.trigger.TriggerDefinition,
+        nowMs: Long,
+        count: Int,
+    ): List<Long> {
+        if (count <= 0) return emptyList()
+        val interval = def.intervalMs
+        return if (interval != null && interval > 0) {
+            (0 until count).map { i -> def.nextAtMs + i * interval }.filter { it <= nowMs }
+        } else if (def.calendarTime != null) {
+            val times = mutableListOf<Long>()
+            var at = def.nextAtMs
+            repeat(count) {
+                if (at > nowMs) return@repeat
+                times += at
+                at = runCatching {
+                        com.example.shiina.core.trigger.nextCalendarAt(
+                            def.calendarClocks(), def.calendarZone!!, def.calendarDays, at,
+                        )
+                    }.getOrElse { return times }
+                if (at <= 0L) return times
+            }
+            times
+        } else {
+            listOf(def.nextAtMs)
+        }
     }
 }
 

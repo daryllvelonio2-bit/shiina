@@ -91,6 +91,9 @@ class DiscordChannelAdapter(
                             com.example.shiina.core.cap.discord.discordApprovalComponents(
                                 ApprovalButtons.approvalPayload(delivery.askId, com.example.shiina.core.action.ConfirmChoice.Once),
                                 ApprovalButtons.approvalPayload(delivery.askId, com.example.shiina.core.action.ConfirmChoice.Deny),
+                                allowTaskPayload = if (delivery.taskWide) {
+                                    ApprovalButtons.approvalPayload(delivery.askId, com.example.shiina.core.action.ConfirmChoice.Task)
+                                } else null,
                             )
                         } else null,
                     )

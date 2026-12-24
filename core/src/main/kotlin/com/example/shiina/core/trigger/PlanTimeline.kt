@@ -48,14 +48,9 @@ data class PlanTimelineEntry(
 fun plansTimeline(
     defs: List<TriggerDefinition>,
     nowMs: Long,
-    count: Int = 3,
+    count: Int = 5,
 ): List<PlanTimelineEntry> {
-    fun overdue(def: TriggerDefinition): Long {
-        if (def.nextAtMs >= nowMs) return 0
-        val interval = def.intervalMs ?: return 1
-        if (interval <= 0) return 1
-        return (nowMs - def.nextAtMs) / interval + 1
-    }
+    fun overdue(def: TriggerDefinition): Long = overdueSlotCount(def, nowMs)
     return defs
         .map { def ->
             PlanTimelineEntry(
@@ -69,6 +64,37 @@ fun plansTimeline(
             compareBy<PlanTimelineEntry> { !it.definition.enabled }
                 .thenBy { it.upcomingMs.firstOrNull() ?: Long.MAX_VALUE },
         )
+}
+
+/**
+ * IMP-183: honest count of slots already missed at [nowMs] for [def]:
+ * interval plans count every interval step from nextAtMs (the current
+ * slot included), calendar plans step through their real slots, and a
+ * one-shot counts exactly 1 once its time has passed. Disabled plans
+ * report 0: paused slots are not missed runs.
+ */
+fun overdueSlotCount(def: TriggerDefinition, nowMs: Long): Long {
+    if (!def.enabled || def.nextAtMs >= nowMs) return 0
+    return when {
+        def.intervalMs != null && def.intervalMs > 0 ->
+            (nowMs - def.nextAtMs) / def.intervalMs + 1
+        def.calendarTime != null -> calendarSlotsMissed(def, nowMs).coerceAtLeast(1)
+        else -> 1
+    }
+}
+
+private fun calendarSlotsMissed(def: TriggerDefinition, nowMs: Long): Long {
+    var slots = 0L
+    var at = def.nextAtMs
+    // Bounded walk: a calendar plan off for years must not spin forever.
+    while (at < nowMs && slots < 10_000L) {
+        slots++
+        at = runCatching {
+            nextCalendarAt(def.calendarClocks(), def.calendarZone ?: return 1L, def.calendarDays, at)
+        }.getOrElse { return slots }
+        if (at <= 0L) break
+    }
+    return slots
 }
 
 /**
@@ -91,11 +117,7 @@ fun catchUpRunCount(
     return when (policy) {
         CatchUpPolicy.CATCH_UP_ONCE -> 1
         CatchUpPolicy.SKIP_MISSED -> 0
-        CatchUpPolicy.RUN_EACH -> {
-            val interval = def.intervalMs
-            val slots = if (interval != null && interval > 0) (nowMs - def.nextAtMs) / interval + 1 else 1
-            slots.coerceIn(0, maxReplay.toLong()).toInt()
-        }
+        CatchUpPolicy.RUN_EACH -> overdueSlotCount(def, nowMs).coerceIn(0, maxReplay.toLong()).toInt()
     }
 }
 
@@ -114,6 +136,104 @@ suspend fun dryRunCondition(
         return ConditionOutcome.Error("This plan has no condition to test.")
     }
     return check(def)
+}
+
+/** IMP-183: result of a full dry-run: separate honest schedule and condition verdicts. */
+data class PlanDryRun(
+    val scheduleOk: Boolean,
+    val scheduleMessage: String,
+    val upcomingMs: List<Long>,
+    val condition: ConditionOutcome?,
+    val wouldFireNow: Boolean,
+)
+
+/**
+ * IMP-183: full manual dry-run for one plan. Validates the schedule
+ * (next fire times computable, zone/windows/time fields well-formed)
+ * and, when a condition exists and [check] is supplied, evaluates the
+ * condition through the same checker the scheduler uses — WITHOUT
+ * claiming a window, dispatching the goal, recording a run, or touching
+ * lastConditionMet/cooldown/baseline state. wouldFireNow is true only
+ * when the plan is enabled, due (or overdue with catching-up allowed),
+ * and the condition (if any) reports met via afterCheck semantics.
+ */
+suspend fun dryRunPlan(
+    def: TriggerDefinition,
+    nowMs: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    count: Int = 5,
+    check: (suspend (TriggerDefinition) -> ConditionOutcome)? = null,
+): PlanDryRun {
+    val problems = scheduleProblems(def)
+    val fires = if (problems.isEmpty()) {
+        runCatching { upcoming(def, nowMs, count) }.getOrDefault(emptyList())
+    } else {
+        emptyList()
+    }
+    val scheduleOk = problems.isEmpty() && fires.isNotEmpty()
+    val scheduleMessage = when {
+        problems.isNotEmpty() -> problems.joinToString("; ")
+        fires.isEmpty() -> "No upcoming fire time can be computed."
+        !def.enabled -> "Schedule is valid but this plan is paused; next would be ${planFireLabel(fires.first(), nowMs, zone)}."
+        overdueSlotCount(def, nowMs) > 0 ->
+            "Schedule is valid. ${overdueSlotCount(def, nowMs)} slot(s) already missed; next future fire ${planFireLabel(fires.first(), nowMs, zone)}."
+        else -> "Schedule is valid. Next: ${fires.joinToString(" · ") { planFireLabel(it, nowMs, zone) }}."
+    }
+    val condition: ConditionOutcome? = when {
+        def.conditionGoal.isNullOrBlank() -> null
+        check == null -> ConditionOutcome.Error("No condition checker is connected, so the condition cannot be tested here.")
+        else -> runCatching { check(def) }.getOrElse {
+            ConditionOutcome.Error(it.message ?: it.javaClass.simpleName)
+        }
+    }
+    val overdue = overdueSlotCount(def, nowMs)
+    val policy = CatchUpPolicy.fromId(def.catchUpPolicyId)
+    val caughtUpAllowed = when (policy) {
+        CatchUpPolicy.SKIP_MISSED -> false
+        else -> overdue > 0
+    }
+    val dueNow = def.enabled && (def.nextAtMs <= nowMs) && (overdue == 0L || caughtUpAllowed)
+    val conditionAllows = when (val c = condition) {
+        null -> true
+        is ConditionOutcome.Error -> false
+        is ConditionOutcome.Checked -> def.afterCheck(c, nowMs).fire
+    }
+    return PlanDryRun(
+        scheduleOk = scheduleOk,
+        scheduleMessage = scheduleMessage,
+        upcomingMs = fires,
+        condition = condition,
+        wouldFireNow = scheduleOk && dueNow && conditionAllows,
+    )
+}
+
+private fun scheduleProblems(def: TriggerDefinition): List<String> {
+    val problems = mutableListOf<String>()
+    if (def.nextAtMs < 0L) problems += "next run time is negative"
+    if (def.intervalMs != null && def.intervalMs <= 0L) problems += "interval must be positive"
+    if (def.cooldownMs != null && def.cooldownMs <= 0L) problems += "cooldown must be positive"
+    if (def.calendarTime != null && def.intervalMs != null) problems += "calendar and interval repeats cannot both be set"
+    if (def.calendarTime != null) {
+        val zoneOk = def.calendarZone?.let { runCatching { ZoneId.of(it) }.isSuccess } ?: false
+        if (!zoneOk) problems += "calendar timezone is missing or unknown"
+        val clocksOk = runCatching { normalizedCalendarTimes(def.calendarClocks()) }.isSuccess
+        if (!clocksOk) problems += "calendar clock times are not valid HH:mm"
+        if (!def.calendarDays.all { it in 1..7 }) problems += "calendar weekdays must be 1..7"
+    }
+    if (def.executionWindows.isNotEmpty()) {
+        val zoneOk = def.executionWindowZone?.let { runCatching { ZoneId.of(it) }.isSuccess } ?: false
+        if (!zoneOk) problems += "execution-window timezone is missing or unknown"
+        if (!def.executionWindows.all(::isValidExecutionWindow)) problems += "an execution window is invalid"
+    }
+    // Computability probe: a schedule that cannot produce the next slot
+    // (e.g. calendar rule with no matching day) must fail the dry-run.
+    if (problems.isEmpty() && def.calendarTime != null) {
+        val probe = runCatching {
+            nextCalendarAt(def.calendarClocks(), def.calendarZone!!, def.calendarDays, def.nextAtMs)
+        }
+        if (probe.isFailure) problems += "calendar rule has no next matching day"
+    }
+    return problems
 }
 
 /** IMP-183: human label for one fire time, e.g. "Today 09:00" / "Tomorrow 09:00" / "Mon 12 Jan 09:00". */

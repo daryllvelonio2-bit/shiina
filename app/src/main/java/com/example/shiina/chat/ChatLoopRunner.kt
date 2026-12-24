@@ -251,6 +251,17 @@ class ChatLoopRunner(
      *  the service's relock obligation. No-op for direct/non-service runs. */
     private val onTaskUnlocked: () -> Unit = {},
     /**
+     * IMP-182: asks producer for channel-origin runs. When set (with
+     * [channelPeer]), the run's AgentLoop publishes its
+     * Input/Confirm/Takeover asks through this Interaction (the core
+     * ChannelInteraction over the originating channel) so the owner
+     * gets the question — and for Confirm asks, the Allow/Deny buttons —
+     * in the channel the task came from instead of only an in-app card.
+     * Null keeps the previous LocalInteraction: every non-channel run
+     * is unchanged.
+     */
+    private val channelInteraction: com.example.shiina.core.run.Interaction? = null,
+    /**
      * Inbox copies of this send's image attachments: encoded as real model
      * images in [start] (on IO, through ModelImage like every other picture
      * the model sees) so the model sees the picture itself, not only its
@@ -1482,6 +1493,8 @@ class ChatLoopRunner(
             personaLabel = personaLabel,
             // Per-session manual context window (Auto when null).
             contextWindowOverride = sessionContextWindow,
+            // IMP-182: publish asks to the originating channel when set.
+            interaction = channelInteraction ?: com.example.shiina.core.run.LocalInteraction,
         )
         return AgentLoopWiring(agent, phoneSeats, taskStages, traceStore, runTrace, speedFlags)
     }

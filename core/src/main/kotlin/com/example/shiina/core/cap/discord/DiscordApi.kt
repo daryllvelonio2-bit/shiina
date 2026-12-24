@@ -23,12 +23,15 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
-/** IMP-182: Discord action-row (type 1) with two buttons (type 2) for an approval ask. */
-fun discordApprovalComponents(allowPayload: String, refusePayload: String): JsonArray = buildJsonArray {
+/** IMP-182: Discord action-row (type 1) with approval buttons (type 2); the task-wide button appears only when [allowTaskPayload] is given (non-money asks only). */
+fun discordApprovalComponents(allowPayload: String, refusePayload: String, allowTaskPayload: String? = null): JsonArray = buildJsonArray {
     add(buildJsonObject {
         put("type", 1)
         put("components", buildJsonArray {
             add(buildJsonObject { put("type", 2); put("style", 3); put("label", "Allow once"); put("custom_id", allowPayload) })
+            if (allowTaskPayload != null) {
+                add(buildJsonObject { put("type", 2); put("style", 3); put("label", "Allow for this task"); put("custom_id", allowTaskPayload) })
+            }
             add(buildJsonObject { put("type", 2); put("style", 4); put("label", "Refuse"); put("custom_id", refusePayload) })
         })
     })
@@ -284,8 +287,9 @@ class DiscordApi(
                         put("fail_if_not_exists", false)
                     })
                 }
-                // IMP-182: buttons live on the first chunk only.
-                if (idx == 0 && components != null) put("components", components)
+                // IMP-182: buttons ride the LAST chunk (the question text
+                // ending), never an earlier split part.
+                if (idx == chunks.lastIndex && components != null) put("components", components)
             }.toString()
             val body = executeJsonWithRateLimit(
                 Request.Builder()

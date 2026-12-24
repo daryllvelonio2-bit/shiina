@@ -29,6 +29,7 @@ class PlanStoreTest {
         calendarZone: String? = null,
         calendarDays: List<Int> = emptyList(),
         reminderText: String? = null,
+        catchUpPolicyId: String? = null,
     ) = TriggerDefinition(
         id = "plan-1",
         threadId = "thread-1",
@@ -40,6 +41,7 @@ class PlanStoreTest {
         calendarTime = calendarTime,
         calendarZone = calendarZone,
         calendarDays = calendarDays,
+        catchUpPolicyId = catchUpPolicyId,
     )
 
     private fun plan(def: TriggerDefinition, history: List<PlanRunRecord> = emptyList()) =
@@ -129,8 +131,24 @@ class PlanStoreTest {
         )
         assertTrue(due.overdue)
         assertEquals(600_000L, due.overdueByMs)
-        assertEquals(10L, due.missedSlots)
-        assertEquals("Overdue — 10 missed · will catch up once", due.label)
+        // IMP-183: slots at +0..+10 intervals are all <= now: 11 missed.
+        assertEquals(11L, due.missedSlots)
+        assertEquals("Overdue — 11 missed · will catch up once", due.label)
+    }
+
+    @Test
+    fun overdueLabelFollowsCatchUpPolicy() {
+        val now = 1_000_000L + 10 * 60_000L
+        val skip = planDueState(
+            plan(definition(nextAtMs = 1_000_000L, intervalMs = 60_000L, catchUpPolicyId = "skip")),
+            nowMs = now,
+        )
+        assertEquals("Overdue — 11 missed · will be skipped", skip.label)
+        val each = planDueState(
+            plan(definition(nextAtMs = 1_000_000L, intervalMs = 60_000L, catchUpPolicyId = "each")),
+            nowMs = now,
+        )
+        assertEquals("Overdue — 11 missed · will run each missed", each.label)
     }
 
     @Test
@@ -140,7 +158,9 @@ class PlanStoreTest {
             nowMs = 1_030_000L,
         )
         assertTrue(due.overdue)
-        assertEquals(0L, due.missedSlots)
+        // IMP-183: the stored slot itself is missed (1), even though no
+        // full interval elapsed; still the "Due now" plain label.
+        assertEquals(1L, due.missedSlots)
         assertEquals("Due now", due.label)
     }
 
@@ -148,12 +168,13 @@ class PlanStoreTest {
     fun oneTimePlanOverdueByMinutesGetsAMinuteLabel() {
         val due = planDueState(plan(definition(nextAtMs = 1_000_000L)), nowMs = 1_000_000L + 5 * 60_000L)
         assertTrue(due.overdue)
-        assertEquals(0L, due.missedSlots)
+        // IMP-183: one missed slot, reported as minutes like before.
+        assertEquals(1L, due.missedSlots)
         assertEquals("Overdue by 5 min", due.label)
     }
 
     @Test
-    fun calendarPlanReportsExactlyOneMissedSlot() {
+    fun calendarPlanReportsOneMissedSlotInsideTwoHours() {
         val due = planDueState(
             plan(definition(nextAtMs = 1_000_000L, calendarTime = "09:00", calendarZone = "UTC")),
             nowMs = 1_000_000L + 2 * 3_600_000L,
@@ -161,6 +182,21 @@ class PlanStoreTest {
         assertTrue(due.overdue)
         assertEquals(1L, due.missedSlots)
         assertEquals("Overdue — 1 missed · will catch up once", due.label)
+    }
+
+    @Test
+    fun calendarPlanCountsEveryMissedDay() {
+        // Daily 09:00 UTC, nextAt Monday 09:00, now Thursday 10:00 UTC:
+        // Mon/Tue/Wed/Thu 09:00 slots are all missed (4).
+        val mon = java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli()
+        val thu = java.time.Instant.parse("2026-01-08T10:00:00Z").toEpochMilli()
+        val due = planDueState(
+            plan(definition(nextAtMs = mon, calendarTime = "09:00", calendarZone = "UTC")),
+            nowMs = thu,
+        )
+        assertTrue(due.overdue)
+        assertEquals(4L, due.missedSlots)
+        assertEquals("Overdue — 4 missed · will catch up once", due.label)
     }
 
     // ------------------------------------------------------------ when line
@@ -178,7 +214,7 @@ class PlanStoreTest {
             plan(definition(nextAtMs = 1_000_000L, intervalMs = 60_000L)),
             nowMs = 1_000_000L + 3 * 60_000L,
         )
-        assertEquals("Overdue — 3 missed · will catch up once", label)
+        assertEquals("Overdue — 4 missed · will catch up once", label)
     }
 
     @Test

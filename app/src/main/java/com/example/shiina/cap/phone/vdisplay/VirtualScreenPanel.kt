@@ -308,16 +308,27 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                             }
                             val text = takeoverText
                             scope.launch {
-                                // injectAsciiText codes: UNDELIVERED(0) fully
-                                // delivered, FULL(1)/PARTIAL(2)/ERROR(3) otherwise.
-                                val code = withContext(Dispatchers.IO) { host.text(text, 0, "") }
+                                // Resolve the focused task first: the helper
+                                // types only into a real task and package,
+                                // so a blank target is refused here instead
+                                // of silently failing inside the helper.
+                                val task = withContext(Dispatchers.IO) { host.topTask() }
+                                val pkg = withContext(Dispatchers.IO) { host.topPackage() }.orEmpty()
+                                if (task <= 0 || pkg.isEmpty()) {
+                                    textNote = "Nothing is open on Shiina's screen to type into \u2014 open an app and tap its field first."
+                                    return@launch
+                                }
+                                // injectAsciiText codes: UNDELIVERED(0) not
+                                // sent, FULL(1) delivered, PARTIAL(2) part
+                                // delivered, ERROR(3) helper failure.
+                                val code = withContext(Dispatchers.IO) { host.text(text, task, pkg) }
                                 textNote = when (code) {
-                                    VirtualDisplayHost.TEXT_UNDELIVERED -> {
+                                    VirtualDisplayHost.TEXT_FULL -> {
                                         takeoverText = ""
                                         "Text typed on Shiina's screen."
                                     }
-                                    VirtualDisplayHost.TEXT_FULL -> "Screen field was full \u2014 text not typed."
                                     VirtualDisplayHost.TEXT_PARTIAL -> "Only part of the text was typed."
+                                    VirtualDisplayHost.TEXT_UNDELIVERED -> "Text could not be typed on Shiina's screen \u2014 tap the field first."
                                     else -> "Text could not be typed on Shiina's screen."
                                 }
                             }

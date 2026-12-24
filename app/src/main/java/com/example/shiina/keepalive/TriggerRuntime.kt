@@ -164,18 +164,66 @@ object TriggerRuntime {
 
     /**
      * Claim + dispatch everything due at [nowMs]. Returns the number of
-     * windows the handler accepted. Returns 0 claiming nothing when no
+     * dispatches the handler accepted. Returns 0 claiming nothing when no
      * handler is registered.
+     *
+     * IMP-183 catch-up: SKIP_MISSED plans with missed slots are advanced
+     * to their next future slot and never claimed here; RUN_EACH plans
+     * dispatch once per missed slot (capped by core catchUpRunCount);
+     * CATCH_UP_ONCE keeps core's single merged claim.
      */
     fun fire(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
         val handler = dispatchHandler ?: return 0
+        val app = context.applicationContext
         var dispatched = 0
         synchronized(lock) {
-            newEngine(context.applicationContext) { ctx, def, win ->
+            // IMP-183: advance SKIP_MISSED plans past missed slots first so
+            // core claimDue cannot claim them late.
+            val store = newStore(app)
+            var changed = false
+            store.all().forEach { def ->
+                if (!def.enabled) return@forEach
+                val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(def.catchUpPolicyId)
+                if (policy != com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED) return@forEach
+                if (com.example.shiina.core.trigger.overdueSlotCount(def, nowMs) <= 0L) return@forEach
+                val next = com.example.shiina.core.trigger.upcoming(def, nowMs, 1).firstOrNull()
+                if (next != null && next > def.nextAtMs) {
+                    store.upsert(def.copy(nextAtMs = next))
+                    changed = true
+                }
+            }
+            // Count RUN_EACH replays before claiming (claim advances nextAtMs).
+            val replayCounts = store.all().associate { def ->
+                def.id to if (com.example.shiina.core.trigger.CatchUpPolicy.fromId(def.catchUpPolicyId) ==
+                    com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH
+                ) {
+                    com.example.shiina.core.trigger.catchUpRunCount(
+                        def, nowMs, com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH,
+                    )
+                } else {
+                    1
+                }
+            }
+            var primaryAccepted = 0
+            newEngine(app) { ctx, def, win ->
                 val ok = handler(ctx, def, win)
-                if (ok) dispatched++
+                if (ok) {
+                    primaryAccepted++
+                    val extra = ((replayCounts[def.id] ?: 1) - 1).coerceAtLeast(0)
+                    repeat(extra) {
+                        // Each replay is a real dispatch of the same goal;
+                        // a refused replay stops further replays.
+                        if (handler(ctx, def, win)) {
+                            primaryAccepted++
+                        }
+                    }
+                }
                 ok
             }.fire(nowMs)
+            dispatched = primaryAccepted
+            if (changed) {
+                // Persisted by PlanTriggerStore.upsert above; nothing extra.
+            }
         }
         return dispatched
     }
@@ -290,6 +338,31 @@ object LocalScheduleAdmin {
                 "No condition checker is connected, so the condition cannot be tested here.",
             )
         return checker(def)
+    }
+
+    /**
+     * IMP-183 full dry-run: validates the schedule (next fire times,
+     * zones, windows) and, when a condition exists, evaluates it — all
+     * without claiming, dispatching, or writing state.
+     */
+    suspend fun dryRunPlan(
+        context: Context,
+        id: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): com.example.shiina.core.trigger.PlanDryRun {
+        val def = get(context, id)
+            ?: return com.example.shiina.core.trigger.PlanDryRun(
+                scheduleOk = false,
+                scheduleMessage = "Plan not found.",
+                upcomingMs = emptyList(),
+                condition = com.example.shiina.core.trigger.ConditionOutcome.Error("Plan not found."),
+                wouldFireNow = false,
+            )
+        return com.example.shiina.core.trigger.dryRunPlan(
+            def = def,
+            nowMs = nowMs,
+            check = TriggerRuntime.conditionChecker,
+        )
     }
 
     fun snapshot(context: Context): TriggerSnapshot = TriggerRuntime.newStore(context).snapshot()

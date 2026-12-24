@@ -18,6 +18,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -82,6 +85,7 @@ import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.screen.uistate.ActionResult
+import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.runrecords.RunEventsStore
 import com.example.shiina.ui.ToolLabels
@@ -97,6 +101,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -1107,6 +1112,57 @@ fun InteractiveOperationScreen(
                     injecting = false
                 }
             }
+            // IMP-181 takeover keyboard helper: sends one key (or a short
+            // chord) through the same manual gate as touches. Only keys the
+            // port can act on are offered; nothing is echoed or retried.
+            fun injectKey(keyCode: Int, label: String) {
+                val m = manualNow
+                val s = sessionNow
+                if (!isManualNow || m == null || s == null) {
+                    resultLine = "Take over first \u2014 the agent has the phone, so $label was not sent."
+                    return
+                }
+                if (injectingNow) return
+                injecting = true
+                val port = previewPortAndSize().first
+                scope.launch {
+                    val r = m.userInput(s) { port.pressKey(keyCode) }
+                    resultLine = manualResultLine(r,
+                        nullLine = "Not sent: manual control was lost (the agent has the phone again). Nothing was pressed.",
+                        okLine = "$label sent.",
+                        failedLine = { result -> "$label failed: ${result.reason}" })
+                    injecting = false
+                }
+            }
+            // IMP-181 takeover swipe: one drag becomes one port.swipe
+            // through the same manual gate as taps. Velocity scales the
+            // duration (quick flicks race, slow drags linger), clamped
+            // to the ports' own bounds.
+            fun injectSwipe(fx1: Float, fy1: Float, fx2: Float, fy2: Float, velocityPx: Float) {
+                val m = manualNow
+                val s = sessionNow
+                if (!isManualNow || m == null || s == null) {
+                    resultLine = "Take over first \u2014 the agent has the phone, so that swipe was not sent."
+                    return
+                }
+                if (injectingNow) return
+                injecting = true
+                val (port, wPx, hPx) = previewPortAndSize()
+                fun px(fx: Float) = (fx.coerceIn(0f, 1f) * wPx).roundToInt().coerceIn(0, (wPx - 1).coerceAtLeast(0))
+                fun py(fy: Float) = (fy.coerceIn(0f, 1f) * hPx).roundToInt().coerceIn(0, (hPx - 1).coerceAtLeast(0))
+                val x1 = px(fx1); val y1 = py(fy1); val x2 = px(fx2); val y2 = py(fy2)
+                val distPx = hypot((fx2 - fx1) * wPx, (fy2 - fy1) * hPx)
+                val estMs = if (velocityPx > 1f) (distPx / velocityPx * 1000f).toLong() else DEFAULT_SWIPE_MS_VALUE
+                val durationMs = estMs.coerceIn(MIN_SWIPE_MS_VALUE, MAX_SWIPE_MS_VALUE)
+                scope.launch {
+                    val r = m.userInput(s) { port.swipe(x1, y1, x2, y2, durationMs) }
+                    resultLine = manualResultLine(r,
+                        nullLine = "Not sent: manual control was lost (the agent has the phone again). Nothing was swiped.",
+                        okLine = "Swipe sent.",
+                        failedLine = { result -> "Swipe failed: ${result.reason}" })
+                    injecting = false
+                }
+            }
             Box(
                 // IMP-083: portrait frames keep their aspect (was fixed 300dp
                 // + FillBounds, squashing portrait screenshots).
@@ -1120,14 +1176,67 @@ fun InteractiveOperationScreen(
                     )
                     .clip(RoundedCornerShape(16.dp)).background(c.fill)
                     .pointerInput(running.id) {
-                        detectTapGestures(
-                            onTap = { off ->
-                                injectTouch(if (size.width > 0) off.x / size.width else 0f, if (size.height > 0) off.y / size.height else 0f, longPress = false)
-                            },
-                            onLongPress = { off ->
-                                injectTouch(if (size.width > 0) off.x / size.width else 0f, if (size.height > 0) off.y / size.height else 0f, longPress = true)
-                            },
-                        )
+                        // IMP-181 takeover gestures in one gesture loop:
+                        // release inside slop = tap, a static hold past the
+                        // long-press timeout = long-press, movement past
+                        // slop = one swipe (velocity-scaled, clamped).
+                        // Static-hold long-press needs its own timer because
+                        // a motionless finger emits no events at all.
+                        val slop = viewConfiguration.touchSlop
+                        val longMs = viewConfiguration.longPressTimeoutMillis
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val startFx = if (size.width > 0) down.position.x / size.width else 0f
+                            val startFy = if (size.height > 0) down.position.y / size.height else 0f
+                            var dragged = false
+                            var longFired = false
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
+                            down.consume()
+                            val heldJob = launch {
+                                delay(longMs.toLong())
+                                if (!dragged) {
+                                    longFired = true
+                                    injectTouch(startFx, startFy, longPress = true)
+                                }
+                            }
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    val dist = hypot(
+                                        (change.position.x - down.position.x).toDouble(),
+                                        (change.position.y - down.position.y).toDouble(),
+                                    ).toFloat()
+                                    if (!dragged && dist > slop) {
+                                        dragged = true
+                                        heldJob.cancel()
+                                    }
+                                    if (!change.pressed) {
+                                        val endFx = if (size.width > 0) change.position.x / size.width else 0f
+                                        val endFy = if (size.height > 0) change.position.y / size.height else 0f
+                                        when {
+                                            dragged -> {
+                                                val v = tracker.calculateVelocity()
+                                                val vel = hypot(v.x.toDouble(), v.y.toDouble()).toFloat()
+                                                injectSwipe(startFx, startFy, endFx, endFy, vel)
+                                            }
+                                            !longFired -> injectTouch(
+                                                if (size.width > 0) change.position.x / size.width else 0f,
+                                                if (size.height > 0) change.position.y / size.height else 0f,
+                                                longPress = false,
+                                            )
+                                        }
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                heldJob.cancel()
+                            }
+                        }
                     },
             ) {
                 val bmp = touchBmp
@@ -1145,7 +1254,7 @@ fun InteractiveOperationScreen(
                 }
             }
             Text(
-                "Tap the preview to touch there; long-press for a long press. Touches only land while you hold manual control.",
+                "Tap, long-press, or swipe the preview; touches only land while you hold manual control.",
                 style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 6.dp),
             )
             Spacer(Modifier.height(16.dp))
@@ -1239,6 +1348,33 @@ fun InteractiveOperationScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            // IMP-181 takeover keyboard row: Back, Enter, and Delete go
+            // through the same manual gate as touches and typing. Back
+            // uses the port (the helper's injectKey on the virtual
+            // display, a11y global back, or browser history), Enter the
+            // soft-keyboard enter, Delete one DEL press. Each refuses
+            // with a hint while the agent holds the phone.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Back key", style = ShiinaType.BodyStrong, color = if (isManual) c.ink else c.ink3,
+                    modifier = Modifier.clickable(enabled = isManual && !injecting) {
+                        injectKey(android.view.KeyEvent.KEYCODE_BACK, "Back key")
+                    }.padding(8.dp),
+                )
+                Text(
+                    "Enter", style = ShiinaType.BodyStrong, color = if (isManual) c.ink else c.ink3,
+                    modifier = Modifier.clickable(enabled = isManual && !injecting) {
+                        injectKey(android.view.KeyEvent.KEYCODE_ENTER, "Enter")
+                    }.padding(8.dp),
+                )
+                Text(
+                    "Delete", style = ShiinaType.BodyStrong, color = if (isManual) c.ink else c.ink3,
+                    modifier = Modifier.clickable(enabled = isManual && !injecting) {
+                        injectKey(android.view.KeyEvent.KEYCODE_DEL, "Delete")
+                    }.padding(8.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = typeText, onValueChange = { typeText = it },
@@ -1311,3 +1447,10 @@ private fun manualResultLine(
     is ActionResult.Ok -> okLine
     is ActionResult.Failed -> failedLine(result)
 }
+
+// IMP-181 takeover swipe bounds: the a11y port coerces swipe durations
+// to 50..5000 ms, so clamping here keeps every port (virtual stroke,
+// browser touch, a11y gesture) dispatched once with an in-range value.
+private const val DEFAULT_SWIPE_MS_VALUE = DEFAULT_SWIPE_MS
+private const val MIN_SWIPE_MS_VALUE = 50L
+private const val MAX_SWIPE_MS_VALUE = 5_000L

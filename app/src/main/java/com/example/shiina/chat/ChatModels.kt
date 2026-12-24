@@ -4597,8 +4597,16 @@ class ChatState(
                     append("Confirm this ${st.request.action.name} action")
                     st.request.target.takeIf { it.isNotBlank() }?.let { append(" for $it") }
                     st.request.amount?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
-                    append("? Reply 1 to allow once; anything else denies.")
+                    // IMP-182: the buttons are the primary path; this typed
+                    // fallback stays so a text-only client (or a button
+                    // failure) can still approve with "1".
+                    append("? Tap a button below, or reply 1 to allow once; anything else denies.")
                 },
+                // IMP-182: mirror the in-app needs-you card exactly: the
+                // task-wide button exists only where the gate allows it
+                // (non-money); the action name alone cannot tell money
+                // apart, so never widen here beyond the state flag.
+                taskWide = st.taskWide,
             )
             is TaskState.WaitingInput -> com.example.shiina.core.run.Delivery.Ask(
                 id = "ask:${session.taskId}:$askId",

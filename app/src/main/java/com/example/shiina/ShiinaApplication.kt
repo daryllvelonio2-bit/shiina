@@ -260,6 +260,61 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             if (TriggerRuntime.idleProvider == null) {
                 TriggerRuntime.idleProvider = { !taskBusy.value }
             }
+            // IMP-183: real condition checker for plan dry-runs (and any
+            // future scheduler use). Resolves the same persisted main
+            // model the scheduled runner uses; when no provider/account
+            // model exists it returns an honest Error instead of guessing.
+            // It runs the core read-only conditionCheckGoal prompt through
+            // a single plain completion and parses the JSON verdict with
+            // ConditionOutcome.parse. It never dispatches the plan goal.
+            if (TriggerRuntime.conditionChecker == null) {
+                val checkerApp = applicationContext
+                TriggerRuntime.conditionChecker = checker@{ def ->
+                    val goal = def.conditionCheckGoal(java.time.ZoneId.systemDefault())
+                    if (goal == null) {
+                        return@checker com.example.shiina.core.trigger.ConditionOutcome.Error(
+                            "This plan has no condition to test.",
+                        )
+                    }
+                    val model = runCatching {
+                        ProviderModelFactory.resolve(checkerApp, null, null)?.chatModel
+                    }.getOrNull() ?: listOf(PROVIDER_CHATGPT, PROVIDER_XAI, PROVIDER_OPENROUTER)
+                        .firstNotNullOfOrNull { providerId ->
+                            if (AccountStore.loadByProvider(checkerApp, providerId)?.signedIn == true) {
+                                ProviderModelFactory.resolveAccount(
+                                    checkerApp, providerId, ProviderStore.loadMainModel(checkerApp),
+                                )
+                            } else {
+                                null
+                            }
+                        }?.chatModel
+                    if (model == null) {
+                        return@checker com.example.shiina.core.trigger.ConditionOutcome.Error(
+                            "No model is connected, so this condition cannot be tested yet.",
+                        )
+                    }
+                    runCatching {
+                        val reply = model.complete(
+                            "Read-only condition check. Output only the JSON verdict described in the goal.",
+                            listOf(
+                                com.example.shiina.core.model.Message(
+                                    com.example.shiina.core.model.Role.User,
+                                    listOf(com.example.shiina.core.model.Part.Text(goal)),
+                                    com.example.shiina.core.model.Author.User,
+                                ),
+                            ),
+                            emptyList(),
+                        )
+                        val text = reply.parts.filterIsInstance<com.example.shiina.core.model.Part.Text>()
+                            .joinToString("\n") { it.text }
+                        com.example.shiina.core.trigger.ConditionOutcome.parse(text)
+                    }.getOrElse { e ->
+                        com.example.shiina.core.trigger.ConditionOutcome.Error(
+                            e.message ?: e.javaClass.simpleName,
+                        )
+                    }
+                }
+            }
         }
         // Boot restore also runs from the receiver; nothing else to kick here.
         BootRestoreHandler::class.java

@@ -76,4 +76,53 @@ class PlanTimelineTest {
         val later = today + 3 * 86_400_000L
         assertTrue(planFireLabel(later, today, zone).endsWith("09:00"))
     }
+
+    @Test fun overdueCountsCalendarSlots() {
+        val mon = java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli()
+        val daily = def("daily", mon).copy(calendarTime = "09:00", calendarZone = "UTC")
+        // Thu 10:00: Mon/Tue/Wed/Thu 09:00 = 4 missed.
+        val thu = java.time.Instant.parse("2026-01-08T10:00:00Z").toEpochMilli()
+        assertEquals(4L, overdueSlotCount(daily, thu))
+        assertEquals(0L, overdueSlotCount(daily, mon - 1))
+        // One-shot counts exactly its stored slot once due.
+        assertEquals(1L, overdueSlotCount(def("one", mon), mon + 1))
+    }
+
+    @Test fun dryRunValidatesScheduleAndConditionWithoutFiring() = kotlinx.coroutines.runBlocking {
+        val zone = java.time.ZoneId.of("UTC")
+        val now = java.time.Instant.parse("2026-01-05T08:00:00Z").toEpochMilli()
+        val daily = def("d", now + 3_600_000, intervalMs = 86_400_000L)
+            .copy(conditionGoal = "always true")
+        var checks = 0
+        val met = dryRunPlan(daily, now, zone, check = {
+            checks++
+            ConditionOutcome.Checked(met = true, evidence = "ok")
+        })
+        assertTrue(met.scheduleOk)
+        assertEquals(5, met.upcomingMs.size)
+        assertTrue(met.condition is ConditionOutcome.Checked)
+        assertEquals(1, checks)
+        // Not due yet, so wouldFireNow stays false even with a met condition.
+        assertTrue(!met.wouldFireNow)
+        // Due now + condition met on a fresh (never-met) plan fires.
+        val dueNow = def("due", now).copy(conditionGoal = "always true")
+        val would = dryRunPlan(dueNow, now, zone, check = {
+            ConditionOutcome.Checked(met = true, evidence = "ok")
+        })
+        assertTrue(would.wouldFireNow)
+        // Condition error never fires.
+        val err = dryRunPlan(dueNow, now, zone, check = {
+            ConditionOutcome.Error("boom")
+        })
+        assertTrue(!err.wouldFireNow)
+        // Broken schedule fails validation and computes no fires.
+        val broken = def("b", now + 1_000).copy(intervalMs = -5L)
+        val bad = dryRunPlan(broken, now, zone, check = null)
+        assertTrue(!bad.scheduleOk)
+        assertTrue(bad.upcomingMs.isEmpty())
+        // No condition: condition slot stays null, schedule still validated.
+        val plain = dryRunPlan(daily.copy(conditionGoal = null), now, zone, check = null)
+        assertTrue(plain.scheduleOk)
+        assertTrue(plain.condition == null)
+    }
 }
