@@ -2140,9 +2140,9 @@ class ChatState(
         val idx = if (id != null) items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id } else -1
         if (idx >= 0) {
             val m = (items[idx] as ChatItem.Msg).msg
-            items[idx] = ChatItem.Msg(m.copy(text = text, toolChip = m.toolChip ?: bubble.chip))
+            items[idx] = ChatItem.Msg(m.copy(text = text, toolChip = m.toolChip ?: bubble.chip, isError = m.isError || bubble.isError))
         } else {
-            val m = ChatMsg(role = Role.Assistant, text = text, toolChip = bubble.chip, timeMs = System.currentTimeMillis())
+            val m = ChatMsg(role = Role.Assistant, text = text, toolChip = bubble.chip, timeMs = System.currentTimeMillis(), isError = bubble.isError)
             bubble.id = m.id
             items += ChatItem.Msg(m)
         }
@@ -2158,7 +2158,7 @@ class ChatState(
         if (reply.isBlank()) items.removeAt(idx)
         else {
             val m = (items[idx] as ChatItem.Msg).msg
-            items[idx] = ChatItem.Msg(m.copy(text = reply.toString(), toolChip = m.toolChip ?: bubble.chip))
+            items[idx] = ChatItem.Msg(m.copy(text = reply.toString(), toolChip = m.toolChip ?: bubble.chip, isError = m.isError || bubble.isError))
             speakReply(reply.toString())
         }
     }
@@ -2706,6 +2706,7 @@ class ChatState(
                         role = Role.Assistant,
                         text = notice,
                         timeMs = startedAt,
+                        isError = true,
                     ),
                 )
             }
@@ -2765,6 +2766,7 @@ class ChatState(
                     role = Role.Assistant,
                     text = if (failure.isBlank()) "Not finished" else "Not finished\n$failure",
                     timeMs = System.currentTimeMillis(),
+                    isError = true,
                 ),
             )
         }
@@ -2850,7 +2852,8 @@ class ChatState(
         prepare(brain, convId)
         val reply = StringBuilder()
         val tasks = mutableListOf(taskId)
-        val bubble = StreamBubble(convId, generation)
+        // IMP-051: this notice explains a failed task — stream it as an error bubble.
+        val bubble = StreamBubble(convId, generation).apply { isError = true }
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
                 withContext(meterFor(convId) ?: EmptyCoroutineContext) {
@@ -3078,6 +3081,12 @@ class ChatState(
                         audios = t.audios,
                         videos = t.videos,
                         hasScreenshot = t.photos.isNotEmpty(),
+                        // IMP-051: failed turns restore red (mirrors the live
+                        // isError flag; `stored` lookup in AssistantTurn also
+                        // covers turns persisted before this flag existed).
+                        isError = t.outcomeSystemType == "failed" || t.status == "failed" ||
+                            com.example.shiina.core.agent.DeskTurn.failure(t) != null ||
+                            t.outcome.startsWith("Add a model provider first, then Shiina can reply."),
                     ),
                 )
                 // P66/P69 restored cards, only from fields the stored turn really
@@ -3221,6 +3230,7 @@ class ChatState(
                         role = Role.Assistant,
                         text = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider.",
                         timeMs = System.currentTimeMillis(),
+                        isError = true,
                     )
                 )
             }
@@ -3271,6 +3281,7 @@ class ChatState(
                         role = Role.Assistant,
                         text = notice,
                         timeMs = System.currentTimeMillis(),
+                        isError = true,
                     )
                 )
             }
@@ -3800,7 +3811,7 @@ class ChatState(
             if (session.isLiveHere()) {
                 // finishTaskCard(Failed) already dropped the live preview, so
                 // this appends a fresh result bubble (previous behaviour).
-                val bubble = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis())
+                val bubble = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis(), isError = true)
                 items += ChatItem.Msg(bubble)
                 session.resultMsgId = bubble.id
             }

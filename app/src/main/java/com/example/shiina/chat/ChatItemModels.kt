@@ -53,6 +53,8 @@ data class ChatMsg(
      * card's origin instead (see [TaskCard.origin]).
      */
     val source: String? = null,
+    /** IMP-051: true for a failed turn's bubble (no model / model error / failed task) — red styling + Retry. */
+    val isError: Boolean = false,
 )
 
 /** One [[screen:id]] line of a user turn, with the metadata its stored-note JSON carries (P67). */

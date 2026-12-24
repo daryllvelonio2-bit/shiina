@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.model.usage.ProviderAllowance
 import com.example.shiina.core.model.usage.ProviderAllowanceClient
@@ -99,7 +100,7 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text("Conversation usage and context", style = ShiinaType.Title, color = c.ink)
             Spacer(Modifier.height(16.dp))
-            UsageRow("Messages in this chat", state.items.size.toString())
+            UsageRow("Messages in this chat", state.items.count { it is ChatItem.Msg }.toString())
             UsageRow("Main model", state.chatModel ?: com.example.shiina.settings.ProviderStore.loadMainModel(context) ?: "Default")
             UsageRow("Provider allowance", allowanceText)
             UsageRow("Model calls (this chat, real)", state.usageCalls.toString())
@@ -182,6 +183,10 @@ private fun UsageRow(label: String, value: String) {
     val c = LocalShiinaColors.current
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = ShiinaType.Body, color = c.ink2)
-        Text(value, style = ShiinaType.Body, color = c.ink)
+        Text(
+            value, style = ShiinaType.Body, color = c.ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
     }
 }

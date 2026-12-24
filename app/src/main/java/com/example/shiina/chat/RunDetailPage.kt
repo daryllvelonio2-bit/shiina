@@ -25,6 +25,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -954,6 +956,7 @@ fun ClosedPipChip(awaitingUser: Boolean, onReopen: () -> Unit, modifier: Modifie
  * ([ChatState.queueSteer], via "Send as steer") plus Stop — never a faked
  * handover. Omitted entirely when [state] has no running task.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InteractiveOperationScreen(
     state: ChatState,
@@ -1275,7 +1278,13 @@ fun InteractiveOperationScreen(
             )
             Text("Manual control: ${mcState.name}", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // IMP-050: FlowRow (not horizontalScroll) so the long takeover
+            // labels wrap to a second visible line on 360dp instead of
+            // clipping; every action stays visible without scrolling.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (manual != null && mcState == ManualControl.State.Automatic) {
                     Text(
                         "Take over (pause agent)", style = ShiinaType.BodyStrong, color = c.accent,
@@ -1354,7 +1363,7 @@ fun InteractiveOperationScreen(
             // display, a11y global back, or browser history), Enter the
             // soft-keyboard enter, Delete one DEL press. Each refuses
             // with a hint while the agent holds the phone.
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     "Back key", style = ShiinaType.BodyStrong, color = if (isManual) c.ink else c.ink3,
                     modifier = Modifier.clickable(enabled = isManual && !injecting) {
@@ -1416,7 +1425,7 @@ fun InteractiveOperationScreen(
                 Text(line, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 8.dp))
             }
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (waitingTakeover) {
                     // Agent-requested takeover: Skip resolves the parked
                     // HandBack ask as skipped (agent continues without the

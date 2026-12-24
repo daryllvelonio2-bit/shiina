@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -405,6 +407,7 @@ fun KeptPageRow(card: TaskCard, onOpen: () -> Unit = {}, modifier: Modifier = Mo
 }
 
 /** P60 Draggable DeskPill for a running task (compact; full AgentPip chrome lives in RunDetailPage). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, modifier: Modifier = Modifier, onTakeOver: () -> Unit = {}, elapsedSeconds: () -> Int = { card.elapsedSeconds }) {
     val c = LocalShiinaColors.current
@@ -413,32 +416,39 @@ fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit =
         border = BorderStroke(0.5.dp, c.glassEdge),
         modifier = modifier,
     ) {
-        Row(
+        // IMP-050: FlowRow wraps the 7 pill items onto a second line on
+        // 360dp instead of clipping Take over/Stop/See process off-screen.
+        // Callbacks/labels unchanged; only layout wraps. FlowRow (foundation
+        // 1.7.6) has no itemVerticalAlignment param, so per-item align()
+        // replaces Row's verticalAlignment (FlowRowScope extends RowScope).
+        FlowRow(
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            DeskStatusDot(card.phase)
-            Spacer(Modifier.width(8.dp))
-            Text(card.title, style = DeskTrayText, fontWeight = FontWeight.Medium, color = c.ink, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(8.dp))
+            Box(Modifier.align(Alignment.CenterVertically)) { DeskStatusDot(card.phase) }
+            Spacer(Modifier.width(8.dp).align(Alignment.CenterVertically))
+            Text(card.title, style = DeskTrayText, fontWeight = FontWeight.Medium, color = c.ink, maxLines = 1, modifier = Modifier.weight(1f, fill = false).align(Alignment.CenterVertically))
+            Spacer(Modifier.width(8.dp).align(Alignment.CenterVertically))
             Text(
                 if (card.phase == TaskPhase.NeedsYou) "Needs you" else card.phase.label,
                 style = DeskTrayText, color = if (card.phase == TaskPhase.NeedsYou) c.warn else c.ink2, maxLines = 1,
+                modifier = Modifier.align(Alignment.CenterVertically),
             )
-            Spacer(Modifier.width(8.dp))
-            Text(ChatLogic.formatClock(elapsedSeconds()), style = DeskClockText, color = c.ink3)
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(8.dp).align(Alignment.CenterVertically))
+            Text(ChatLogic.formatClock(elapsedSeconds()), style = DeskClockText, color = c.ink3, modifier = Modifier.align(Alignment.CenterVertically))
+            Spacer(Modifier.width(4.dp).align(Alignment.CenterVertically))
             Text(
                 "Take over", style = DeskTrayText, color = c.ink2,
-                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onTakeOver() }.padding(4.dp),
+                modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).clickable(role = Role.Button) { onTakeOver() }.padding(4.dp),
             )
             Text(
                 "Stop", style = DeskTrayText, fontWeight = FontWeight.Medium, color = c.ink2,
-                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onStop() }.padding(4.dp),
+                modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).clickable(role = Role.Button) { onStop() }.padding(4.dp),
             )
             Text(
                 "See process ›", style = DeskTrayText, color = c.accent,
-                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSeeProcess() }.padding(4.dp),
+                modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).clickable(role = Role.Button) { onSeeProcess() }.padding(4.dp),
             )
         }
     }

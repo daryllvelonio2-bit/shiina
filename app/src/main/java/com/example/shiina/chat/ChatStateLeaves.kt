@@ -110,6 +110,8 @@ internal class StreamBubble(
 ) {
     var id: String? = null
     var chip: String? = null
+    /** IMP-051: failure-notice bubbles stream red; carried onto every upsert/finalize copy. */
+    var isError: Boolean = false
     /** Set at finalize/remove: a late streamed delta must not recreate this bubble beside the final answer. */
     var done: Boolean = false
 }

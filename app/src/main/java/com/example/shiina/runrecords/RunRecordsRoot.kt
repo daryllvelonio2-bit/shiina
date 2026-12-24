@@ -317,11 +317,15 @@ private fun runRecordSubtitle(record: RunRecord): String {
     return "$tools$model · ${formatRunTime(record.startedAtMs)}"
 }
 
-private fun statusTone(status: String): ValueTone = when (status) {
-    RunRecordStatus.SUCCEEDED -> ValueTone.Ok
-    RunRecordStatus.FAILED -> ValueTone.Bad
-    RunRecordStatus.CANCELLED -> ValueTone.Warn
-    else -> ValueTone.Plain
+private fun statusTone(status: String): ValueTone {
+    // Statuses are stored as "failed" or "failed_<kind>" (e.g. "failed_model",
+    // see ChatLoopRunner) — match the prefix so every failure kind is Bad.
+    if (status.startsWith(RunRecordStatus.FAILED)) return ValueTone.Bad
+    return when (status) {
+        RunRecordStatus.SUCCEEDED -> ValueTone.Ok
+        RunRecordStatus.CANCELLED -> ValueTone.Warn
+        else -> ValueTone.Plain
+    }
 }
 
 private fun formatRunTime(ms: Long): String {

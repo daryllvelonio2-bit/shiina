@@ -357,6 +357,7 @@
   - **Problem:** Non-wrapping `Row`s cram 7 items (`DeskPill`), 4 long buttons (`InteractiveOperationScreen`), or 12 duration chips (`VideoGenRoot`), clipping off-screen on 360dp phones.  
   - **Improvement:** Use `FlowRow` or `horizontalScroll` / 2-row compact layouts.  
   - **Test (`IMP-050`):** Inspect `DeskPill`, Takeover, and Video Gen on a 360dp emulator. **Expected:** All buttons and chips are visible/scrollable with zero clipping. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-24 (IMP-050 retry, CI-only):** `chat/DeskCards.kt` `DeskPill` Row(7 items) -> `FlowRow` (wraps Take over/Stop/See process on 360dp); `chat/RunDetailPage.kt` `InteractiveOperationScreen` 3 button Rows (Take over/Hand back/Refresh/Tap centre, Back/Enter/Delete, Skip/Stop/Close) -> `FlowRow` (visible wrap, no horizontalScroll needed); `media/VideoGenRoot.kt` already `FlowRow` for Duration(12 chips)/Aspect/Resolution (verified, annotation only). Callbacks/labels unchanged; `FlowRow` import/@OptIn per existing uses (CapsuleChatCard/Plans). Local Gradle not run.
 
 - [ ] **IMP-051** — **Add distinct error styling + Retry to failed Chat bubbles, fix `RunRecordsRoot` failure tone, & fix `UsageSheet` count**  
   - **Where:** `chat/ChatModels.kt:2112-2142`, `runrecords/RunRecordsRoot.kt:276-281`, `chat/UsageSheet.kt:101-118`  

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
+import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.frontdesk.DeskAttribution
 import com.example.shiina.core.frontdesk.DeskInitiator
@@ -267,6 +268,16 @@ private fun AttachmentImageTile(file: java.io.File, name: String) {
 @Composable
 fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: ChatState? = null, onOpenRunDetail: (String) -> Unit = {}) {
     val c = LocalShiinaColors.current
+    // IMP-051: a failed turn reads as an error — red wash + border — with a
+    // Retry chip that re-asks via the existing regenerate path. Restored
+    // bubbles carry no flag, so resolve from the stored turn: a desk failure
+    // note, a failed outcome type/status, or the no-provider notice text.
+    val stored = if (state != null && !msg.isError) runCatching { state.storedTurnForBubble(msg) }.getOrNull() else null
+    val isError = msg.isError || stored?.let {
+        it.outcomeSystemType == "failed" || it.status == "failed" || DeskTurn.failure(it) != null ||
+            it.outcome.startsWith("Add a model provider first, then Shiina can reply.")
+    } == true
+    val canRetry = isError && state != null && !state.working
     val body: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             if (msg.toolChip != null) {
@@ -275,13 +286,26 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Surface(color = c.answer, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 360.dp)) {
+            Surface(
+                color = if (isError) c.badSoft else c.answer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.widthIn(max = 360.dp)
+                    .then(if (isError) Modifier.border(1.dp, c.bad, RoundedCornerShape(16.dp)) else Modifier),
+            ) {
                 Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
                     // P72: assistant bubbles render Markdown; P70 splits a
                     // pre-sources-era "evidence:" tail into the evidence capsule.
                     val (main, _) = splitEvidence(msg.text)
-                    MarkdownText(main)
+                    MarkdownText(main, color = if (isError) c.bad else null)
                 }
+            }
+            if (canRetry && state != null) {
+                Text(
+                    "Retry", style = ShiinaType.Caption, color = c.accent, maxLines = 1,
+                    modifier = Modifier.clip(CircleShape)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { state.regenerateMessage(msg) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
             }
             // P67 ScreenMessage only when the turn has screenshot metadata.
             if (msg.hasScreenshot) {

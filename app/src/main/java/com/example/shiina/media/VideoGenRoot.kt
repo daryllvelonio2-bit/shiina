@@ -143,7 +143,10 @@ fun VideoGenRoot(
 
             // One Options card for the three intrinsic video choices (#60):
             // chips wrap (FlowRow) so long duration ranges stay reachable on
-            // narrow phones instead of clipping off-screen.
+            // narrow phones instead of clipping off-screen. IMP-050: this
+            // FlowRow wrap already landed for Duration/Aspect/Resolution
+            // (12 duration chips at 4..15), so no Row->FlowRow change was
+            // needed here; widths only verified via grep/remains unchanged.
             GroupLabel("Options")
             GroupCard {
                 Column(

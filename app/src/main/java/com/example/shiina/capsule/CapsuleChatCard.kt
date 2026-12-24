@@ -1,5 +1,4 @@
 package com.example.shiina.capsule
-
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 import androidx.compose.foundation.background
