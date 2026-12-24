@@ -36,6 +36,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -123,12 +124,12 @@ fun TerminalRoot(
     // is TerminalTabSession below, kept composed while inactive.
     val context = LocalContext.current
     val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
-    var tabs by remember(workspace) {
+    var tabs by rememberSaveable(workspace, stateSaver = TerminalTabListSaver) {
         mutableStateOf(listOf(TerminalTab(id = 1, workspace = workspace)))
     }
-    var activeTabId by remember(workspace) { mutableIntStateOf(1) }
-    var nextTabId by remember(workspace) { mutableIntStateOf(2) }
-    var showPackages by remember(workspace) { mutableStateOf(false) }
+    var activeTabId by rememberSaveable(workspace) { mutableIntStateOf(1) }
+    var nextTabId by rememberSaveable(workspace) { mutableIntStateOf(2) }
+    var showPackages by rememberSaveable(workspace) { mutableStateOf(false) }
     val knownWorkspaces by produceState<List<String>>(listOf(workspace), workspace) {
         value = withContext(Dispatchers.IO) {
             val known = TerminalTabs.knownWorkspaces(context)
@@ -152,9 +153,13 @@ fun TerminalRoot(
 
     fun closeTab(tab: TerminalTab) {
         if (tabs.size <= 1) return
-        tabs = tabs.filterNot { it.id == tab.id }
+        val closingIndex = tabs.indexOfFirst { it.id == tab.id }
+        val remaining = tabs.filterNot { it.id == tab.id }
+        tabs = remaining
         if (activeTabId == tab.id) {
-            activeTabId = tabs.first().id
+            // Prefer the tab that slid into the closed slot, else the previous one.
+            val next = remaining.getOrNull(closingIndex) ?: remaining.lastOrNull()
+            if (next != null) activeTabId = next.id
         }
     }
 
@@ -188,7 +193,11 @@ fun TerminalRoot(
                         TerminalTabSession(
                             workspace = tab.workspace,
                             effectivePort = effectivePort,
-                            hostShell = if (tab.id == 1) shell else null,
+                            // A host-supplied shell only ever seeds the tab created
+                            // for this screen's own workspace; after a process-death
+                            // restore the first tab keeps its id, so the workspace
+                            // check is what stops a restored tab borrowing it.
+                            hostShell = if (tab.id == 1 && tab.workspace == workspace) shell else null,
                             active = isActive,
                         )
                     }

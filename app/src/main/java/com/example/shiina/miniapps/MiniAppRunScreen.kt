@@ -172,7 +172,11 @@ fun MiniAppRunRoot(
                 TextButton(onClick = {
                     deleteOpen = false
                     scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { runtime.store.delete(appId) } }
+                        // IMP-174: forget this app's per-app grants too.
+                        withContext(Dispatchers.IO) {
+                            runCatching { runtime.store.delete(appId) }
+                            runCatching { MiniAppPermissionStore.forget(context, appId) }
+                        }
                         onBack()
                     }
                 }) { Text("Delete", color = colors.bad) }
@@ -345,13 +349,20 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             factory = { ctx ->
                 WebView(ctx).apply {
                     // IMP-174: per-app grants decide here (default: deny
-                    // camera/mic/location, allow network). An allowed
-                    // geolocation prompt still consults the OS grant:
-                    // without ACCESS_FINE/COARSE_LOCATION it is denied.
-                    val grants = MiniAppPermissionStore.permissionsFor(context, appId)
+                    // camera/mic/location, allow network). Grants are read
+                    // fresh on every prompt, and a sense is only granted
+                    // when the OS permission is also held: without
+                    // ACCESS_FINE/COARSE_LOCATION, CAMERA (undeclared in
+                    // the manifest, so always denied), or RECORD_AUDIO
+                    // the prompt is denied even if the app is allowed.
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest) {
-                            val granted = grantsForResources(grants, request.resources)
+                            val fresh = MiniAppPermissionStore.permissionsFor(context, appId)
+                            val effective = fresh.copy(
+                                camera = fresh.camera && osGranted(context, android.Manifest.permission.CAMERA),
+                                microphone = fresh.microphone && osGranted(context, android.Manifest.permission.RECORD_AUDIO),
+                            )
+                            val granted = grantsForResources(effective, request.resources)
                             if (granted.isNotEmpty() &&
                                 granted.size == request.resources?.size) {
                                 request.grant(granted)
@@ -362,13 +373,17 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                         override fun onGeolocationPermissionsShowPrompt(
                             origin: String?, callback: GeolocationPermissions.Callback?,
                         ) {
-                            val osGranted = androidx.core.content.ContextCompat.checkSelfPermission(
-                                context, android.Manifest.permission.ACCESS_FINE_LOCATION,
-                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-                                androidx.core.content.ContextCompat.checkSelfPermission(
-                                    context, android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                            callback?.invoke(origin, grants.location && osGranted, false)
+                            val fresh = MiniAppPermissionStore.permissionsFor(context, appId)
+                            val allowed = fresh.location && osGrantedAll(
+                                context,
+                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                requireAll = false,
+                            )
+                            // Retain=true so the WebView keeps this origin's
+                            // answer until the app is closed or settings
+                            // change; an allow is only ever stored here.
+                            callback?.invoke(origin, allowed, allowed)
                         }
                     }
                     setOnTouchListener { _, event ->
@@ -406,6 +421,21 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
         }
         }
     }
+}
+
+/** IMP-174: true when the OS currently grants [permission] to this app. */
+internal fun osGranted(context: Context, permission: String): Boolean =
+    androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+/**
+ * IMP-174: location needs either fine or coarse ([requireAll] = false);
+ * any-of is the geolocation rule, all-of covers if that ever changes.
+ */
+internal fun osGrantedAll(context: Context, vararg permissions: String, requireAll: Boolean = true): Boolean {
+    if (permissions.isEmpty()) return true
+    val results = permissions.map { osGranted(context, it) }
+    return if (requireAll) results.all { it } else results.any { it }
 }
 
 private fun dataFile(runtime: MiniAppsRuntime, appId: String, rel: String): File {

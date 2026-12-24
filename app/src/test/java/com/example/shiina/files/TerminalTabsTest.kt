@@ -61,4 +61,34 @@ class TerminalTabsTest {
         assertEquals("short", TerminalTabs.tabLabel("short"))
         assertTrue(TerminalTabs.tabLabel("a-conversation-id-that-is-long").length <= 16)
     }
+
+    @Test
+    fun apkDelAndSearchArgvAndValidation() {
+        assertEquals(listOf("del", "curl"), TerminalTabs.apkArgsForDel("curl"))
+        assertEquals(listOf("search", "cur*"), TerminalTabs.apkArgsForSearch("cur*"))
+        assertTrue(TerminalTabs.isSafeSearchQuery("cur*"))
+        assertTrue(TerminalTabs.isSafeSearchQuery("python3"))
+        assertFalse(TerminalTabs.isSafeSearchQuery("curl; rm -rf /"))
+        assertFalse(TerminalTabs.isSafeSearchQuery("a b"))
+        assertFalse(TerminalTabs.isSafeSearchQuery(""))
+    }
+
+    @Test
+    fun searchResultsParseLikeInstalledNames() {
+        assertEquals(
+            listOf("curl-8.5.0-r0", "curl-dev-8.5.0-r0"),
+            TerminalTabs.parseSearchResults("curl-8.5.0-r0\ncurl-dev-8.5.0-r0\n"),
+        )
+    }
+
+    @Test
+    fun tabSpecsRoundTripAndRejectMalformed() {
+        assertEquals(
+            TerminalTab(2, "p:alpha"),
+            TerminalTabs.decodeTabSpec(TerminalTabs.encodeTabSpec(TerminalTab(2, "p:alpha"))),
+        )
+        assertEquals(null, TerminalTabs.decodeTabSpec("x|alpha"))
+        assertEquals(null, TerminalTabs.decodeTabSpec("2|"))
+        assertEquals(null, TerminalTabs.decodeTabSpec("no-separator"))
+    }
 }

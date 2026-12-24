@@ -245,10 +245,13 @@ object CapsuleStateHolder {
         return when (val p = running.progress) {
             is RunProgress.Replay ->
                 if (p.total > 0) ((p.step - 1).toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
-            is RunProgress.Task ->
-                if (p.done != null && p.total != null && p.total > 0)
-                    (p.done.toFloat() / p.total.toFloat()).coerceIn(0f, 1f)
+            is RunProgress.Task -> {
+                val done = p.done
+                val total = p.total
+                if (done != null && total != null && total > 0)
+                    (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                 else null
+            }
             else -> null
         }
     }

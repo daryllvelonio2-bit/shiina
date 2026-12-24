@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -170,14 +171,14 @@ fun MiniAppsRoot(
                     MiniAppGridCard(
                         name = entry.name,
                         version = entry.version,
-                        icon = remember(entry.id, entry.version) {
-                            // icon.png sits beside app.json in the version dir
-                            // (uiDir's parent); null falls back to the initial.
+                        // IMP-174: icon.png is a version-dir sibling of
+                        // app.json (the store keeps it there; uiDir is that
+                        // same version dir), so resolve it directly. Null
+                        // (missing/unreadable) falls back to the Grid icon
+                        // in the card — never a fake initial.
+                        icon = remember(entry.id, entry.version, changes, resumes) {
                             runCatching {
-                                val f = java.io.File(
-                                    MiniAppsRuntime.get(context).store.uiDir(entry.id),
-                                    "../icon.png",
-                                ).canonicalFile
+                                val f = MiniAppsRuntime.get(context).store.uiDir(entry.id).resolve("icon.png")
                                 if (f.isFile) f else null
                             }.getOrNull()
                         },
@@ -259,7 +260,12 @@ fun MiniAppsRoot(
                 TextButton(onClick = {
                     confirmDelete = null
                     scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { runtime.store.delete(id) } }
+                        // IMP-174: forget this app's per-app grants too, so a
+                        // deleted app leaves no residue in permissions.json.
+                        withContext(Dispatchers.IO) {
+                            runCatching { runtime.store.delete(id) }
+                            runCatching { MiniAppPermissionStore.forget(context, id) }
+                        }
                         message = "Deleted $name."
                     }
                 }) { Text("Delete", color = LocalShiinaColors.current.bad) }
@@ -296,7 +302,7 @@ private fun originLabel(origin: AppOrigin): String = when (origin) {
     AppOrigin.Directory -> "From directory"
 }
 
-/** IMP-174 grid card: icon.png when present, else the app's initial. */
+/** IMP-174 grid card: icon.png when present, else the shared Grid icon. */
 @Composable
 private fun MiniAppGridCard(name: String, version: Int, icon: java.io.File?, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
@@ -314,12 +320,16 @@ private fun MiniAppGridCard(name: String, version: Int, icon: java.io.File?, onC
             androidx.compose.foundation.Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "$name icon",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 72.dp).clip(RoundedCornerShape(10.dp)),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
             )
         } else {
-            Text(
-                name.trim().firstOrNull()?.uppercase() ?: "?",
-                style = ShiinaType.Title, color = c.accent,
+            // Honest fallback: the shared grid glyph, not an initial letter.
+            androidx.compose.material3.Icon(
+                ShiinaIcons.Grid,
+                contentDescription = null,
+                tint = c.accent,
+                modifier = Modifier.size(56.dp),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -383,6 +393,22 @@ private fun MiniAppTemplatesSection(onMessage: (String) -> Unit) {
 fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var perms by remember(appId) { mutableStateOf(MiniAppPermissionStore.permissionsFor(context, appId)) }
+    // OS state read once per open (the sheet is modal): a sense whose OS
+    // permission is missing stays toggleable here, but the run screen
+    // denies it until the OS grants it — stated plainly below.
+    val osMic = remember(appId) { osGranted(context, android.Manifest.permission.RECORD_AUDIO) }
+    val osLocation = remember(appId) {
+        osGrantedAll(
+            context,
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            requireAll = false,
+        )
+    }
+    // CAMERA is not declared in AndroidManifest.xml (permissions2 shows it
+    // as Not declared), so the OS can never grant it today: the toggle is
+    // kept for the stored preference, the prompt is always denied.
+    val osCamera = remember(appId) { osGranted(context, android.Manifest.permission.CAMERA) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -397,7 +423,7 @@ fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Uni
             Text("Permissions — $appName", style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Web permissions for this app only. Network is on by default; Location, Camera and Microphone are off until you allow them here. Turning one off takes effect the next time the app opens.",
+                "Web permissions for this app only. Network is on by default; Location, Camera and Microphone are off until you allow them here. Turning one off takes effect the next time the app opens. A sense also needs its OS permission (checkSelfPermission) — without it the prompt is denied even when allowed here.",
                 style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
             )
             Spacer(Modifier.height(12.dp))
@@ -420,9 +446,15 @@ fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Uni
                         Text(
                             when (permission) {
                                 MiniAppPermission.NETWORK -> "Pages may fetch and open links."
-                                MiniAppPermission.CAMERA -> "Pages may ask for the camera."
-                                MiniAppPermission.MICROPHONE -> "Pages may ask for the microphone."
-                                MiniAppPermission.LOCATION -> "Pages may use navigator.geolocation."
+                                MiniAppPermission.CAMERA ->
+                                    if (osCamera) "Pages may ask for the camera."
+                                    else "Camera is not declared in the manifest, so prompts are denied until it is."
+                                MiniAppPermission.MICROPHONE ->
+                                    if (osMic) "Pages may ask for the microphone."
+                                    else "Microphone OS permission is off; prompts are denied until it is granted."
+                                MiniAppPermission.LOCATION ->
+                                    if (osLocation) "Pages may use navigator.geolocation."
+                                    else "Location OS permission is off; prompts are denied until it is granted."
                             },
                             style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                         )
@@ -628,9 +660,6 @@ fun MiniAppAddSheet(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            // IMP-174: Templates as its own mode chip after the four roots.
-            SelectChip(text = "Templates", selected = mode == MiniAppAddMode.Templates, onClick = { mode = MiniAppAddMode.Templates })
             Spacer(Modifier.height(16.dp))
             when (mode) {
                 MiniAppAddMode.Blank -> Column {

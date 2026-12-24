@@ -3,26 +3,27 @@ package com.example.shiina.miniapps
 import android.content.Context
 import com.example.shiina.core.miniapp.AppOrigin
 import com.example.shiina.core.miniapp.MiniAppManifest
+import com.example.shiina.core.workspace.AtomicFiles
 import org.json.JSONObject
 import java.io.File
 
 /**
- * IMP-174: four starter templates (Tracker, Checklist, Notes, Budget) and a
- * per-app permission manager for mini apps.
+ * IMP-174: starter templates (Blank, Counter, Form, Tracker, Checklist,
+ * Notes, Budget) plus a per-app permission manager.
  *
  * Templates are real installed apps built through the same saver path as a
- * blank app: a manifest with one data table plus a static ui/index.html
- * that uses the page bridge (window.shiina) with plain inline scripts, so
- * no bundled component library or new dependency is needed. Pages persist
- * through bridge writeFile under data/files (the run screen owns those
- * files), so a template works with zero host wiring.
+ * blank app: a manifest (table plus run/query actions where there is data,
+ * none for Blank) and a static ui/index.html using the page bridge
+ * (window.shiina.run/query) with plain inline scripts, so no bundled
+ * component library or new dependency is needed. Data persists through the
+ * bridge actions, never through in-memory-only variables, so a template
+ * works in the probe and on screen.
  *
  * Permissions gate the WebView capabilities the run screen already denies
- * by default (IMP-123): Network (external requests), Camera/Microphone
+ * by default (IMP-123): Network (bridge http/download), Camera/Microphone
  * (PermissionRequest resources), Location (geolocation). Defaults are all
- * denied except Network, matching the old mixed-content-never posture as
- * closely as a toggle allows: a page that never asked gets nothing. The
- * store is a small JSON file beside the mini-apps root, keyed by app id.
+ * denied except Network: a page that never asked gets nothing. The store
+ * is a small JSON file beside the mini-apps root, keyed by app id.
  */
 object MiniAppTemplates {
 
@@ -35,6 +36,66 @@ object MiniAppTemplates {
     )
 
     val templates: List<Template> = listOf(
+        Template(
+            id = "blank",
+            label = "Blank",
+            description = "An empty page with heading, text, and button. Edit from chat afterwards.",
+            manifest = { name ->
+                MiniAppManifest(
+                    name = name,
+                    description = "Blank: an empty starter page.",
+                    forShiina = "A blank page named $name; build it out in chat.",
+                    ui = "ui/index.html",
+                )
+            },
+            page = { name -> blankPage(name) },
+        ),
+        Template(
+            id = "counter",
+            label = "Simple counter",
+            description = "Count up and down; the count is saved in a table.",
+            manifest = { name ->
+                MiniAppManifest(
+                    name = name,
+                    description = "Simple counter: a saved up/down counter.",
+                    forShiina = "A counter in $name that saves its value.",
+                    tables = counterTables(),
+                    actions = mapOf(
+                        "increment" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "Count up", kind = com.example.shiina.core.miniapp.ActionKind.insert,
+                            table = "counts", params = listOf("value"),
+                        ),
+                        "current_count" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "Current count", kind = com.example.shiina.core.miniapp.ActionKind.query,
+                            table = "counts", orderBy = "_id desc", limit = 1,
+                        ),
+                    ),
+                    ui = "ui/index.html",
+                )
+            },
+            page = { name -> counterPage(name) },
+        ),
+        Template(
+            id = "form",
+            label = "Form",
+            description = "A short form (name, email, note) saved to a table.",
+            manifest = { name ->
+                MiniAppManifest(
+                    name = name,
+                    description = "Form: name, email and note saved to a table.",
+                    forShiina = "A small form in $name; submissions are saved rows.",
+                    tables = formTables(),
+                    actions = mapOf(
+                        "submit_form" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "Submit the form", kind = com.example.shiina.core.miniapp.ActionKind.insert,
+                            table = "submissions", params = listOf("name", "email", "note"),
+                        ),
+                    ),
+                    ui = "ui/index.html",
+                )
+            },
+            page = { name -> formPage(name) },
+        ),
         Template(
             id = "tracker",
             label = "Tracker",
@@ -77,15 +138,15 @@ object MiniAppTemplates {
                         ),
                         "set_done" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "Tick or untick an item", kind = com.example.shiina.core.miniapp.ActionKind.update,
-                            table = "items", params = listOf("_id", "done"),
+                            table = "items", params = listOf("done"),
                         ),
                         "list_items" to com.example.shiina.core.miniapp.ActionDecl(
                             title = "List items", kind = com.example.shiina.core.miniapp.ActionKind.query,
                             table = "items",
                         ),
-                        "clear_done" to com.example.shiina.core.miniapp.ActionDecl(
-                            title = "Clear done items", kind = com.example.shiina.core.miniapp.ActionKind.delete,
-                            table = "items", params = listOf("_id"),
+                        "delete_item" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "Delete an item", kind = com.example.shiina.core.miniapp.ActionKind.delete,
+                            table = "items",
                         ),
                     ),
                     ui = "ui/index.html",
@@ -96,12 +157,23 @@ object MiniAppTemplates {
         Template(
             id = "notes",
             label = "Notes",
-            description = "Plain searchable notes, one file per note.",
+            description = "Save title + note rows to a table and reopen them.",
             manifest = { name ->
                 MiniAppManifest(
                     name = name,
-                    description = "Notes: simple text notes kept in this app.",
+                    description = "Notes: title and body rows kept in this app's table.",
                     forShiina = "Keep notes in $name.",
+                    tables = notesTables(),
+                    actions = mapOf(
+                        "add_note" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "Save a note", kind = com.example.shiina.core.miniapp.ActionKind.insert,
+                            table = "notes", params = listOf("title", "body"),
+                        ),
+                        "list_notes" to com.example.shiina.core.miniapp.ActionDecl(
+                            title = "List notes", kind = com.example.shiina.core.miniapp.ActionKind.query,
+                            table = "notes", orderBy = "_id desc",
+                        ),
+                    ),
                     ui = "ui/index.html",
                 )
             },
@@ -183,10 +255,11 @@ object MiniAppTemplates {
         }
     }
 
-    /** Manifest plus ui/index.html for a template instance named [name]. */
+    /** Manifest plus ui/index.html and icon.png for a template instance named [name]. */
     fun build(template: Template, name: String): Pair<MiniAppManifest, Map<String, ByteArray>> =
         template.manifest(name) to mapOf(
             "ui/index.html" to template.page(name).toByteArray(Charsets.UTF_8),
+            "icon.png" to iconPng(),
         )
 
     /** Install origin for template-created apps. */
@@ -194,6 +267,45 @@ object MiniAppTemplates {
 
     // Tables use the core ColType wire names (see core miniapp manifest):
     // text, number, bool, time. Kept minimal so ManifestCheck accepts them.
+    private fun counterTables() = mapOf(
+        "counts" to com.example.shiina.core.miniapp.TableDecl(
+            columns = mapOf(
+                "value" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.number, required = true,
+                ),
+            ),
+        ),
+    )
+
+    private fun formTables() = mapOf(
+        "submissions" to com.example.shiina.core.miniapp.TableDecl(
+            columns = mapOf(
+                "name" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.text, required = true,
+                ),
+                "email" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.text,
+                ),
+                "note" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.text,
+                ),
+            ),
+        ),
+    )
+
+    private fun notesTables() = mapOf(
+        "notes" to com.example.shiina.core.miniapp.TableDecl(
+            columns = mapOf(
+                "title" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.text, required = true,
+                ),
+                "body" to com.example.shiina.core.miniapp.ColumnDecl(
+                    type = com.example.shiina.core.miniapp.ColType.text,
+                ),
+            ),
+        ),
+    )
+
     private fun trackerTables() = mapOf(
         "entries" to com.example.shiina.core.miniapp.TableDecl(
             columns = mapOf(
@@ -257,6 +369,71 @@ object MiniAppTemplates {
         </body></html>
     """.trimIndent()
 
+    private fun blankPage(name: String): String = shell(
+        name,
+        """
+        <p>A short paragraph describing what this mini app will do.</p>
+        <button id="b">A button — tap will say hello</button>
+        <p id="m" class="muted"></p>
+        """.trimIndent(),
+        """
+        document.getElementById('b').addEventListener('click',function(){
+          document.getElementById('m').textContent='Hello from ' + document.querySelector('h1').textContent + '!';
+        });
+        """.trimIndent(),
+    )
+
+    private fun counterPage(name: String): String = shell(
+        name,
+        """
+        <p>The count is saved in a table, so it survives closing the app.</p>
+        <p id="n" style="font-size:32px;margin:8px 0">0</p>
+        <button id="up">+ Count up</button> <button id="down">- Count down</button> <button id="reset">Reset</button>
+        """.trimIndent(),
+        """
+        var current=0;
+        function show(v){ current=v; document.getElementById('n').textContent=current; }
+        function load(){
+          window.shiina.run("current_count", {}).then(function(r){
+            var rows=(r&&r.rows)||[]; show(rows.length?Number(rows[0].value)||0:0);
+          }).catch(function(){ show(0); });
+        }
+        function step(delta){
+          var next=current+delta;
+          window.shiina.run("increment",{value:next}).then(function(){ show(next); }).catch(function(){});
+        }
+        document.getElementById('up').addEventListener('click',function(){ step(1); });
+        document.getElementById('down').addEventListener('click',function(){ step(-1); });
+        document.getElementById('reset').addEventListener('click',function(){
+          window.shiina.run("increment",{value:0}).then(function(){ show(0); }).catch(function(){});
+        });
+        load();
+        """.trimIndent(),
+    )
+
+    private fun formPage(name: String): String = shell(
+        name,
+        """
+        <p>Fill the form and submit; each submission is saved as a row.</p>
+        <label>Name <input id="nm" type="text"></label>
+        <label>Email <input id="em" type="email"></label>
+        <label>Note <textarea id="nt" rows="4"></textarea></label>
+        <button id="submit">Submit</button>
+        <p id="m" class="muted"></p>
+        """.trimIndent(),
+        """
+        document.getElementById('submit').addEventListener('click',function(){
+          var nm=document.getElementById('nm').value.trim();
+          if(!nm){ document.getElementById('m').textContent='Name is required.'; return; }
+          var params={name:nm,email:document.getElementById('em').value.trim(),note:document.getElementById('nt').value.trim()};
+          window.shiina.run("submit_form",params).then(function(){
+            document.getElementById('m').textContent='Saved. Thank you, '+nm+'.';
+            document.getElementById('nm').value=''; document.getElementById('em').value=''; document.getElementById('nt').value='';
+          }).catch(function(e){ document.getElementById('m').textContent='Could not save: '+(e&&e.message||e); });
+        });
+        """.trimIndent(),
+    )
+
     private fun trackerPage(name: String): String = shell(
         name,
         """
@@ -300,9 +477,9 @@ object MiniAppTemplates {
     private fun checklistPage(name: String): String = shell(
         name,
         """
-        <p>Add items, tick them off, then clear the done ones.</p>
+        <p>Add items, tick them off, or delete one with its Delete button.</p>
         <div class="row"><input id="t" type="text" placeholder="New item"><button id="add">Add</button></div>
-        <p><button id="clear">Clear done</button> <span id="count" class="muted"></span></p>
+        <p><span id="count" class="muted"></span></p>
         <ul id="list"></ul>
         """.trimIndent(),
         """
@@ -313,11 +490,15 @@ object MiniAppTemplates {
             var li=document.createElement('li');
             var box=document.createElement('input'); box.type='checkbox'; box.checked=!!r.done;
             box.addEventListener('change',function(){
-              window.shiina.run("set_done",{_id:r._id,done:box.checked?1:0}).catch(function(){}).then(load);
+              window.shiina.run("set_done",{_id:r._id,done:box.checked}).catch(function(){}).then(load);
             });
             var span=document.createElement('span'); span.textContent=' '+(r.label||'');
             if(r.done) span.style.textDecoration='line-through';
-            li.appendChild(box); li.appendChild(span); ul.appendChild(li);
+            var del=document.createElement('button'); del.textContent='Delete'; del.style.marginLeft='8px';
+            del.addEventListener('click',function(){
+              window.shiina.run("delete_item",{_id:r._id}).catch(function(){}).then(load);
+            });
+            li.appendChild(box); li.appendChild(span); li.appendChild(del); ul.appendChild(li);
           });
           var left=rows.filter(function(r){return !r.done;}).length;
           document.getElementById('count').textContent=left+' left of '+rows.length;
@@ -330,10 +511,7 @@ object MiniAppTemplates {
         document.getElementById('add').addEventListener('click',function(){
           var v=document.getElementById('t').value.trim(); if(!v) return;
           document.getElementById('t').value='';
-          window.shiina.run("add_item",{label:v,done:0}).catch(function(){}).then(load);
-        });
-        document.getElementById('clear').addEventListener('click',function(){
-          window.shiina.run("clear_done",{}).catch(function(){}).then(load);
+          window.shiina.run("add_item",{label:v,done:false}).catch(function(){}).then(load);
         });
         load();
         """.trimIndent(),
@@ -342,41 +520,38 @@ object MiniAppTemplates {
     private fun notesPage(name: String): String = shell(
         name,
         """
-        <p>Write a note, save it, and reopen it from the list.</p>
+        <p>Write a note, save it as a row, and reopen it from the list.</p>
         <label>Title <input id="t" type="text"></label>
         <label>Note <textarea id="n" rows="6"></textarea></label>
         <button id="save">Save note</button> <button id="new">New note</button>
         <ul id="list"></ul>
         """.trimIndent(),
         """
-        var names=[];
-        function load(){
-          window.shiina.listFiles({path:'notes'}).then(function(r){
-            names=(r&&r.files)||(Array.isArray(r)?r:[]);
-            var ul=document.getElementById('list'); ul.innerHTML='';
-            names.forEach(function(n){
-              var li=document.createElement('li');
-              var b=document.createElement('button'); b.textContent=n;
-              b.addEventListener('click',function(){ open(n); }); li.appendChild(b); ul.appendChild(li);
+        var rows=[];
+        function render(){
+          var ul=document.getElementById('list'); ul.innerHTML='';
+          rows.forEach(function(r){
+            var li=document.createElement('li');
+            var b=document.createElement('button'); b.textContent=r.title||'Untitled';
+            b.addEventListener('click',function(){
+              document.getElementById('t').value=r.title||'';
+              document.getElementById('n').value=r.body||'';
             });
-          }).catch(function(){});
+            li.appendChild(b); ul.appendChild(li);
+          });
         }
-        function open(n){
-          window.shiina.readFile({path:'notes/'+n}).then(function(v){
-            var text=(v&&v.text)||''; var nl=text.indexOf(chr(10));
-            document.getElementById('t').value=nl>=0?text.slice(0,nl):n;
-            document.getElementById('n').value=nl>=0?text.slice(nl+1):text;
-          }).catch(function(){});
+        function load(){
+          window.shiina.run("list_notes", {}).then(function(r){
+            rows=(r&&r.rows)||r||[]; render();
+          }).catch(function(){ rows=[]; render(); });
         }
-        function chr(c){ return String.fromCharCode(c); }
         document.getElementById('new').addEventListener('click',function(){
           document.getElementById('t').value=''; document.getElementById('n').value='';
         });
         document.getElementById('save').addEventListener('click',function(){
           var title=document.getElementById('t').value.trim()||('note-'+Date.now());
-          var safe=title.replace(/[^A-Za-z0-9._-]+/g,'-');
-          var text=title+chr(10)+document.getElementById('n').value;
-          window.shiina.writeFile({path:'notes/'+safe+'.txt',text:text}).catch(function(){}).then(load);
+          var body=document.getElementById('n').value;
+          window.shiina.run("add_note",{title:title,body:body}).catch(function(){}).then(load);
         });
         load();
         """.trimIndent(),
@@ -465,6 +640,8 @@ fun grantsForResources(perms: MiniAppPermissions, resources: Array<out String>?)
  * Per-app permission store at filesDir/miniapps/permissions.json, keyed by
  * app id. Synchronous file IO: callers invoke it off the main thread or on
  * composition only when the sheet opens (the sheet loads once per open).
+ * Saves go through core [AtomicFiles] (temp file, then atomic move) so a
+ * crash mid-write cannot leave a half-written grant file.
  */
 object MiniAppPermissionStore {
 
@@ -501,6 +678,12 @@ object MiniAppPermissionStore {
         save(context, current)
     }
 
+    /** Removes one app's stored grants (called when the app is deleted). */
+    fun forget(context: Context, appId: String) {
+        val current = load(context).toMutableMap()
+        if (current.remove(appId) != null) save(context, current)
+    }
+
     fun save(context: Context, all: Map<String, MiniAppPermissions>) {
         val root = JSONObject()
         all.forEach { (id, perms) ->
@@ -515,11 +698,6 @@ object MiniAppPermissionStore {
         }
         val f = file(context)
         f.parentFile?.mkdirs()
-        val tmp = File(f.parentFile, f.name + ".tmp")
-        tmp.writeText(root.toString(), Charsets.UTF_8)
-        if (!tmp.renameTo(f)) {
-            f.writeText(root.toString(), Charsets.UTF_8)
-            tmp.delete()
-        }
+        AtomicFiles.write(f, root.toString(), durable = true, fallback = AtomicFiles.Fallback.WriteDirect)
     }
 }

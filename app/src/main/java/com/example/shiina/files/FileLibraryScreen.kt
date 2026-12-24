@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +88,13 @@ fun FileLibraryRoot(
     var notice by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var selectionOverflow by remember { mutableStateOf(false) }
+    // IMP-172: compress destination choice (folder + progress); the core
+    // walk and zip write live in [FileZip].
+    var compressBusy by remember { mutableStateOf(false) }
+    var compressProgress by remember { mutableStateOf<FileZip.ZipProgress?>(null) }
+    var compressDest by remember { mutableStateOf<File?>(null) }
+    var compressChoice by remember { mutableStateOf<List<File>?>(null) }
+    var folderChoice by remember { mutableStateOf<List<File>>(emptyList()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val launchTreeFix = scope
     val launchTree = rememberOpenDocumentTreeLauncher { uri -> browserTree = uri }
@@ -367,29 +375,43 @@ fun FileLibraryRoot(
                         else notice = "Sharing is not available on this build."
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
-                // IMP-172: compress the selection to a .zip in the first
-                // file's folder; the archive joins the list on refresh.
+                // IMP-172: compress the selection to a .zip; the destination
+                // folder is picked in a dialog (first file's folder, other
+                // parents, or downloads) and progress is reported per file.
+                if (compressBusy) {
+                    val p = compressProgress
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        LinearProgressIndicator(
+                            progress = {
+                                if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
+                            },
+                            color = c.accent,
+                            trackColor = c.fill,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (p != null) {
+                            Text(
+                                "Compressing ${p.done}/${p.total}: ${p.name}",
+                                style = ShiinaType.Caption, color = c.ink2,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
-                    if (exporting) "Compressing…" else "Compress",
+                    if (compressBusy) "Compressing…" else "Compress",
                     style = ShiinaType.Label, color = c.accent,
-                    modifier = Modifier.clickable(enabled = !exporting) {
-                        exporting = true
-                        scope.launch {
-                            val zip = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val destDir = chosen.first().file.parentFile ?: context.cacheDir
-                                    FileZip.compressToZip(chosen.map { it.file }, destDir)
-                                }.getOrNull()
-                            }
-                            exporting = false
-                            if (zip != null) {
-                                notice = "Compressed to ${zip.name}."
-                                selected.value = emptySet()
-                                selecting = false
-                                refreshTick++
-                            } else {
-                                notice = "Compress failed; nothing was written."
-                            }
+                    modifier = Modifier.clickable(enabled = !exporting && !compressBusy) {
+                        if (chosen.isEmpty()) {
+                            notice = "Select files to compress."
+                        } else {
+                            folderChoice = FileZip.destinationFolders(
+                                zip = null,
+                                selections = chosen.map { it.file },
+                                downloadsDir = SandboxWorkspaceDirs.downloadsDir(context),
+                            )
+                            compressDest = chosen.first().file.parentFile ?: context.cacheDir
+                            compressChoice = chosen.map { it.file }
                         }
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
@@ -445,6 +467,94 @@ fun FileLibraryRoot(
                 Text(
                     "Cancel", color = c.ink2,
                     modifier = Modifier.clickable { confirmDelete = false }.padding(12.dp),
+                )
+            },
+        )
+    }
+
+    // IMP-172: pick where the .zip lands, then compress with progress.
+    val pendingCompress = compressChoice
+    if (pendingCompress != null) {
+        val dest = compressDest ?: pendingCompress.firstOrNull()?.parentFile ?: context.cacheDir
+        AlertDialog(
+            onDismissRequest = { if (!compressBusy) compressChoice = null },
+            title = { Text("Compress to .zip") },
+            text = {
+                Column {
+                    Text(
+                        "Save the archive in:",
+                        style = ShiinaType.Body, color = c.ink2,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    folderChoice.forEach { dir ->
+                        val picked = dir.absolutePath == dest.absolutePath
+                        Text(
+                            FileZip.folderLabel(dir) + if (picked) "  ✓" else "",
+                            style = ShiinaType.Value,
+                            color = if (picked) c.accent else c.ink,
+                            modifier = Modifier.clickable(enabled = !compressBusy) { compressDest = dir }
+                                .padding(vertical = 8.dp),
+                        )
+                    }
+                    if (compressBusy) {
+                        val p = compressProgress
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = {
+                                if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
+                            },
+                            color = c.accent,
+                            trackColor = c.fill,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (p != null) {
+                            Text(
+                                "${p.done}/${p.total}: ${p.name}",
+                                style = ShiinaType.Caption, color = c.ink2,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Text(
+                    if (compressBusy) "Compressing…" else "Compress",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable(enabled = !compressBusy) {
+                        compressBusy = true
+                        compressProgress = null
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    FileZip.compressToZip(pendingCompress, dest) { p ->
+                                        compressProgress = p
+                                    }
+                                }
+                            }
+                            compressBusy = false
+                            compressChoice = null
+                            compressProgress = null
+                            result.fold(
+                                onSuccess = { zip ->
+                                    notice = "Compressed to ${zip.name}."
+                                    selected.value = emptySet()
+                                    selecting = false
+                                    refreshTick++
+                                },
+                                onFailure = { e ->
+                                    notice = "Compress failed: ${e.message ?: e.javaClass.simpleName}"
+                                },
+                            )
+                        }
+                    }.padding(12.dp),
+                )
+            },
+            dismissButton = {
+                Text(
+                    "Cancel", color = c.ink2,
+                    modifier = Modifier.clickable(enabled = !compressBusy) { compressChoice = null }
+                        .padding(12.dp),
                 )
             },
         )

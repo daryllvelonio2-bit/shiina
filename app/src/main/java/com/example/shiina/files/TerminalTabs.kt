@@ -19,9 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,12 @@ import kotlinx.coroutines.withContext
 
 /** One terminal tab: its own PTY session bound to [workspace]. */
 data class TerminalTab(val id: Int, val workspace: String)
+
+/** Saveable form of the open tabs: restores the tab list (not the live PTYs) after process death. */
+val TerminalTabListSaver = listSaver<TerminalTab, String>(
+    save = { tab -> listOf(TerminalTabs.encodeTabSpec(tab)) },
+    restore = { specs -> specs.firstNotNullOfOrNull { TerminalTabs.decodeTabSpec(it) } },
+)
 
 /**
  * IMP-173 pure model for multi-tab terminal sessions and the Alpine package
@@ -81,7 +88,33 @@ object TerminalTabs {
 
     fun apkArgsForAdd(pkg: String): List<String> = listOf("add", pkg.trim())
 
+    fun apkArgsForDel(pkg: String): List<String> = listOf("del", pkg.trim())
+
+    fun apkArgsForSearch(query: String): List<String> = listOf("search", query.trim())
+
     fun apkArgsForUpgrade(): List<String> = listOf("upgrade")
+
+    /** A search query the sheet may hand to apk: name glob characters only, no shell tricks. */
+    private val SAFE_SEARCH = Regex("^[A-Za-z0-9][A-Za-z0-9._+\\-*?]{0,63}$")
+
+    fun isSafeSearchQuery(query: String): Boolean = SAFE_SEARCH.matches(query.trim())
+
+    /**
+     * Package names from apk search output: first token of each non-blank
+     * line (search prints one name-version per line), de-duplicated in order.
+     */
+    fun parseSearchResults(output: String): List<String> = parseInstalled(output)
+
+    /** One tab as a saveable spec ("id|workspace") so open tabs survive process death. */
+    fun encodeTabSpec(tab: TerminalTab): String = "${tab.id}|${tab.workspace}"
+
+    /** Inverse of [encodeTabSpec]; null for a malformed spec. */
+    fun decodeTabSpec(spec: String): TerminalTab? {
+        val id = spec.substringBefore('|').toIntOrNull() ?: return null
+        val ws = spec.substringAfter('|', "")
+        if (id <= 0 || ws.isBlank()) return null
+        return TerminalTab(id, ws)
+    }
 
     /**
      * The argv the package sheet runs in the sandbox: the same direct-argv
@@ -145,8 +178,19 @@ fun TerminalPackagesSheet(
     var newPkg by remember(workspace) { mutableStateOf("") }
     var busyLabel by remember(workspace) { mutableStateOf<String?>(null) }
     var output by remember(workspace) { mutableStateOf<String?>(null) }
+    var searchQuery by remember(workspace) { mutableStateOf("") }
+    var searchResults by remember(workspace) { mutableStateOf<List<String>?>(null) }
+    var pendingRemove by remember(workspace) { mutableStateOf<String?>(null) }
+    // Actions only run against a Ready sandbox; the sheet explains the rest
+    // instead of firing apk at a not-installed rootfs and blaming apk.
+    val ready = port.status() is com.example.shiina.core.cap.sandbox.SandboxStatus.Ready
 
     fun refresh() {
+        if (!ready) {
+            installed = emptyList()
+            world = TerminalTabs.worldPackages(context)
+            return
+        }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val w = TerminalTabs.worldPackages(context)
@@ -169,6 +213,10 @@ fun TerminalPackagesSheet(
 
     fun runApk(label: String, args: List<String>, timeoutMs: Long) {
         if (busyLabel != null) return
+        if (!ready) {
+            output = "The Linux environment is not ready yet, so $label cannot run."
+            return
+        }
         busyLabel = label
         output = null
         scope.launch {
@@ -192,6 +240,39 @@ fun TerminalPackagesSheet(
         }
     }
 
+    fun runSearch() {
+        val query = searchQuery.trim()
+        if (!TerminalTabs.isSafeSearchQuery(query)) {
+            output = if (query.isEmpty()) "Enter a package name to search." else "Not a valid search: $query"
+            return
+        }
+        if (busyLabel != null) return
+        busyLabel = "apk search $query"
+        output = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    port.run(workspace, TerminalTabs.shellArgv(TerminalTabs.apkArgsForSearch(query)), null, 120_000L) {}
+                }
+            }
+            busyLabel = null
+            result.fold(
+                onSuccess = { r ->
+                    searchResults = TerminalTabs.parseSearchResults(r.output)
+                    output = if (r.exitCode == 0) {
+                        "Search finished (exit 0): ${searchResults!!.size} result(s)."
+                    } else {
+                        "Search finished (exit ${r.exitCode}).\n" + r.output.trim().takeLast(1_500)
+                    }
+                },
+                onFailure = { e ->
+                    searchResults = null
+                    output = "Search failed: ${e.message ?: e.javaClass.simpleName}"
+                },
+            )
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
@@ -205,7 +286,8 @@ fun TerminalPackagesSheet(
             Spacer(Modifier.height(4.dp))
             Text(
                 "Alpine packages in workspace ${TerminalTabs.tabLabel(workspace)}. " +
-                    "Add and upgrade run apk here; nothing is installed on the phone itself.",
+                    "Add, remove, search and upgrade run apk here; nothing is installed on the phone itself." +
+                    if (ready) "" else " The Linux environment is not ready yet, so package actions are unavailable.",
                 style = ShiinaType.Caption, color = c.ink3,
             )
             Spacer(Modifier.height(12.dp))
@@ -220,11 +302,42 @@ fun TerminalPackagesSheet(
                         chevron = false, first = true,
                     )
                     else -> list.take(60).forEachIndexed { i, name ->
-                        ListRow(
-                            title = name,
-                            subtitle = if (name in world) "Pinned in world" else "Installed",
-                            chevron = false, first = i == 0,
-                        )
+                        if (pendingRemove == name) {
+                            ListRow(
+                                title = name,
+                                subtitle = "Remove this package? Other packages may be removed too if they depend on it.",
+                                chevron = false, first = i == 0,
+                                trailing = {
+                                    TextButton(
+                                        onClick = {
+                                            pendingRemove = null
+                                            if (TerminalTabs.isSafePackageName(name)) {
+                                                runApk("apk del $name", TerminalTabs.apkArgsForDel(name), 300_000L)
+                                            } else {
+                                                output = "Not a valid package name: $name"
+                                            }
+                                        },
+                                        enabled = busyLabel == null && ready,
+                                    ) { Text("Remove") }
+                                    TextButton(
+                                        onClick = { pendingRemove = null },
+                                        enabled = busyLabel == null,
+                                    ) { Text("Keep") }
+                                },
+                            )
+                        } else {
+                            ListRow(
+                                title = name,
+                                subtitle = if (name in world) "Pinned in world" else "Installed",
+                                chevron = false, first = i == 0,
+                                trailing = {
+                                    TextButton(
+                                        onClick = { pendingRemove = name },
+                                        enabled = busyLabel == null && ready,
+                                    ) { Text("Remove") }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -259,14 +372,68 @@ fun TerminalPackagesSheet(
                             runApk("apk add $pkg", TerminalTabs.apkArgsForAdd(pkg), 300_000L)
                         }
                     },
-                    enabled = busyLabel == null && newPkg.isNotBlank(),
+                    enabled = busyLabel == null && ready && newPkg.isNotBlank(),
                 ) { Text(if (busyLabel == "apk add ${newPkg.trim()}") "Adding…" else "Add") }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Search the Alpine repositories", style = ShiinaType.Caption, color = c.ink3)
+                    androidx.compose.foundation.text.BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = ShiinaType.Body.copy(color = c.ink),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                            .background(c.fill, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
+                }
+                TextButton(
+                    onClick = { runSearch() },
+                    enabled = busyLabel == null && ready && searchQuery.isNotBlank(),
+                ) { Text(if (busyLabel == "apk search ${searchQuery.trim()}") "Searching…" else "Search") }
+            }
+            val results = searchResults
+            if (results != null) {
+                Spacer(Modifier.height(8.dp))
+                GroupLabel("Search results")
+                GroupCard {
+                    if (results.isEmpty()) {
+                        ListRow(
+                            "No matches",
+                            subtitle = "apk found nothing for \"${searchQuery.trim()}\".",
+                            chevron = false, first = true,
+                        )
+                    } else {
+                        results.take(60).forEachIndexed { i, name ->
+                            ListRow(
+                                title = name,
+                                subtitle = "Available in the Alpine repositories",
+                                chevron = false, first = i == 0,
+                                trailing = {
+                                    TextButton(
+                                        onClick = {
+                                            if (TerminalTabs.isSafePackageName(name)) {
+                                                runApk("apk add $name", TerminalTabs.apkArgsForAdd(name), 300_000L)
+                                            } else {
+                                                output = "Not a valid package name: $name"
+                                            }
+                                        },
+                                        enabled = busyLabel == null && ready,
+                                    ) { Text("Add") }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             ShiinaButton(
                 text = if (busyLabel?.startsWith("Upgrade") == true) "Upgrading…" else "Upgrade all packages",
                 onClick = { runApk("Upgrade", TerminalTabs.apkArgsForUpgrade(), 600_000L) },
-                enabled = busyLabel == null,
+                enabled = busyLabel == null && ready,
                 large = false,
             )
             if (busyLabel != null) {

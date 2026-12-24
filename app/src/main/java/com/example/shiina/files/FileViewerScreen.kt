@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +72,7 @@ import java.util.Locale
 /** There is no second activity: the viewer is this full-screen Compose overlay. */
 enum class ViewerKind { Markdown, Text, Html, Pdf, Image, Unsupported }
 
-private val TEXT_EXTS = setOf("txt", "log", "json", "csv", "xml", "yaml", "yml", "kt", "java", "py", "js", "ts", "sh", "conf", "ini", "sql")
+private val TEXT_EXTS = setOf("txt", "log", "json", "csv", "xml", "yaml", "yml", "kt", "java", "py", "js", "ts", "sh", "conf", "ini", "sql", "toml", "cfg", "kts", "mjs", "tsx", "bash", "css", "properties", "text")
 private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
 fun viewerKindFor(file: File): ViewerKind {
@@ -357,7 +358,7 @@ fun FileViewerRoot(file: File, onBack: () -> Unit) {
         // IMP-172: archives get an Inspect / Extract surface instead of the
         // unsupported-type dead end; everything else keeps its viewer.
         if (FileZip.isZipFile(file)) {
-            ZipViewer(file)
+            ZipViewer(file, context)
             return@Column
         }
         when (kind) {
@@ -427,16 +428,36 @@ private fun FindBar(
 }
 
 /**
- * IMP-172 zip surface: entry list (inspect) plus Extract here, which writes
- * beside the archive and reports the real file count and the first error.
+ * IMP-172 zip surface: entry list (inspect) plus Extract, which lets the
+ * user pick the destination folder (archive folder, a new folder named for
+ * the archive beside it, or downloads) and reports progress, the real file
+ * count, skipped unsafe entries, and the first error.
  */
 @Composable
-private fun ZipViewer(file: File) {
+private fun ZipViewer(file: File, context: Context) {
     val c = LocalShiinaColors.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var entries by remember(file.absolutePath) { mutableStateOf<List<Pair<String, Long>>?>(null) }
     var status by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var busy by remember(file.absolutePath) { mutableStateOf(false) }
+    var progress by remember(file.absolutePath) { mutableStateOf<FileZip.ZipProgress?>(null) }
+    var showExtract by remember(file.absolutePath) { mutableStateOf(false) }
+    var extractParent by remember(file.absolutePath) {
+        mutableStateOf<File?>(file.parentFile)
+    }
+    var extractChildName by remember(file.absolutePath) {
+        mutableStateOf(
+            file.name.removeSuffix(".zip").removeSuffix(".ZIP")
+                .ifBlank { "extracted" },
+        )
+    }
+    val parents = remember(file.absolutePath, context) {
+        FileZip.destinationFolders(
+            zip = file,
+            selections = emptyList(),
+            downloadsDir = SandboxWorkspaceDirs.downloadsDir(context),
+        )
+    }
     LaunchedEffect(file.absolutePath) {
         entries = withContext(Dispatchers.IO) {
             runCatching { FileZip.inspectZip(file) }.getOrDefault(emptyList())
@@ -457,23 +478,31 @@ private fun ZipViewer(file: File) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "Extract here",
+                "Extract",
                 style = ShiinaType.Label, color = c.accent,
-                modifier = Modifier.clickable(enabled = !busy) {
-                    busy = true
-                    scope.launch {
-                        val dest = file.parentFile ?: file
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { FileZip.extractZip(file, dest) }
-                        }
-                        busy = false
-                        status = result.fold(
-                            onSuccess = { n -> "Extracted $n file(s) into ${dest.name}." },
-                            onFailure = { "Extract failed: ${it.message ?: it.javaClass.simpleName}" },
-                        )
-                    }
-                }.padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.clickable(enabled = !busy) { showExtract = true }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             )
+        }
+        if (busy) {
+            val p = progress
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                LinearProgressIndicator(
+                    progress = {
+                        if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
+                    },
+                    color = c.accent,
+                    trackColor = c.fill,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (p != null) {
+                    Text(
+                        "${p.done}/${p.total}: ${p.name}",
+                        style = ShiinaType.Caption, color = c.ink2,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
         }
         if (status != null) {
             Text(
@@ -504,6 +533,118 @@ private fun ZipViewer(file: File) {
             Spacer(Modifier.height(32.dp))
         }
     }
+
+    if (showExtract) {
+        val parent = extractParent ?: file.parentFile ?: context.cacheDir
+        val named = FileZip.childFolder(parent, extractChildName)
+        val dest = named ?: File(parent, "extracted")
+        AlertDialog(
+            onDismissRequest = { if (!busy) showExtract = false },
+            title = { Text("Extract archive") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Extract into:", style = ShiinaType.Body, color = c.ink2)
+                    Spacer(Modifier.height(8.dp))
+                    parents.forEach { dir ->
+                        val picked = dir.absolutePath == parent.absolutePath
+                        Text(
+                            FileZip.folderLabel(dir) + if (picked) "  ✓" else "",
+                            style = ShiinaType.Value,
+                            color = if (picked) c.accent else c.ink,
+                            modifier = Modifier.clickable(enabled = !busy) { extractParent = dir }
+                                .padding(vertical = 8.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "New folder (blank = parent):",
+                        style = ShiinaType.Caption, color = c.ink2,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                        value = extractChildName,
+                        onValueChange = { extractChildName = it },
+                        textStyle = ShiinaType.Value.copy(color = c.ink),
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                            .background(c.fill, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
+                    if (extractChildName.isNotBlank() && named == null) {
+                        Text(
+                            "That name cannot be used inside the chosen folder.",
+                            style = ShiinaType.Caption, color = c.bad,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    if (busy) {
+                        val p = progress
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = {
+                                if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
+                            },
+                            color = c.accent,
+                            trackColor = c.fill,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (p != null) {
+                            Text(
+                                "${p.done}/${p.total}: ${p.name}",
+                                style = ShiinaType.Caption, color = c.ink2,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Text(
+                    if (busy) "Extracting…" else "Extract",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable(enabled = !busy &&
+                        (extractChildName.isBlank() || named != null)) {
+                        busy = true
+                        progress = null
+                        showExtract = false
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    FileZip.extractZipDetailed(file, dest) { p ->
+                                        progress = p
+                                    }
+                                }
+                            }
+                            busy = false
+                            progress = null
+                            status = result.fold(
+                                onSuccess = { r ->
+                                    val skipNote = if (r.skipped > 0) {
+                                        " ${r.skipped} unsafe entr${if (r.skipped == 1) "y" else "ies"} skipped."
+                                    } else {
+                                        ""
+                                    }
+                                    "Extracted ${r.files} file(s) into ${dest.name}.$skipNote"
+                                },
+                                onFailure = {
+                                    "Extract failed: ${it.message ?: it.javaClass.simpleName}"
+                                },
+                            )
+                        }
+                    }.padding(12.dp),
+                )
+            },
+            dismissButton = {
+                Text(
+                    "Cancel", color = c.ink2,
+                    modifier = Modifier.clickable(enabled = !busy) { showExtract = false }
+                        .padding(12.dp),
+                )
+            },
+        )
+    }
 }
 
 @Composable
@@ -517,13 +658,15 @@ private fun TextViewer(file: File, markdown: Boolean) {
     }
     var query by remember(file.absolutePath) { mutableStateOf("") }
     var current by remember(file.absolutePath) { mutableIntStateOf(0) }
-    // IMP-172 quick editor: draft is the file text until Edit is tapped;
-    // truncated (capped) reads are never editable, so a save can never
-    // silently drop the part of the file the viewer did not show.
+    // IMP-172 quick editor: draft is seeded from the loaded text; edits are
+    // tracked so Cancel and back can ask before discarding. Truncated
+    // (capped) reads are never editable, so a save can never silently drop
+    // the part of the file the viewer did not show.
     var editing by remember(file.absolutePath) { mutableStateOf(false) }
     var draft by remember(file.absolutePath) { mutableStateOf("") }
     var editStatus by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var saving by remember(file.absolutePath) { mutableStateOf(false) }
+    var confirmDiscard by remember(file.absolutePath) { mutableStateOf(false) }
     val editScope = androidx.compose.runtime.rememberCoroutineScope()
     val data = loaded
     if (data == null) {
@@ -533,8 +676,13 @@ private fun TextViewer(file: File, markdown: Boolean) {
     val (text, total, truncated) = data
     // IMP-172: seed the edit draft from the loaded text once per load, so the
     // editor always starts from exactly what the viewer showed.
-    LaunchedEffect(text, truncated) {
+    LaunchedEffect(text, truncated, loadTick) {
         if (!truncated && draft.isEmpty()) draft = text
+    }
+    val dirty = editing && draft != text
+    // IMP-172: back while editing with unsaved changes asks first.
+    androidx.activity.compose.BackHandler(enabled = editing && dirty && !saving) {
+        confirmDiscard = true
     }
     val matches = remember(text, query) { matchRanges(text, query) }
     LaunchedEffect(query) { current = 0 }
@@ -571,10 +719,14 @@ private fun TextViewer(file: File, markdown: Boolean) {
                     Text(
                         "Cancel",
                         style = ShiinaType.Label, color = c.ink2,
-                        modifier = Modifier.clickable {
-                            draft = text
-                            editing = false
-                            editStatus = null
+                        modifier = Modifier.clickable(enabled = !saving) {
+                            if (dirty) {
+                                confirmDiscard = true
+                            } else {
+                                draft = text
+                                editing = false
+                                editStatus = null
+                            }
                         }.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 } else {
@@ -654,6 +806,36 @@ private fun TextViewer(file: File, markdown: Boolean) {
             }
             Spacer(Modifier.height(32.dp))
         }
+        }
+        if (confirmDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmDiscard = false },
+                title = { Text("Discard changes?") },
+                text = { Text("Your edits to ${file.name} have not been saved.") },
+                confirmButton = {
+                    Text(
+                        "Discard", color = c.bad,
+                        modifier = Modifier.clickable {
+                            confirmDiscard = false
+                            draft = text
+                            editing = false
+                            editStatus = null
+                        }.padding(12.dp),
+                    )
+                },
+                dismissButton = {
+                    Text(
+                        "Keep editing", color = c.ink2,
+                        modifier = Modifier.clickable { confirmDiscard = false }.padding(12.dp),
+                    )
+                },
+            )
+        }
+        if (saving) {
+            Text(
+                "Saving…", style = ShiinaType.Caption, color = c.ink2,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
     }
 }

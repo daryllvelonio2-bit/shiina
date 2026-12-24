@@ -62,7 +62,12 @@ class MiniAppTemplatesTest {
         assertTrue(tracker.manifest("T").actions.containsKey("list_entries"))
         val check = MiniAppTemplates.templates.first { it.id == "checklist" }
         assertTrue(check.manifest("C").actions.containsKey("set_done"))
-        assertTrue(check.manifest("C").actions.containsKey("clear_done"))
+        assertTrue(check.manifest("C").actions.containsKey("delete_item"))
+        assertTrue(MiniAppTemplates.templates.any { it.id == "blank" })
+        val counter = MiniAppTemplates.templates.first { it.id == "counter" }
+        assertTrue(counter.manifest("Counter").actions.containsKey("increment"))
+        val form = MiniAppTemplates.templates.first { it.id == "form" }
+        assertTrue(form.manifest("Form").actions.containsKey("submit_form"))
         // Pages must not call actions that are not declared.
         assertFalse(tracker.page("T").contains("entries_insert"))
         assertFalse(check.page("C").contains("rowid"))

@@ -251,8 +251,10 @@
             </intent-filter>
         </receiver>
 
-        <!-- IMP-175 scheduled auto-backups: record/re-arm only; the host
-             drains due work on app start (never encrypts in a receiver). -->
+        <!-- IMP-175 scheduled auto-backups: the alarm/boot receiver drains due
+             work at the boundary (bounded retry on failure) and re-arms;
+             the host also drains on app start. No WorkManager dep exists
+             in this tree; this follows the PlanScheduler alarm pattern. -->
         <receiver
             android:name=".backup.AutoBackupReceiver"
             android:exported="false">

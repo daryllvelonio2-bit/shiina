@@ -412,6 +412,10 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
     var exportPass2 by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<File?>(null) }
     var importPass by remember { mutableStateOf("") }
+    // IMP-175: after a correct passphrase the decrypted zip waits behind the
+    // SAME RestoreOverwriteDialog as the plain path — confirming the
+    // passphrase is not, by itself, permission to overwrite live data.
+    var pendingZipImport by remember { mutableStateOf<File?>(null) }
     var schedule by remember(context) { mutableStateOf(EncryptedBackupScheduler.load(context)) }
     var schedulePass by remember { mutableStateOf("") }
 
@@ -424,6 +428,10 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
                 if (outcome.sealedIncluded.isNotEmpty()) {
                     append("\nSealed memory included (encrypted, opens only with this phone's key): ")
                     append(outcome.sealedIncluded.joinToString(", "))
+                }
+                if (outcome.portableSealedIncluded.isNotEmpty()) {
+                    append("\nCross-device sealed data included (opened here, carried re-sealed under the passphrase in this backup; a new phone re-seals it under its own key): ")
+                    append(outcome.portableSealedIncluded.joinToString(", "))
                 }
                 if (outcome.included.contains(com.example.shiina.backup.BackupZipEngine.MEDIA_KEYS_ENTRY)) {
                     append("\nWarning: media service keys are included in PLAINTEXT in this unencrypted zip — anyone with the file can read them. Use an encrypted backup to protect them.")
@@ -652,25 +660,12 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
                                 }
                                 return@launch
                             }
-                            val report = BackupZipEngine.importBackup(context, zipFile, confirmOverwrite = true)
-                            zipFile.delete()
+                            // Correct passphrase only proves possession; the
+                            // SAME overwrite-confirm dialog as the plain path
+                            // gates the actual restore (IMP-175 gap fix).
                             withContext(Dispatchers.Main) {
                                 busy = false
-                                message = buildString {
-                                    if (!report.verified) {
-                                        append("Restore refused: ${report.refusedReason ?: "verification failed"}. Nothing was changed.")
-                                    } else {
-                                        append("Restored ${report.okCount} file(s), ${report.failCount} failed.")
-                                        if (report.results.isNotEmpty()) {
-                                            append("\n")
-                                            append(report.results.joinToString("\n") { r ->
-                                                if (r.ok) "• OK ${r.path}" else "• FAIL ${r.path} — ${r.detail}"
-                                            })
-                                        }
-                                        append("\nRestart Shiina to reload restored data everywhere.")
-                                    }
-                                }
-                                if (report.verified) onRestored()
+                                pendingZipImport = zipFile
                             }
                         }
                     },
@@ -678,6 +673,56 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
             },
             dismissButton = {
                 TextButton(onClick = { pendingImport = null; importPass = ""; encFile.delete() }) { Text("Cancel") }
+            },
+        )
+    }
+
+    // Decrypted-zip confirm: same RestoreOverwriteDialog and same engine
+    // call as the plain import, plus requiresEncryptedEnvelope so the
+    // (decrypted-only) portable-sealed entries may re-seal here.
+    val zipToRestore = pendingZipImport
+    if (zipToRestore != null) {
+        RestoreOverwriteDialog(
+            title = "Restore this encrypted backup?",
+            body = "Restoring overwrites the live conversations, projects, tasks, notifications and settings " +
+                "snapshot in ${zipToRestore.name} (${humanBackupBytes(zipToRestore.length())}). " +
+                "The zip's manifest and sha256 are verified before anything changes, and sealed memory " +
+                "is re-sealed with this phone's own key. Continue?",
+            onDismiss = { pendingZipImport = null; zipToRestore.delete() },
+            onConfirm = {
+                pendingZipImport = null
+                busy = true
+                scope.launch(Dispatchers.IO) {
+                    val report = BackupZipEngine.importBackup(
+                        context, zipToRestore, confirmOverwrite = true,
+                        requiresEncryptedEnvelope = true,
+                    )
+                    zipToRestore.delete()
+                    withContext(Dispatchers.Main) {
+                        busy = false
+                        message = buildString {
+                            if (!report.verified) {
+                                append("Restore refused: ${report.refusedReason ?: "verification failed"}. Nothing was changed.")
+                            } else {
+                                append("Restored ${report.okCount} file(s), ${report.failCount} failed.")
+                                if (report.results.isNotEmpty()) {
+                                    append("\n")
+                                    append(report.results.joinToString("\n") { r ->
+                                        if (r.ok) "• OK ${r.path}" else "• FAIL ${r.path} — ${r.detail}"
+                                    })
+                                }
+                                if (report.skippedSealed.isNotEmpty()) {
+                                    append("\nSkipped (not sealed): ${report.skippedSealed.joinToString(", ")}")
+                                }
+                                if (report.skippedKeys.isNotEmpty()) {
+                                    append("\nDropped media service keys (could not be re-sealed here): ${report.skippedKeys.joinToString(", ")}")
+                                }
+                                append("\nRestart Shiina to reload restored data everywhere.")
+                            }
+                        }
+                        if (report.verified) onRestored()
+                    }
+                }
             },
         )
     }

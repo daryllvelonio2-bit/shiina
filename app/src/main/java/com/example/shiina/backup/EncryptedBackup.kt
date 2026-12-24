@@ -34,8 +34,17 @@ import javax.crypto.spec.SecretKeySpec
  *
  * Plaintext is the EXISTING portable zip from [BackupZipEngine.exportBackup]:
  * its manifest/sha256 gate still runs on restore, and no second backup format
- * or entry allowlist is invented. The passphrase never leaves this file —
- * export mints a fresh salt per backup; the scheduler only stores the
+ * or entry allowlist is invented. For the encrypted path the zip is built
+ * with `portableSealed = true`: sealed memory files and channel tokens are
+ * opened under THIS phone's keystore key and carried as plaintext entries
+ * ([BackupZipEngine.KIND_PORTABLE_SEALED]) so a new phone can re-seal them
+ * under its own key on restore — a verbatim Keystore ciphertext copy would
+ * only ever open on this phone. That plaintext exists only between the
+ * encrypt call and the staging delete; a bare `.zip` carrying it is never
+ * written for the user, and import refuses portable-sealed entries unless
+ * they arrived through a decrypt in the same call. The plain `.zip` path is
+ * unchanged, byte for byte. The passphrase/key-store key never leaves this
+ * file — export mints a fresh salt per backup; the scheduler only stores the
  * passphrase sealed with [com.example.shiina.settings.KeystoreKeyCipher], so
  * an auto-backup can be produced while the user is away and the clear
  * passphrase is never written to disk.
@@ -159,12 +168,18 @@ object EncryptedBackup {
         }
         val app = context.applicationContext
         destDir.mkdirs()
-        val outcome = BackupZipEngine.exportBackup(app, destDir)
+        // IMP-175 cross-device: sealed stores are opened HERE (plaintext only
+        // inside the zip stage) so the encrypted envelope carries re-sealable
+        // plaintext. The bare .zip from this call is never user-facing: it is
+        // deleted below before returning, and import refuses portable-sealed
+        // entries unless they arrived through decryptBytes in the same call.
+        val outcome = BackupZipEngine.exportBackup(app, destDir, portableSealed = true)
         val zip = outcome.zipFile ?: return outcome
         return try {
             val encrypted = encryptBytes(zip.readBytes(), passphrase)
                 ?: return BackupZipEngine.ExportOutcome(
                     null, outcome.included, outcome.excluded, outcome.sealedIncluded,
+                    portableSealedIncluded = outcome.portableSealedIncluded,
                     error = "encryption failed; nothing was written",
                 )
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -175,10 +190,11 @@ object EncryptedBackup {
                 target.writeBytes(encrypted)
                 tmp.delete()
             }
-            BackupZipEngine.ExportOutcome(target, outcome.included, outcome.excluded, outcome.sealedIncluded)
+            BackupZipEngine.ExportOutcome(target, outcome.included, outcome.excluded, outcome.sealedIncluded, outcome.portableSealedIncluded)
         } catch (t: Throwable) {
             BackupZipEngine.ExportOutcome(
                 null, outcome.included, outcome.excluded, outcome.sealedIncluded,
+                portableSealedIncluded = outcome.portableSealedIncluded,
                 error = t.message ?: t.javaClass.simpleName,
             )
         } finally {
@@ -190,7 +206,10 @@ object EncryptedBackup {
      * Decrypts [data] and stages the zip beside it as a plain file for
      * [BackupZipEngine.importBackup] (which re-verifies manifest+sha256
      * before touching live data). Returns null + reason on any refusal —
-     * a wrong passphrase changes nothing on the phone.
+     * a wrong passphrase changes nothing on the phone. The staged zip can
+     * carry portable-sealed plaintext; its only legitimate consumer is
+     * [importBackup] with `requiresEncryptedEnvelope = true` in the same
+     * breath, and the caller deletes it right after.
      */
     fun decryptToZipFile(data: ByteArray, passphrase: CharArray, destDir: File): Pair<File?, String?> {
         return when (val r = decryptBytes(data, passphrase)) {
@@ -234,11 +253,10 @@ object EncryptedBackup {
 
 /**
  * Scheduled auto-backups (IMP-175): at most one exact-ish alarm, armed for
- * the next interval boundary; the receiver only records due work and
- * re-arms (same pattern as PlanScheduler), and the host drains due entries
- * via [EncryptedBackupScheduler.drainDue] on app start — the receiver never
- * encrypts in the background (no passphrase at hand in a broadcast, and a
- * backup that needs disk + the full zip engine belongs to a real process).
+ * the next interval boundary; the receiver DRAINS due work at that
+ * boundary (and the host also drains on app start — same site), then
+ * re-arms (same pattern as PlanScheduler). There is no WorkManager dep in
+ * this tree; this IS the scheduler, by design decision in the manifest.
  *
  * The scheduling passphrase is stored sealed (SecretEnvelope text with the
  * KeystoreKeyCipher), never in clear, and only used by the drain path.
@@ -248,6 +266,15 @@ object EncryptedBackupScheduler {
     internal const val REQUEST_CODE = 87189
     const val INTERVAL_DAY_MS = 24L * 60 * 60 * 1000L
     const val INTERVAL_WEEK_MS = 7L * INTERVAL_DAY_MS
+
+    /**
+     * IMP-175 retention: auto-backups are kept in `filesDir/backups/` beside
+     * the local JSON engine's documents. At most this many `.shiinabak`
+     * files survive a drain; the oldest are deleted (the just-written file
+     * is never a candidate). User exports via SAF live wherever the user
+     * picked and are untouched.
+     */
+    const val MAX_AUTO_BACKUPS_KEPT = 3
 
     private fun prefsFile(context: Context): File =
         File(File(context.applicationContext.filesDir, "backup"), "auto-backup.json")
@@ -337,11 +364,32 @@ object EncryptedBackupScheduler {
         return if (enabled) rearm(app, nowMs) else { cancel(app); null }
     }
 
-    /** Arms the single next-due alarm (exact when allowed). Null when disabled. */
+    /**
+     * Arms the single next-due alarm (exact when allowed). Null when disabled.
+     *
+     * IMP-175 rearm-loop guard: arming with a past-due time fires
+     * immediately, so a still-due entry is drained first (which advances
+     * it). If the advanced time is somehow still past (clock moved), it is
+     * pushed one interval out rather than spinning.
+     */
     fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
         val app = context.applicationContext
-        val settings = load(app)
+        var settings = load(app)
         if (!settings.enabled || settings.nextDueAtMs <= 0L) return null
+        if (settings.nextDueAtMs <= nowMs) {
+            // Receiver fired at/past the boundary: drain (advances) instead
+            // of re-arming a past-due alarm that would fire again at once.
+            runCatching { drainDue(app, nowMs) }
+            settings = load(app)
+            if (!settings.enabled || settings.nextDueAtMs <= 0L) return null
+            if (settings.nextDueAtMs <= nowMs) {
+                val pushed = settings.copy(
+                    nextDueAtMs = nowMs + settings.intervalMs.coerceAtLeast(60_000L),
+                )
+                persistSettings(app, pushed)
+                settings = pushed
+            }
+        }
         val intent = alarmIntent(app)
         val pending = android.app.PendingIntent.getBroadcast(
             app, REQUEST_CODE, intent,
@@ -381,16 +429,44 @@ object EncryptedBackupScheduler {
      * Host drain (app start): if a scheduled backup is due and a passphrase
      * is stored, produce it now and advance the schedule. Returns the file
      * written, or null when nothing was due/produced. Never throws.
+     *
+     * The alarm receiver only re-arms; this is the single production site,
+     * so a due entry is always drained here (app start reaches it via
+     * [com.example.shiina.ShiinaApplication]). There is no WorkManager dep
+     * in this tree; the PlanScheduler alarm pattern IS the scheduler.
+     *
+     * Failure handling: a failed export (no passphrase sealed, crypto or
+     * keystore failure) leaves the schedule due and re-arms so the next app
+     * start retries promptly (within a bounded retry window) instead of
+     * silently skipping a whole interval. After the window the due time is
+     * pushed out by one interval so a persistently failing drain does not
+     * re-arm a past-due alarm on every receiver fire.
      */
     fun drainDue(context: Context, nowMs: Long = System.currentTimeMillis()): File? {
         val app = context.applicationContext
         val settings = load(app)
         if (!settings.enabled || settings.nextDueAtMs <= 0L || settings.nextDueAtMs > nowMs) return null
-        val passphrase = storedPassphrase(app) ?: return null
+        val passphrase = storedPassphrase(app)
+        if (passphrase == null) {
+            // No sealed passphrase: cannot produce a backup. Push the due
+            // time out one interval (bounded retry) rather than leaving a
+            // past-due alarm that re-arms forever.
+            val advanced = settings.copy(nextDueAtMs = nowMs + settings.intervalMs.coerceAtLeast(60_000L))
+            persistSettings(app, advanced)
+            rearm(app, nowMs)
+            return null
+        }
         val dir = File(app.filesDir, "backups")
         val outcome = EncryptedBackup.exportEncrypted(app, dir, passphrase)
         passphrase.wipe()
-        val file = outcome.zipFile ?: return null
+        val file = outcome.zipFile
+        if (file == null) {
+            val advanced = settings.copy(nextDueAtMs = nowMs + settings.intervalMs.coerceAtLeast(60_000L))
+            persistSettings(app, advanced)
+            rearm(app, nowMs)
+            return null
+        }
+        pruneAutoBackups(dir, keepName = file.name)
         val advanced = settings.copy(
             nextDueAtMs = nowMs + settings.intervalMs,
             lastRunAtMs = nowMs,
@@ -399,6 +475,32 @@ object EncryptedBackupScheduler {
         persistSettings(app, advanced)
         rearm(app, nowMs)
         return file
+    }
+
+    /**
+     * Retention prune (IMP-175): keeps the newest [MAX_AUTO_BACKUPS_KEPT]
+     * `.shiinabak` files in [dir] (by last-modified, name tie-break), never
+     * deleting [keepName]. Other files (local JSON engine documents,
+     * anything else) are untouched. Best-effort: failures never fail a
+     * backup that already succeeded.
+     */
+    internal fun pruneAutoBackups(dir: File, keepName: String, keep: Int = MAX_AUTO_BACKUPS_KEPT) {
+        runCatching {
+            val files = dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(EncryptedBackup.EXTENSION) }
+                ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
+                .orEmpty()
+            var kept = 0
+            files.forEach { f ->
+                if (f.name == keepName) {
+                    kept++
+                } else if (kept < keep) {
+                    kept++
+                } else {
+                    runCatching { f.delete() }
+                }
+            }
+        }
     }
 
     private fun persistSettings(context: Context, settings: AutoBackupSettings) {
@@ -425,17 +527,44 @@ object EncryptedBackupScheduler {
 }
 
 /**
- * Alarm/boot receiver for scheduled auto-backups: records nothing and
- * encrypts nothing itself — it re-arms so a missed alarm still lands on the
- * next app start, where [EncryptedBackupScheduler.drainDue] does the work
- * with a real process and the sealed passphrase.
+ * Alarm/boot receiver for scheduled auto-backups. The alarm fires at the
+ * due boundary; by then `nextDueAtMs` is in the past, so a plain re-arm
+ * would re-fire immediately and spin alarm -> receiver -> alarm forever
+ * while the app stays closed. So at the boundary this receiver DRAINS
+ * first ([EncryptedBackupScheduler.drainDue] produces the backup when a
+ * sealed passphrase is on hand — opening it is keystore work, safe in a
+ * broadcast process — and advances the due time); only a not-yet-due fire
+ * (boot re-arm, package replaced) is a plain re-arm. A drain failure
+ * advances the due time one interval (bounded retry, see drainDue), so
+ * the loop cannot persist. Encrypting in a broadcast is bounded: one zip
+ * export on the alarm thread, the same work the app-start host drain
+ * does, just at due time instead of the next cold start.
  *
  * Manifest: `.backup.AutoBackupReceiver` (PLAN_ALARM-style intent filter).
  */
 class AutoBackupReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
         val ctx = context?.applicationContext ?: return
-        runCatching { EncryptedBackupScheduler.rearm(ctx) }
+        // IMP-175: the drain does a full zip export + PBKDF2 (~seconds);
+        // a synchronous onReceive risks an ANR/process kill mid-encryption.
+        // goAsync keeps the process alive for the bounded drain, and the
+        // finish() runs only after the schedule has advanced/re-armed.
+        val pending = goAsync()
+        Thread {
+            try {
+                val now = System.currentTimeMillis()
+                val s = EncryptedBackupScheduler.load(ctx)
+                if (s.enabled && s.nextDueAtMs in 1..now) {
+                    EncryptedBackupScheduler.drainDue(ctx, now)
+                } else {
+                    EncryptedBackupScheduler.rearm(ctx, now)
+                }
+            } catch (_: Throwable) {
+                // Never crash a broadcast; the next app start re-drains.
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }
 

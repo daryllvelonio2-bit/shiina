@@ -164,6 +164,17 @@ object BackupZipEngine {
     const val KIND_SETTINGS = "settings-snapshot"
     const val KIND_MEDIA_KEYS = "media-keys"
 
+    /**
+     * IMP-175 cross-device kind: the entry carries PLAINTEXT (bytes opened
+     * under the source phone's keystore key), so the whole zip can only be
+     * trusted inside the passphrase-encrypted `.shiinabak` envelope. Import
+     * writes such an entry back only after re-sealing it with THIS install's
+     * keystore key ([swapOne]); a plain unencrypted `.zip` carrying this
+     * kind is refused at parse time (see [requiresEncryptedEnvelope]) so the
+     * plain-zip path never gains a plaintext-secret restore.
+     */
+    const val KIND_PORTABLE_SEALED = "portable-sealed"
+
     /** Zip entry prefixes this engine will ever write on restore. */
     private val ALLOWED_PREFIXES = listOf(
         "files/conversations/",
@@ -200,6 +211,8 @@ object BackupZipEngine {
         val included: List<String>,
         val excluded: List<Pair<String, String>>,
         val sealedIncluded: List<String>,
+        /** IMP-175: entries carried as [KIND_PORTABLE_SEALED] plaintext inside an encrypted envelope. */
+        val portableSealedIncluded: List<String> = emptyList(),
         val error: String? = null,
     )
 
@@ -211,12 +224,20 @@ object BackupZipEngine {
      * [ExportOutcome.zipFile] means nothing was finished — a half-written
      * zip is deleted, never left looking valid.
      */
-    fun exportBackup(context: Context, destDir: File): ExportOutcome {
+    fun exportBackup(
+        context: Context,
+        destDir: File,
+        /** IMP-175: true only from the `.shiinabak` path — sealed stores are
+         *  opened here and carried as [KIND_PORTABLE_SEALED] plaintext. */
+        portableSealed: Boolean = false,
+    ): ExportOutcome {
         val app = context.applicationContext
         val excluded = mutableListOf<Pair<String, String>>()
         val sealedIncluded = mutableListOf<String>()
+        val portableIncluded = mutableListOf<String>()
         val included = mutableListOf<String>()
         var zipFile: File? = null
+        val stagedTemps = mutableListOf<File>()
         return try {
             runCatching { MemoryRuntime.of(app).store().reloadIfNeeded() }
             destDir.mkdirs()
@@ -231,14 +252,33 @@ object BackupZipEngine {
             }
             SEALED_FILES.forEach { rel ->
                 val src = File(app.filesDir, rel)
-                when {
-                    !src.isFile -> excluded += rel to "not present on this phone"
-                    isSealedBytes(src) -> {
-                        staged["files/$rel"] = src to KIND_SEALED
-                        sealedIncluded += rel
-                    }
-                    else -> excluded += rel to "not SecretEnvelope-sealed (legacy/plain) — refused; re-save memory on this phone to seal it"
+                if (!src.isFile) {
+                    excluded += rel to "not present on this phone"
+                    return@forEach
                 }
+                if (!isSealedBytes(src)) {
+                    excluded += rel to "not SecretEnvelope-sealed (legacy/plain) — refused; re-save memory on this phone to seal it"
+                    return@forEach
+                }
+                if (!portableSealed) {
+                    staged["files/$rel"] = src to KIND_SEALED
+                    sealedIncluded += rel
+                    return@forEach
+                }
+                // IMP-175 cross-device: open under this phone's keystore key and
+                // carry plaintext. The ONLY caller is the passphrase-encrypted
+                // .shiinabak export, so the opened bytes never leave the
+                // envelope. An entry that does not open is named, never guessed.
+                val plain = openSealedFileBytes(app, rel, src.readBytes())
+                if (plain == null) {
+                    excluded += rel to "sealed entry does not open on this phone — dropped (cannot be re-encrypted for another phone)"
+                    return@forEach
+                }
+                val tmp = File(destDir, ".portable-${UUID.randomUUID().toString().take(8)}.bin")
+                tmp.writeBytes(plain)
+                stagedTemps += tmp
+                staged["files/$rel"] = tmp to KIND_PORTABLE_SEALED
+                portableIncluded += rel
             }
             // P236 §F4: project env values are plaintext until §F3 env sealing
             // lands, so the projects file is refused whole (named, never
@@ -252,7 +292,19 @@ object BackupZipEngine {
             val channels = File(app.filesDir, CHANNELS_FILE)
             when {
                 !channels.isFile -> excluded += CHANNELS_FILE to "not present on this phone"
-                isSealedOnlyChannels(channels) -> staged["files/$CHANNELS_FILE"] = channels to KIND_SEALED
+                isSealedOnlyChannels(channels) && !portableSealed -> staged["files/$CHANNELS_FILE"] = channels to KIND_SEALED
+                portableSealed -> {
+                    // IMP-175: open each tokenSealed field here, carry the same
+                    // row shape with plaintext `token` fields inside the
+                    // envelope only. A sealed value that does not open drops
+                    // that row's token (named); no plaintext-on-disk fallback.
+                    val tmp = channelsPortableTemp(app, channels, destDir, excluded)
+                    if (tmp != null) {
+                        stagedTemps += tmp
+                        staged["files/$CHANNELS_FILE"] = tmp to KIND_PORTABLE_SEALED
+                        portableIncluded += CHANNELS_FILE
+                    }
+                }
                 else -> excluded += CHANNELS_FILE to "carries a plaintext token field — refused whole (tokens must be tokenSealed)"
             }
             // Settings snapshot: temp file materialized below so sha256/size
@@ -283,6 +335,7 @@ object BackupZipEngine {
                     val sha = sha256Of(src)
                     entries += ZipBackupEntry(entry, size, sha, kind)
                     if (kind == KIND_PLAIN || kind == KIND_SETTINGS || kind == KIND_MEDIA_KEYS) included += entry
+                    if (kind == KIND_PORTABLE_SEALED) included += entry
                     zip.putNextEntry(ZipEntry(entry))
                     src.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
@@ -294,10 +347,12 @@ object BackupZipEngine {
             }
             settingsTemp.delete()
             mediaTemp.delete()
-            ExportOutcome(zipFile, included, excluded, sealedIncluded)
+            stagedTemps.forEach { it.delete() }
+            ExportOutcome(zipFile, included, excluded, sealedIncluded, portableIncluded)
         } catch (t: Throwable) {
             zipFile?.delete()
-            ExportOutcome(null, included, excluded, sealedIncluded, error = t.message ?: t.javaClass.simpleName)
+            stagedTemps.forEach { it.delete() }
+            ExportOutcome(null, included, excluded, sealedIncluded, portableIncluded, error = t.message ?: t.javaClass.simpleName)
         }
     }
 
@@ -387,7 +442,14 @@ object BackupZipEngine {
      * [confirmOverwrite] — swaps staged files into place per-file.
      * Without confirm, returns a refused report and changes nothing.
      */
-    fun importBackup(context: Context, zipFile: File, confirmOverwrite: Boolean): ZipImportReport {
+    fun importBackup(
+        context: Context,
+        zipFile: File,
+        confirmOverwrite: Boolean,
+        /** IMP-175: true only for a zip decrypted from `.shiinabak` this call.
+         *  A portable-sealed entry without it refuses the WHOLE import. */
+        requiresEncryptedEnvelope: Boolean = false,
+    ): ZipImportReport {
         if (!zipFile.isFile) return ZipImportReport(false, refusedReason = "zip not found: ${zipFile.name}")
         if (!confirmOverwrite) {
             return ZipImportReport(
@@ -399,9 +461,9 @@ object BackupZipEngine {
         val staging = File(app.cacheDir, "backup-import-${UUID.randomUUID().toString().take(8)}")
         return try {
             staging.mkdirs()
-            val parsed = parseAndStage(app, zipFile, staging)
+            val parsed = parseAndStage(app, zipFile, staging, requiresEncryptedEnvelope)
                 ?: return ZipImportReport(false, refusedReason = lastRefusal)
-            val (manifest, stagedFiles, skippedSealed) = parsed
+            val (manifest, stagedFiles, skippedSealed, stagedKinds) = parsed
 
             // IMP-126: snapshot every live file this import may overwrite
             // (plus the settings prefs document string) BEFORE the first
@@ -427,7 +489,7 @@ object BackupZipEngine {
                 val result = if (aborted) {
                     ZipRestoreFileResult(entry, false, "not applied: restore aborted and rolled back")
                 } else {
-                    val r = swapOne(app, entry, stagedFile, skippedKeys)
+                    val r = swapOne(app, entry, stagedFile, skippedKeys, stagedKinds[entry])
                     if (!r.ok) {
                         aborted = true
                         rollbackLiveFromSnapshot(app, rollback)
@@ -503,7 +565,13 @@ object BackupZipEngine {
         }
     }
 
-    private data class Parsed(val manifest: JSONObject, val staged: Map<String, File>, val skippedSealed: List<String>)
+    private data class Parsed(
+        val manifest: JSONObject,
+        val staged: Map<String, File>,
+        val skippedSealed: List<String>,
+        /** IMP-175: manifest kind per staged path (drives re-seal in swapOne). */
+        val kinds: Map<String, String> = emptyMap(),
+    )
 
     @Volatile private var lastRefusal: String = "unreadable backup zip"
 
@@ -513,10 +581,11 @@ object BackupZipEngine {
      * are untouched at this point. Sealed-kind entries that do not verify as
      * sealed bytes are skipped (reported), not fatal — they never swap.
      */
-    private fun parseAndStage(app: Context, zipFile: File, staging: File): Parsed? {
+    private fun parseAndStage(app: Context, zipFile: File, staging: File, requiresEncryptedEnvelope: Boolean = false): Parsed? {
         var manifest: JSONObject? = null
         val listed = linkedMapOf<String, ZipBackupEntry>()
         val staged = linkedMapOf<String, File>()
+        val kinds = linkedMapOf<String, String>()
         val skippedSealed = mutableListOf<String>()
         return try {
             ZipInputStream(FileInputStream(zipFile).buffered()).use { zip ->
@@ -597,6 +666,12 @@ object BackupZipEngine {
                 }
             }
             for ((path, spec) in listed) {
+                if (spec.kind == KIND_PORTABLE_SEALED && !requiresEncryptedEnvelope) {
+                    // IMP-175: portable-sealed plaintext must never restore from
+                    // a bare (possibly shared) plain .zip.
+                    lastRefusal = "refused $path — portable-sealed entries only restore from a .shiinabak decrypted in this call"
+                    return nullBox()
+                }
                 if (!isAllowedEntry(path)) {
                     lastRefusal = "refused entry path outside allowlist: $path"
                     return nullBox()
@@ -617,11 +692,16 @@ object BackupZipEngine {
                 }
                 if (spec.kind == KIND_SEALED && !isSealedBytes(f)) {
                     skippedSealed += path // never swap unsealed bytes claiming to be sealed
+                } else if (spec.kind == KIND_PORTABLE_SEALED && isSealedBytes(f)) {
+                    // Bytes already sealed (tampered/foreign payload): never
+                    // re-seal ciphertext as if it were plaintext — skip named.
+                    skippedSealed += path
                 } else {
                     staged[path] = f
+                    kinds[path] = spec.kind
                 }
             }
-            Parsed(man, staged, skippedSealed)
+            Parsed(man, staged, skippedSealed, kinds)
         } catch (t: Throwable) {
             lastRefusal = "unreadable backup zip: ${t.message ?: t.javaClass.simpleName}"
             null
@@ -638,7 +718,14 @@ object BackupZipEngine {
      * through [SettingsPrefs.save]; everything else is an atomic file copy
      * (stage bytes → temp beside target → [AtomicFiles] move).
      */
-    private fun swapOne(app: Context, entry: String, stagedFile: File, skippedKeys: MutableList<String>): ZipRestoreFileResult {
+    private fun swapOne(
+        app: Context,
+        entry: String,
+        stagedFile: File,
+        skippedKeys: MutableList<String>,
+        /** IMP-175 manifest kind for this entry; null (older parses) = verbatim. */
+        kind: String? = null,
+    ): ZipRestoreFileResult {
         return try {
             when {
                 entry == SETTINGS_ENTRY -> {
@@ -665,14 +752,189 @@ object BackupZipEngine {
                         return ZipRestoreFileResult(entry, false, "dest escapes filesDir")
                     }
                     dest.parentFile?.mkdirs()
-                    val bytes = stagedFile.readBytes()
-                    val ok = AtomicFiles.write(dest, bytes, durable = true)
+                    // IMP-175: ONLY a manifest-kind portable-sealed entry is
+                    // staged plaintext (it only exists inside the decrypted
+                    // envelope). Re-seal it with THIS install's keystore key
+                    // BEFORE any byte lands live, so the on-disk result is
+                    // SecretEnvelope-sealed, never the carried plaintext.
+                    // Verbatim sealed entries (plain zip path, older
+                    // .shiinabak) keep the pre-IMP-175 byte-for-byte swap.
+                    val stagedBytes = stagedFile.readBytes()
+                    val writeBytes = if (kind == KIND_PORTABLE_SEALED) {
+                        if (rel == CHANNELS_FILE) {
+                            channelsSealedForImport(app, stagedBytes)
+                                ?: return ZipRestoreFileResult(entry, false, "could not re-seal channels tokens with this phone's key — nothing written for this file")
+                        } else {
+                            sealFileBytesForImport(app, rel, stagedBytes)
+                                ?: return ZipRestoreFileResult(entry, false, "could not re-seal $rel with this phone's key — nothing written for this file")
+                        }
+                    } else {
+                        stagedBytes
+                    }
+                    val ok = AtomicFiles.write(dest, writeBytes, durable = true)
                     ZipRestoreFileResult(entry, ok, if (ok) "" else "atomic write failed")
                 }
             }
         } catch (t: Throwable) {
             ZipRestoreFileResult(entry, false, t.message ?: t.javaClass.simpleName)
         }
+    }
+
+    // --- IMP-175 portable-sealed helpers ------------------------------------
+    // The keystore alias for a carried sealed file lives in [PlainData.FILES].
+    // Opening/sealing always goes through SecretEnvelope with that alias's
+    // KeyCipher; a second seal of a channels row goes through the same
+    // DEFAULT alias ChannelStore itself uses. Pure string transforms below
+    // (channels rows) are unit-testable without a Context or keystore.
+
+    /** Opens one sealed live file under its registered alias. Null when unreadable. */
+    private fun openSealedFileBytes(app: Context, rel: String, sealed: ByteArray): ByteArray? {
+        val alias = PlainData.FILES[rel] ?: return null
+        val cipher = runCatching { PlainData.cipher(alias) }.getOrNull() ?: return null
+        return runCatching {
+            when (val r = SecretEnvelope.openBytesResult(cipher, sealed)) {
+                is SecretEnvelope.OpenResult.Opened -> r.value
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    /** Re-seals plaintext [plain] under the alias registered for [rel]. Null when sealing fails. */
+    private fun sealFileBytesForImport(app: Context, rel: String, plain: ByteArray): ByteArray? {
+        val alias = PlainData.FILES[rel] ?: return null
+        val cipher = runCatching { PlainData.cipher(alias) }.getOrNull() ?: return null
+        return runCatching { SecretEnvelope.sealBytes(cipher, plain) }.getOrNull()
+    }
+
+    /**
+     * Portable channels export: every `tokenSealed`/`appTokenSealed` field is
+     * opened and emitted as plaintext `token`/`appToken` under the same row
+     * shape. Returns null (and names [excluded]) when the document does not
+     * parse or carries a plaintext token already; a sealed value that will
+     * not open drops only its own field (named), rows survive.
+     */
+    private fun channelsPortableTemp(
+        app: Context,
+        channels: File,
+        destDir: File,
+        excluded: MutableList<Pair<String, String>>,
+    ): File? {
+        val doc = runCatching { JSONObject(channels.readText(Charsets.UTF_8)) }.getOrNull()
+        if (doc == null) {
+            excluded += CHANNELS_FILE to "channels document unreadable — refused whole"
+            return null
+        }
+        val arr = doc.optJSONArray("channels") ?: run {
+            excluded += CHANNELS_FILE to "channels document has no channels list — refused whole"
+            return null
+        }
+        val cipher = runCatching {
+            com.example.shiina.settings.KeystoreKeyCipher(com.example.shiina.settings.DEFAULT_KEY_ALIAS)
+        }.getOrNull() ?: run {
+            excluded += CHANNELS_FILE to "keystore cipher unavailable — refused whole"
+            return null
+        }
+        val out = portedChannelsJson(arr, cipher, dropped = excluded, pathForDrop = CHANNELS_FILE) ?: run {
+            excluded += CHANNELS_FILE to "carries a plaintext token field — refused whole (tokens must be tokenSealed)"
+            return null
+        }
+        val tmp = File(destDir, ".portable-channels-${UUID.randomUUID().toString().take(8)}.json")
+        tmp.writeText(out, Charsets.UTF_8)
+        return tmp
+    }
+
+    /** Re-seals a portable channels document for import. Null on any parse/seal failure. */
+    private fun channelsSealedForImport(app: Context, plainDoc: ByteArray): ByteArray? {
+        val text = plainDoc.toString(Charsets.UTF_8)
+        val cipher = runCatching {
+            com.example.shiina.settings.KeystoreKeyCipher(com.example.shiina.settings.DEFAULT_KEY_ALIAS)
+        }.getOrNull() ?: return null
+        val sealedText = runCatching { reSealedChannelsJson(JSONObject(text), cipher) }.getOrNull() ?: return null
+        return sealedText.toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Pure export transform (IMP-175): sealed token fields -> plaintext
+     * fields. Null when a row already carries a non-blank plaintext token
+     * (the same fail-closed gate as the plain path) or the array shape is
+     * wrong. A sealed value that will not open is dropped field-wise and
+     * named in [dropped] (never written as its sealed text).
+     */
+    internal fun portedChannelsJson(
+        arr: org.json.JSONArray,
+        cipher: com.example.shiina.settings.KeyCipher,
+        dropped: MutableList<Pair<String, String>>,
+        pathForDrop: String,
+    ): String? {
+        val outArr = org.json.JSONArray()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: return null
+            val id = row.optString("id")
+            if (row.optString("token").isNotBlank() || row.optString("appToken").isNotBlank()) return null
+            val next = org.json.JSONObject()
+            row.keys().forEach { key ->
+                if (key == "tokenSealed" || key == "appTokenSealed") {
+                    val field = if (key == "tokenSealed") "token" else "appToken"
+                    val sealed = row.optString(key)
+                    val plain = SecretEnvelope.openText(cipher, sealed)
+                    if (!sealed.isNullOrBlank() && plain == null) {
+                        dropped += "$pathForDrop#$id" to "$field sealed value does not open on this phone — dropped"
+                    }
+                    next.put(field, plain ?: "")
+                } else {
+                    val v = row.opt(key)
+                    if (v != null) next.put(key, v)
+                }
+            }
+            outArr.put(next)
+        }
+        return JSONObject().put("channels", outArr).toString()
+    }
+
+    /**
+     * Pure import transform (IMP-175): plaintext token fields -> sealed
+     * fields, fail-closed. Null when the document is malformed or ANY
+     * non-blank token cannot be sealed (the whole file refuses; the live
+     * channels file is never half-resealed or written in plaintext).
+     */
+    internal fun reSealedChannelsJson(doc: JSONObject, cipher: com.example.shiina.settings.KeyCipher): String? {
+        val arr = doc.optJSONArray("channels") ?: return null
+        val outArr = org.json.JSONArray()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: return null
+            val next = org.json.JSONObject()
+            row.keys().forEach { key ->
+                when (key) {
+                    "token", "appToken" -> {
+                        val plainField = key
+                        val sealedField = if (key == "token") "tokenSealed" else "appTokenSealed"
+                        val plain = row.optString(plainField)
+                        if (plain.isBlank()) {
+                            // keep an existing sealed field if present; else blank sealed.
+                            if (!row.optString(sealedField).isBlank()) next.put(sealedField, row.optString(sealedField))
+                            else next.put(sealedField, "")
+                        } else {
+                            val sealed = runCatching { SecretEnvelope.sealText(cipher, plain) }.getOrNull()
+                                ?: return null
+                            next.put(sealedField, sealed)
+                        }
+                    }
+                    "tokenSealed", "appTokenSealed" -> {
+                        // handled above via the plaintext branch (or kept when blank handled)
+                    }
+                    else -> {
+                        val v = row.opt(key)
+                        if (v != null) next.put(key, v)
+                    }
+                }
+            }
+            // Rows missing both spellings gain blank sealed fields, mirroring
+            // ChannelStore's written shape, so readers never see a tokenless row.
+            if (!next.has("tokenSealed")) next.put("tokenSealed", "")
+            if (!next.has("appTokenSealed")) next.put("appTokenSealed", "")
+            outArr.put(next)
+        }
+        return JSONObject().put("channels", outArr).toString()
     }
 
     // --- storage breakdown (P219 screen section) -----------------------------
