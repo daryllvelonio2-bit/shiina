@@ -533,31 +533,16 @@ fun ChatScreen(
             }
         }
     }
-    // IMP-028 (measured reserve): the bottom chrome is TWO stacked layers —
-    // the docked composer at the screen bottom and the above-composer stack
-    // (DeskPill / Pin pill / quote / edit / follow-ups) drawn on top of it —
-    // so the list's bottom contentPadding must cover their SUM, not the
-    // taller one. maxOf under-reserved whenever both were present and hid
-    // the tail behind the stack.
-    //
-    // The Pin pill's own bottom offset is derived from this reserve, which
-    // made the measurement circular: the pill lifts itself by reserve+8dp,
-    // the stack measures taller by exactly that lift, the reserve grows,
-    // and the pill lifts again — to the top of the screen. Measure the
-    // stack MINUS the pill's own offset so the reserve depends only on
-    // real chrome (composer + pill + chips) and settles in one pass.
+    // IMP-047 (single bottom-docked stack): pills/banners and DockedComposer
+    // share ONE Column anchored to BottomCenter (see below), ending with the
+    // composer, so every item stacks directly above it and grows with it —
+    // no hardcoded 112.dp offset, no per-pill lift, no overlap when the
+    // composer grows to 2-5 lines. composerReservePx is that column's
+    // measured height: the list bottom padding must cover it in full.
     // 150dp stands only until the first measure lands.
     var aboveComposerPx by remember { mutableStateOf(0) }
-    var dockedComposerPx by remember { mutableStateOf(0) }
-    var pinPillVisible by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val pinPillLiftPx = if (pinPillVisible) {
-        with(density) { (dockedComposerPx.toDp() + 8.dp).roundToPx() }
-    } else {
-        0
-    }
-    val aboveComposerContentPx = (aboveComposerPx - pinPillLiftPx).coerceAtLeast(0)
-    val composerReservePx = aboveComposerContentPx + dockedComposerPx
+    val composerReservePx = aboveComposerPx
     val listBottomPadding = if (composerReservePx > 0) {
         with(density) { (composerReservePx.toDp() + 12.dp) }
     } else {
@@ -854,9 +839,10 @@ fun ChatScreen(
         // shown only while that card is scrolled out of view — with the card
         // visible the two boxes duplicated the same run.
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .onGloballyPositioned { aboveComposerPx = it.size.height },
         ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             // IMP-188: offer the newest checkpoint of an interrupted run
             // ("Resume from step N" + a dismiss that clears the file).
             // Hidden while this conversation is working — the live task
@@ -927,42 +913,18 @@ fun ChatScreen(
                     pinCard.screenshotIds.isNotEmpty() || pinCard.sources.isNotEmpty() ||
                     pinCard.keptPage != null)
             ) {
-                // Feeds pinPillLiftPx above: the reserve measures the stack
-                // minus this pill's own lift, so record that it is showing.
-                LaunchedEffect(pinCard.id) { pinPillVisible = true }
                 PinScreenPill(
                     pinned = state.pinnedTaskId == pinCard.id,
                     onClick = {
                         if (state.pinnedTaskId == pinCard.id) state.unpinScreen() else state.pinScreen(pinCard.id)
                     },
-                    // Above the docked composer: this column is bottom-aligned
-                    // to the screen and the composer box draws after it, so a
-                    // pill at the column's bottom edge would sit underneath it.
-                    // Stack-relative: one measured composer height above the
-                    // column bottom (was a fixed 112.dp guess). The lift is
-                    // dockedComposerPx ONLY — never the full reserve the list
-                    // padding uses: the reserve already includes this pill's
-                    // own measured height (see composerReservePx above), so
-                    // lifting by the reserve counted the pill twice and fed
-                    // back into its own measurement (reserve -> lift ->
-                    // taller stack -> bigger reserve -> higher lift).
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                        .padding(bottom = with(density) { (dockedComposerPx.toDp() + 8.dp) }),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
                 )
             }
             QuoteChip(state)
             EditMessageBanner(state)
             FollowUpBar(state)
-            // The pill left the stack: the next measure must not subtract a
-            // lift that is no longer applied (would under-reserve by one pill).
-            LaunchedEffect(pinCard) {
-                if (pinCard == null) pinPillVisible = false
             }
-        }
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .onGloballyPositioned { dockedComposerPx = it.size.height },
-        ) {
             DockedComposer(
                 state = state,
                 conversationId = conversationId,

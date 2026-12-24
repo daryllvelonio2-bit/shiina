@@ -1,5 +1,7 @@
 package com.example.shiina.capsule
 
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalView
 import com.example.shiina.capsule.region.pressOrHold
+import com.example.shiina.chat.MarkdownText
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.userBubble
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -261,7 +266,7 @@ fun CapsuleChatCard(
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Image attached (${if (staged.region) "region" else "screen"}" +
+                    "Image attached (${if (staged.region) "region" else "screen"})" +
                         if (staged.width > 0 && staged.height > 0) " · ${staged.width}×${staged.height}" else "",
                     style = ShiinaType.Caption, color = c.ink2, maxLines = 1,
                     modifier = Modifier.weight(1f),
@@ -285,13 +290,19 @@ fun CapsuleChatCard(
         }
 
         // P180 size controls: only with a host-owned resize callback.
+        // IMP-048: FlowRow wraps the steppers at small scales instead of
+        // clipping them off the narrow card; the action set is unchanged.
         if (onCardScaleChange != null) {
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 CapsuleActionChip(label = "Smaller", onClick = { onCardScaleChange.invoke(cardScale - 0.15f) })
                 Text(
                     "Size ${"%.0f".format(cardScale * 100)}%",
                     style = ShiinaType.Caption, color = c.ink3, maxLines = 1,
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
                 CapsuleActionChip(label = "Larger", onClick = { onCardScaleChange.invoke(cardScale + 0.15f) })
                 CapsuleActionChip(label = "Reset size", onClick = { onCardScaleChange.invoke(1f) })
@@ -402,11 +413,18 @@ private fun CapsuleThreadLine(line: CapsuleLine) {
                 .background(if (isUser) c.userBubble else c.fill)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
         ) {
-            Text(
-                line.text,
-                style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                color = c.ink,
-            )
+            if (isUser) {
+                Text(
+                    line.text,
+                    style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    color = c.ink,
+                )
+            } else {
+                // IMP-048: assistant lines render Markdown like the main
+                // chat (chat/MarkdownText.kt, same app module); user lines
+                // stay raw above. Color follows the bubble text color.
+                MarkdownText(line.text, color = c.ink)
+            }
         }
     }
 }

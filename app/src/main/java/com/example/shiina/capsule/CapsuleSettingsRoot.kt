@@ -315,7 +315,7 @@ private fun SlotRow(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = ShiinaType.Body, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(slotId, style = ShiinaType.Caption, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(capsuleSlotDescription(slotId), style = ShiinaType.Caption, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SmallTextButton(text = "↑", enabled = canMoveUp, onClick = onMoveUp)
             Spacer(Modifier.width(4.dp))
@@ -324,6 +324,29 @@ private fun SlotRow(
             Text("Change", style = ShiinaType.Label, color = c.accent, maxLines = 1)
         }
     }
+}
+
+/**
+ * IMP-048: friendly subtitle for a stored shortcut slot id, shown under
+ * its label in settings instead of the raw id (e.g. `NEW_CHAT`).
+ * Descriptions mirror the actions wired in the capsule host
+ * (`ShiinaApp` onSlotAction / `CapsuleService` onSlotAction): fixed
+ * actions map to what tapping the tile does; a saved task names the
+ * task (its id stays the honest fallback inside [CapsuleShortcutsPrefs.labelFor]).
+ */
+private fun capsuleSlotDescription(slotId: String): String = when {
+    slotId == CapsuleShortcutsPrefs.SLOT_NEW_CHAT -> "Starts a new chat"
+    slotId == CapsuleShortcutsPrefs.SLOT_VOICE_CALL -> "Opens a voice call"
+    slotId == CapsuleShortcutsPrefs.SLOT_VOICE_NOTE -> "Opens a voice note"
+    slotId == CapsuleShortcutsPrefs.SLOT_STOP_TASK -> "Stops the running task"
+    slotId == CapsuleShortcutsPrefs.SLOT_TEACH -> "Opens Teach"
+    slotId == CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA -> "Opens Shiina"
+    slotId == CapsuleShortcutsPrefs.SLOT_ASK_SCREEN -> "Captures the screen to ask about it"
+    slotId == CapsuleShortcutsPrefs.SLOT_CLIPBOARD_ASK -> "Asks about clipboard text"
+    slotId == CapsuleShortcutsPrefs.SLOT_HIDE -> "Hides the capsule"
+    slotId.startsWith(CapsuleShortcutsPrefs.SAVED_TASK_PREFIX) ->
+        "Runs saved task: ${CapsuleShortcutsPrefs.labelFor(slotId)}"
+    else -> CapsuleShortcutsPrefs.labelFor(slotId)
 }
 
 @Composable
