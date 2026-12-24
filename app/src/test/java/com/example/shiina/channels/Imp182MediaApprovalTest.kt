@@ -1,6 +1,8 @@
 package com.example.shiina.channels
 
 import com.example.shiina.core.agent.GeneratedPhoto
+import com.example.shiina.chat.channelMediaFromTurns
+import com.example.shiina.chat.channelAssistantsFromTurns
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.run.ChannelInput

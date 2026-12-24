@@ -629,6 +629,37 @@ class ChatState(
         conversationId?.let { channelPeersByConversation[it] }
 
     /**
+     * IMP-182: asks producer for a channel-origin run of
+     * [conversationId]. Non-null only when the conversation's recorded
+     * peer is a bound channel this host has a runtime for and the
+     * channel supports confirms (Telegram/Discord/Slack): the run's
+     * AgentLoop then publishes its Input/Confirm/Takeover asks through
+     * a core [com.example.shiina.core.run.ChannelInteraction] over that
+     * channel's durable outbox, so a Confirm ask reaches the owner's
+     * messaging app with the Allow/Refuse buttons instead of only an
+     * in-app card. Group peers keep the remote=false shape (no
+     * proactive ask; typed replies still route through the gateway).
+     * Read fresh at dispatch (direct and service-claimed runners),
+     * mirroring [channelPeerFor]; null keeps LocalInteraction exactly.
+     */
+    fun channelInteractionFor(
+        conversationId: String?,
+    ): com.example.shiina.core.run.Interaction? {
+        val peer = channelPeerFor(conversationId) ?: return null
+        if (peer.group != null) return null
+        val runtime = com.example.shiina.channels.ShiinaChannels.runtimeFor(appContext, peer.channelId)
+            ?: return null
+        if (!runtime.channel.confirms) return null
+        return com.example.shiina.core.run.ChannelInteraction(
+            outbox = runtime.outbox(),
+            channel = runtime.channel,
+            peer = peer,
+            remote = true,
+            confirmText = null,
+        )
+    }
+
+    /**
      * P32 channels-owned unlock producer (core `taskUnlockAuthorization`
      * `channelUnlock` shape): a channel may unlock only for its bound
      * owner in a private (owner-DM) chat — group peers never count, even
@@ -3492,6 +3523,8 @@ class ChatState(
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
             channelPeer = channelPeerFor(session.conversationId),
+            // IMP-182: publish asks (with buttons) to the origin channel.
+            channelInteraction = channelInteractionFor(session.conversationId),
             channelUnlock = channelUnlockProducer,
             onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             // IMP-188: resume seed, claimed by the service-created runner.
@@ -3536,6 +3569,8 @@ class ChatState(
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
             channelPeer = channelPeerFor(session.conversationId),
+            // IMP-182: publish asks (with buttons) to the origin channel.
+            channelInteraction = channelInteractionFor(session.conversationId),
             channelUnlock = channelUnlockProducer,
             onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             conversationMeter = meterFor(session.conversationId),
@@ -4944,13 +4979,32 @@ class ChatState(
             tasksById.values.any { !it.finished && it.conversationId == conversationId } ||
             (conversationId == activeId && replies.any { it.isActive })
 
-    /** Everything the channel delivery reads for one conversation, open or not: stored assistant outcomes, task cards by phase, terminal task answers, and whether it is still working. */
+    /** Everything the channel delivery reads for one conversation, open or not: stored assistant outcomes, task cards by phase, terminal task answers, whether it is still working, and (IMP-182) the task result media a settled reply carries. */
     data class ChannelSnapshot(
         val assistants: List<Pair<String, String>>,
         val cards: List<Pair<String, String>>,
         val answers: Map<String, String>,
         val working: Boolean,
-    )
+        /**
+         * IMP-182: result media by delivery runKey (`msg:<id>` for a
+         * stored outcome, `task:<taskId>` for a rescue answer, the card
+         * id for a fixed-line fallback): screenshot workspace paths
+         * (`screens/...`) + generated-photo paths (`/workspace/out/...`)
+         * the settled reply should attach. Empty when that reply
+         * carried no media. Read straight off the live sessions and
+         * stored turns, so it works whether or not the conversation is
+         * open; the route filters to real files before sending.
+         */
+        val mediaByRunKey: Map<String, Pair<List<String>, List<String>>> = emptyMap(),
+    ) {
+        /** Screenshot paths for one settled reply, empty when unknown/none. */
+        fun screenshotPathsFor(runKey: String, conversationId: String): List<String> =
+            mediaByRunKey[runKey]?.first.orEmpty()
+
+        /** Generated-photo paths for one settled reply, empty when unknown/none. */
+        fun photoPathsFor(runKey: String): List<String> =
+            mediaByRunKey[runKey]?.second.orEmpty()
+    }
 
     fun channelSnapshot(conversationId: String): ChannelSnapshot {
         val sessions = tasksById.values.filter { it.conversationId == conversationId }
@@ -4962,6 +5016,41 @@ class ChatState(
             .filter { it.status == DeskTurn.REPORT_STATUS }
             .flatMap { it.deskTasks }
             .toSet()
+        // IMP-182: result media per settled reply. Stored derivation
+        // (pure, keyed exactly like the assistants) carries the
+        // turn's generated photos + their hash-id screenshot frames;
+        // live-session media then merge on top (frames captured after
+        // the store write, photos not yet persisted), so a persisted-
+        // but-live reply still attaches the late frames.
+        val mediaByRunKey = LinkedHashMap(channelMediaFromTurns(turns))
+        fun sessionMedia(session: TaskSession): Pair<List<String>, List<String>> {
+            val screenshots = session.screenshotIds.map { mediaId ->
+                com.example.shiina.channels.screenshotWorkspacePath(session.runId, mediaId)
+            }
+            val photos = session.photos.map { it.path }
+            return screenshots to photos
+        }
+        for (session in sessions) {
+            val (shots, photos) = sessionMedia(session)
+            if (shots.isEmpty() && photos.isEmpty()) continue
+            // Rescue key: the route claims `task:<taskId>` for a
+            // not-yet-persisted answer.
+            mediaByRunKey["task:${session.taskId}"] = shots to photos
+        }
+        // Stored report turns for the rescue path: the desk tasks behind
+        // an outcome name the session that produced it; carry its media
+        // under the reply's msg key too, so a persisted-but-live reply
+        // still attaches frames captured after the store write.
+        for ((index, turn) in turns.withIndex()) {
+            if (turn.outcome.isBlank() || turn.deskTasks.isEmpty()) continue
+            val key = "msg:${turn.runId?.takeIf { it.isNotBlank() } ?: "turn-$index-${turn.atMs}"}"
+            val extra = turn.deskTasks.firstNotNullOfOrNull { taskId ->
+                sessions.firstOrNull { it.taskId == taskId }?.let { sessionMedia(it) }
+            } ?: continue
+            val existing = mediaByRunKey[key]
+            mediaByRunKey[key] = (existing?.first.orEmpty() + extra.first) to
+                (existing?.second.orEmpty() + extra.second)
+        }
         return ChannelSnapshot(
             assistants = channelAssistantsFromTurns(turns),
             cards = sessions.map { session ->
@@ -4988,6 +5077,7 @@ class ChatState(
                     }
                 }.toMap(),
             working = isConversationWorking(conversationId),
+            mediaByRunKey = mediaByRunKey,
         )
     }
 

@@ -323,8 +323,13 @@ object TeachReplay {
      * [ok] means every declared variable has a value and no step is left
      * holding an unsubstituted placeholder.
      */
-    data class Report(val lines: List<String>, val missing: List<String>) {
-        val ok: Boolean get() = missing.isEmpty() && lines.none { TEACH_VAR_REGEX.containsMatchIn(it) }
+    data class Report(
+        val lines: List<String>,
+        val missing: List<String>,
+        /** Placeholders used in steps but absent from the declared list (IMP-185). */
+        val undeclared: List<String> = emptyList(),
+    ) {
+        val ok: Boolean get() = missing.isEmpty() && undeclared.isEmpty() && lines.none { TEACH_VAR_REGEX.containsMatchIn(it) }
     }
 
     /** Normalize test [values]: trimmed lowercase keys, trimmed values, blanks dropped. */
@@ -350,7 +355,13 @@ object TeachReplay {
         val inSteps = lines.flatMap { teachExtractVars(it) }
         val missing = (declared.map { it.trim().lowercase() }.distinct() + inSteps).distinct()
             .filter { clean[it].isNullOrEmpty() }
-        return Report(lines, missing)
+        // IMP-185: placeholders still present in the PRE-substitution step
+        // texts but absent from [declared] fail the dry-run even when a
+        // value was supplied — replay only prompts declared variables.
+        val declaredClean = declared.map { it.trim().lowercase() }.toSet()
+        val undeclared = route.steps.flatMap { teachExtractVars(it.text) }.distinct()
+            .filter { it !in declaredClean }
+        return Report(lines, missing, undeclared)
     }
 
     /** Variable names in first-use order across the session steps, lowercased like [variablesIn]. */

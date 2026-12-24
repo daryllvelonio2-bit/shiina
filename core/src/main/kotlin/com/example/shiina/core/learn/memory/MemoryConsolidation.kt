@@ -603,9 +603,10 @@ object MemoryConsolidation {
         val na = normalizedValue(a)
         val nb = normalizedValue(b)
         if (na == nb) return true
-        val shorter = if (na.length <= nb.length) na else nb
-        val longer = if (na.length <= nb.length) nb else na
-        if (shorter.length >= 3 && shorter in longer) return true
+        // Containment alone ("...echo" vs "...delta") is a weaker pair:
+        // it surfaces for confirm but never auto-merges — only pairs at
+        // AUTO_CONSOLIDATE_SIMILARITY similarity (stricter than the 0.8
+        // surfacing bar) merge without asking.
         return valueSimilarity(a, b) >= AUTO_CONSOLIDATE_SIMILARITY
     }
 

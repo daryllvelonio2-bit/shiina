@@ -145,3 +145,31 @@ internal fun channelAssistantsFromTurns(turns: List<Turn>): List<Pair<String, St
         val id = turn.runId?.takeIf { it.isNotBlank() } ?: "turn-$index-${turn.atMs}"
         id to text
     }
+
+/**
+ * IMP-182: task result media by delivery runKey, derived from the
+ * stored turns alone (so an unopened conversation works exactly like
+ * the open one): the stored outcome key (`msg:<id>`, the same id
+ * [channelAssistantsFromTurns] keys by) maps to its generated-photo
+ * paths (`/workspace/out/...`) and its screenshot frame paths
+ * (`screens/...`, the restored-card hash id of each photo path — the
+ * same id [com.example.shiina.chat.ChatModels] renders stored turns
+ * with). Live-session media (frames captured after the store write,
+ * photos not yet persisted) merge in the snapshot builder on top of
+ * this. Pure, so the selection is unit-testable.
+ */
+internal fun channelMediaFromTurns(
+    turns: List<Turn>,
+): Map<String, Pair<List<String>, List<String>>> {
+    val media = LinkedHashMap<String, Pair<List<String>, List<String>>>()
+    for ((index, turn) in turns.withIndex()) {
+        if (turn.outcome.isBlank()) continue
+        val key = "msg:${turn.runId?.takeIf { it.isNotBlank() } ?: "turn-$index-${turn.atMs}"}"
+        val shots = turn.photos.map { photo ->
+            com.example.shiina.channels.screenshotWorkspacePath(null, photo.path.hashCode())
+        }
+        val photos = turn.photos.map { it.path }
+        media[key] = shots to photos
+    }
+    return media
+}
