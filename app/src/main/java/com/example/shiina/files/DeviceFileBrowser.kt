@@ -42,10 +42,12 @@ import com.example.shiina.chat.ConversationStore
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.core.cap.sandbox.ShareRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** One real file the library can show. Size/date are always read from disk. */
 data class LibraryFile(
@@ -73,6 +75,67 @@ data class LibraryFilter(
     val source: LibrarySource? = null,
     val kind: ViewerKind? = null,
 )
+
+/** IMP-088: library list order. [applySort] keeps the scan order (newest
+ * first) as the default; ties break on lowercased name so equal keys never
+ * shuffle between recompositions. */
+enum class LibrarySort(val label: String) {
+    NewestFirst("Newest first"),
+    OldestFirst("Oldest first"),
+    NameAZ("Name A–Z"),
+    NameZA("Name Z–A"),
+    SizeLargest("Size largest"),
+    SizeSmallest("Size smallest"),
+}
+
+/** IMP-088: pure order for the library list; the source scan/filters are untouched. */
+fun applySort(files: List<LibraryFile>, sort: LibrarySort): List<LibraryFile> = when (sort) {
+    LibrarySort.NewestFirst -> files.sortedWith(compareByDescending<LibraryFile> { it.modifiedMs }.thenBy { it.name.lowercase() })
+    LibrarySort.OldestFirst -> files.sortedWith(compareBy<LibraryFile> { it.modifiedMs }.thenBy { it.name.lowercase() })
+    LibrarySort.NameAZ -> files.sortedWith(compareBy<LibraryFile> { it.name.lowercase() }.thenByDescending { it.modifiedMs })
+    LibrarySort.NameZA -> files.sortedWith(compareByDescending<LibraryFile> { it.name.lowercase() }.thenByDescending { it.modifiedMs })
+    LibrarySort.SizeLargest -> files.sortedWith(compareByDescending<LibraryFile> { it.sizeBytes }.thenBy { it.name.lowercase() })
+    LibrarySort.SizeSmallest -> files.sortedWith(compareBy<LibraryFile> { it.sizeBytes }.thenBy { it.name.lowercase() })
+}
+
+/** IMP-088: honest refusal reasons for a library rename, checked before any disk write. */
+enum class LibraryRenameError(val message: String) {
+    Blank("Type a new name first."),
+    InvalidName("That name cannot be used. Use a plain file name without / or \\ and control characters."),
+    SameName("That is already the file's name."),
+    TargetExists("A file with that name already exists in this folder."),
+    SourceMissing("That file is no longer there."),
+}
+
+/** IMP-088: the trimmed name about to be used, or the reason it cannot be. */
+fun libraryRenameName(current: String, requested: String): Pair<String?, LibraryRenameError?> {
+    val trimmed = requested.trim()
+    if (trimmed.isEmpty()) return null to LibraryRenameError.Blank
+    if (!ShareRules.plainName(trimmed) || trimmed != ShareRules.fitName(trimmed)) {
+        return null to LibraryRenameError.InvalidName
+    }
+    if (trimmed == current) return null to LibraryRenameError.SameName
+    return trimmed to null
+}
+
+/** IMP-088: rename [file] to [requested] in its own folder; never overwrites.
+ * Returns the new file, or throws [LibraryRenameException] carrying the reason. */
+fun renameLibraryFile(file: File, requested: String): File {
+    val (name, error) = libraryRenameName(file.name, requested)
+    if (error != null) throw LibraryRenameException(error)
+    val clean = name!!
+    if (!file.isFile) throw LibraryRenameException(LibraryRenameError.SourceMissing)
+    val dest = File(file.parentFile ?: File("."), clean)
+    if (dest.exists()) throw LibraryRenameException(LibraryRenameError.TargetExists)
+    if (!file.renameTo(dest)) {
+        throw LibraryRenameException(LibraryRenameError.TargetExists, IOException("renameTo refused for ${file.name}"))
+    }
+    return dest
+}
+
+/** IMP-088: a library rename refusal; [cause] stays attached for logging. */
+class LibraryRenameException(val error: LibraryRenameError, cause: Throwable? = null) :
+    IOException(error.message, cause)
 
 object LibraryScanner {
     /** Real conversation workspaces root (SandboxPortImpl's host layout). */

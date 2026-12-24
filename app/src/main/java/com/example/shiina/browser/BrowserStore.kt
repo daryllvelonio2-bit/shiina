@@ -625,8 +625,17 @@ class BrowserStore private constructor(context: Context) {
                 url = o.optString("url"), fileName = o.optString("fileName"),
                 mime = if (o.isNull("mime")) null else o.optString("mime").ifBlank { null },
                 path = o.optString("path"), bytes = o.optLong("bytes"),
-                status = o.optString("status", "failed"),
-                error = if (o.isNull("error")) null else o.optString("error").ifBlank { null },
+                // IMP-089: a persisted "running" download never finished
+                // (process died / force-stop mid-transfer; no transfer is
+                // live yet at load). Recover it as failed+"Interrupted" so
+                // Downloads shows "Failed: Interrupted" (and Retry/Resume
+                // apply) instead of "Downloading" forever.
+                status = o.optString("status", "failed").let {
+                    if (it == "running") "failed" else it
+                },
+                error = if (o.isNull("error")) null else o.optString("error").ifBlank { null }.let { err ->
+                    if (o.optString("status", "failed") == "running" && err.isNullOrBlank()) "Interrupted" else err
+                },
                 startedAt = o.optLong("startedAt"),
             )
         }.filter { it.path.isNotBlank() }

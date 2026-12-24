@@ -25,12 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,14 +74,31 @@ fun FileLibraryRoot(
     val files by produceState<List<LibraryFile>>(emptyList(), refreshTick) {
         value = withContext(Dispatchers.IO) { runCatching { LibraryScanner.scan(context) }.getOrDefault(emptyList()) }
     }
+    // IMP-088: a rescan is in flight (produceState re-runs on refreshTick);
+    // the header Refresh affordance disables so double-taps cannot queue scans.
+    var rescanning by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshTick) {
+        if (refreshTick > 0) {
+            rescanning = true
+            kotlinx.coroutines.delay(600)
+            rescanning = false
+        }
+    }
     var query by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf<LibrarySource?>(null) }
     var kindFilter by remember { mutableStateOf<ViewerKind?>(null) }
-    val filtered = remember(files, query, sourceFilter, kindFilter, initialPath) {
+    // IMP-088: list order (scan order is newest-first = the default); the
+    // sort is applied after filtering so query/source/kind narrowing is
+    // unchanged, and selection keys stay canonical paths either way.
+    var sortOrder by remember { mutableStateOf(LibrarySort.NewestFirst) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var renamingFile by remember { mutableStateOf<LibraryFile?>(null) }
+    var renaming by remember { mutableStateOf(false) }
+    val filtered = remember(files, query, sourceFilter, kindFilter, initialPath, sortOrder) {
         val scoped = if (initialPath == null) files else files.filter { f ->
             runCatching { f.file.canonicalPath.startsWith(initialPath) }.getOrDefault(false)
         }
-        LibraryScanner.applyFilter(scoped, LibraryFilter(query, sourceFilter, kindFilter))
+        applySort(LibraryScanner.applyFilter(scoped, LibraryFilter(query, sourceFilter, kindFilter)), sortOrder)
     }
     val selected = remember(files) { mutableStateOf<Set<String>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
@@ -149,6 +168,38 @@ fun FileLibraryRoot(
                 Text("Files", style = ShiinaType.Title, color = c.ink)
                 Text("${filtered.size} files", style = ShiinaType.Caption, color = c.ink3)
             }
+            // IMP-088: sort + manual rescan. Sort is a DropdownMenu over
+            // LibrarySort (current order marked with a check); Refresh bumps
+            // refreshTick so produceState re-scans LibraryScanner on IO.
+            Box {
+                Text(
+                    "Sort",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable { sortMenuOpen = true }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                )
+                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                    LibrarySort.entries.forEach { option ->
+                        val active = option == sortOrder
+                        DropdownMenuItem(
+                            text = { Text(option.label, color = if (active) c.accent else c.ink) },
+                            leadingIcon = {
+                                if (active) Icon(ShiinaIcons.Check, contentDescription = "Current sort", tint = c.accent, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                sortOrder = option
+                                sortMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+            Text(
+                if (rescanning) "Refreshing…" else "Refresh",
+                style = ShiinaType.Label, color = if (rescanning) c.ink3 else c.accent,
+                modifier = Modifier.clickable(enabled = !rescanning) { refreshTick++ }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
             Text(
                 "Folder",
                 style = ShiinaType.Label, color = c.accent,
@@ -427,6 +478,16 @@ fun FileLibraryRoot(
                         Icon(ShiinaIcons.MoreDots, contentDescription = "More selection actions", tint = c.ink2, modifier = Modifier.size(22.dp))
                     }
                     DropdownMenu(expanded = selectionOverflow, onDismissRequest = { selectionOverflow = false }) {
+                        if (chosen.size == 1) {
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(ShiinaIcons.Pencil, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+                                onClick = {
+                                    selectionOverflow = false
+                                    renamingFile = chosen.first()
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete ${chosen.size} file(s)", color = c.bad) },
                             onClick = {
@@ -438,6 +499,39 @@ fun FileLibraryRoot(
                 }
             }
         }
+    }
+
+    // IMP-088: rename one selected file in its own folder (never
+    // overwrites). The write runs on IO via renameLibraryFile; on success
+    // the rescan picks up the new name and the selection is cleared.
+    renamingFile?.let { target ->
+        RenameFileDialog(
+            initial = target.name,
+            busy = renaming,
+            onDismiss = { if (!renaming) renamingFile = null },
+            onConfirm = { requested ->
+                renaming = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { renameLibraryFile(target.file, requested) }
+                    }
+                    renaming = false
+                    renamingFile = null
+                    result.fold(
+                        onSuccess = { renamed ->
+                            selected.value = emptySet()
+                            selecting = false
+                            refreshTick++
+                            notice = "Renamed to ${renamed.name}."
+                        },
+                        onFailure = { e ->
+                            notice = if (e is LibraryRenameException) e.error.message
+                                else "Rename failed: ${e.message ?: e.javaClass.simpleName}"
+                        },
+                    )
+                }
+            },
+        )
     }
 
     if (confirmDelete) {
@@ -560,4 +654,45 @@ fun FileLibraryRoot(
             },
         )
     }
+}
+
+/** IMP-088: rename-name entry; blank/unchanged saves are refused, field takes focus on open. */
+@Composable
+private fun RenameFileDialog(
+    initial: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    val c = LocalShiinaColors.current
+    val nameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { nameFocus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Rename file") },
+        text = {
+            BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                value = name, onValueChange = { name = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                decorationBox = { inner ->
+                    Box {
+                        if (name.isEmpty()) Text("New name", color = c.ink3, style = ShiinaType.Body)
+                        inner()
+                    }
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim()) },
+                enabled = !busy && libraryRenameName(initial, name).second == null,
+            ) { Text(if (busy) "Renaming…" else "Rename") }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (!busy) onDismiss() }, enabled = !busy) { Text("Cancel") }
+        },
+    )
 }

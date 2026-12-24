@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -464,35 +465,53 @@ private fun BrowserHeader(
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
                     .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
-                    cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(
-                        onGo = {
-                            val target = store.urlOrSearch(draft)
-                            val page = tab
-                            if (page != null && target.isNotBlank()) {
-                                page.webView?.loadUrl(target)
-                                    ?: ensureWebView(context, store, page).loadUrl(target)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(
+                            onGo = {
+                                val target = store.urlOrSearch(draft)
+                                val page = tab
+                                if (page != null && target.isNotBlank()) {
+                                    page.webView?.loadUrl(target)
+                                        ?: ensureWebView(context, store, page).loadUrl(target)
+                                }
+                                editing = false
+                                focusManager.clearFocus()
+                            },
+                        ),
+                        // IMP-089: while focused, redirects/url updates must not
+                        // clobber typed text; LaunchedEffect(url) only syncs
+                        // draft when !editing. onGo above (and clearFocus on
+                        // blur via this callback) re-enables syncing.
+                        modifier = Modifier.weight(1f).onFocusChanged { editing = it.isFocused },
+                        decorationBox = { inner ->
+                            Box {
+                                if (draft.isEmpty() && !editing) {
+                                    Text(
+                                        "Search or enter address", style = ShiinaType.Body, color = colors.ink3,
+                                    )
+                                }
+                                inner()
                             }
-                            editing = false
-                            focusManager.clearFocus()
                         },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        if (draft.isEmpty() && !editing) {
-                            Text(
-                                "Search or enter address", style = ShiinaType.Body, color = colors.ink3,
-                            )
-                        }
-                        inner()
-                    },
-                )
+                    )
+                    // IMP-089: trailing clear (×) — clears the draft only;
+                    // current page url is untouched until Go/search submits.
+                    if (draft.isNotEmpty()) {
+                        Icon(
+                            ShiinaIcons.Close,
+                            contentDescription = "Clear address",
+                            tint = colors.ink3,
+                            modifier = Modifier.size(18.dp).clickable { draft = "" },
+                        )
+                    }
+                }
             }
             IconButton(onClick = { tab?.webView?.reload() }, modifier = Modifier.size(36.dp)) {
                 Icon(
