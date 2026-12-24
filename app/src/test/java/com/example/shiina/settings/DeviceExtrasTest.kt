@@ -42,7 +42,7 @@ class DeviceExtrasTest {
     @Test
     fun ttsLabelCountsEngines() {
         assertEquals("None", DeviceExtras.ttsLabel(emptyList()))
-        assertEquals("1 engines", DeviceExtras.ttsLabel(listOf("com.google.android.tts")))
+        assertEquals("1 engine", DeviceExtras.ttsLabel(listOf("com.google.android.tts")))
         assertEquals(
             "3 engines",
             DeviceExtras.ttsLabel(

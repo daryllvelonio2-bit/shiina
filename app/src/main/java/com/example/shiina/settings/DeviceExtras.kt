@@ -86,7 +86,7 @@ object DeviceExtras {
     /** Pure: "12 apps" (plural form used for every count, including 0 and 1). */
     fun appAccessLabel(count: Int): String = "$count apps"
 
-    /** Pure: "3 engines", or "None" when the list is empty. */
+    /** Pure: "1 engine" / "3 engines", or "None" when the list is empty. */
     fun ttsLabel(engines: List<String>): String =
-        if (engines.isEmpty()) "None" else "${engines.size} engines"
+        if (engines.isEmpty()) "None" else if (engines.size == 1) "1 engine" else "${engines.size} engines"
 }

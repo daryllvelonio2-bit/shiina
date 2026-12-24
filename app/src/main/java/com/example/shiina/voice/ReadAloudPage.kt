@@ -126,7 +126,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
 
     PlainPage(title = "Read aloud", onBack = onBack) {
         Text(
-            "Pick the voice that reads replies. Off keeps read-aloud out of chat entirely. A provider is read in sentences: the next one is synthesized while the current one plays. There is no character limit, and no streaming or save-audio switch.",
+            "Pick the voice that reads replies.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
@@ -312,7 +312,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     playback is ReadAloudPlayback.Paused -> "Paused at segment ${progress.index} of ${progress.total}."
                     playback is ReadAloudPlayback.Loading -> "Synthesizing..."
                     speaking || engineState.speaking -> "The phone engine is speaking."
-                    else -> "Play reads the whole text above: it is cut into sentences and nothing is truncated."
+                    else -> "Reads the whole text, sentence by sentence."
                 },
                 style = ShiinaType.Caption, color = c.ink3,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -336,34 +336,37 @@ fun ReadAloudRoot(onBack: () -> Unit) {
 
         val busy = playback is ReadAloudPlayback.Playing || playback is ReadAloudPlayback.Paused ||
             playback is ReadAloudPlayback.Loading
-        ShiinaButton(
-            text = "Play",
-            enabled = !off && readText.isNotBlank() && !busy,
-            onClick = { readNow { failure -> status = failure ?: "Reading the text above." } },
-            large = false,
-        )
+        if (!busy && !off && readText.isNotBlank()) {
+            ShiinaButton(
+                text = "Play",
+                onClick = { readNow { failure -> status = failure ?: "Reading the text above." } },
+                large = false,
+            )
+        }
         val providerTarget = target != VoicePrefs.READ_ALOUD_SYSTEM
-        ShiinaButton(
-            text = if (playback is ReadAloudPlayback.Paused) "Resume" else "Pause",
-            enabled = providerTarget && busy,
-            onClick = {
-                when {
-                    playback is ReadAloudPlayback.Paused -> { controller.resume(); status = "Resumed." }
-                    controller.pause() -> status = "Paused."
-                    else -> status = "The phone engine cannot pause; use Stop."
-                }
-            },
-            large = false,
-        )
+        if (providerTarget && busy) {
+            ShiinaButton(
+                text = if (playback is ReadAloudPlayback.Paused) "Resume" else "Pause",
+                onClick = {
+                    when {
+                        playback is ReadAloudPlayback.Paused -> { controller.resume(); status = "Resumed." }
+                        controller.pause() -> status = "Paused."
+                        else -> status = "The phone engine cannot pause; use Stop."
+                    }
+                },
+                large = false,
+            )
+        }
         // IMP-058: Stop follows the shared controller's speaking/playback
         // state (plus the engine's own), so it enables while a system
         // read started through the controller is actually speaking.
-        ShiinaButton(
-            text = "Stop",
-            enabled = busy || speaking || engineState.speaking,
-            onClick = { controller.stop(); status = "Stopped." },
-            large = false,
-        )
+        if (busy || speaking || engineState.speaking) {
+            ShiinaButton(
+                text = "Stop",
+                onClick = { controller.stop(); status = "Stopped." },
+                large = false,
+            )
+        }
 
         if (showEngines) {
             VoicePickerSheet(

@@ -952,12 +952,13 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
             GroupLabel("Test voice")
             GroupCard {
                 PrefTextField("Text to speak", testText) { testText = it }
-                ShiinaButton(
-                    "Speak test",
-                    { tts.speak(testText) },
-                    enabled = testText.isNotBlank(),
-                    large = false,
-                )
+                if (testText.isNotBlank()) {
+                    ShiinaButton(
+                        "Speak test",
+                        { tts.speak(testText) },
+                        large = false,
+                    )
+                }
                 if (ttsState.speaking) {
                     Text("Speaking…", style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
@@ -970,12 +971,11 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
         if (engines.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "The picked engine is saved on this device and used by TtsEngine (QUEUE_FLUSH) for spoken replies.",
+                "Spoken replies use the picked engine.",
                 style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
-        FooterNote("Read from the engines installed on this phone.")
     }
 }
 

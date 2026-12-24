@@ -63,14 +63,14 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
     PlainPage(title = "Realtime voice", onBack = onBack) {
         // One honest banner (checklist #36): transport missing, configs
         // only stored. Per-test suffixes stay short — no triple repeat.
-        GroupCard(note = "Not wired yet: no realtime session client in this build, so a saved provider cannot start a live conversation. Configs are validated and stored encrypted on this phone.") {}
+        GroupCard(note = "Not wired yet — saved providers can’t start a live conversation in this build.") {}
 
         GroupLabel("Realtime providers")
         val configs = remember(tick) { VoicePrefs.loadRealtime(context) }
         if (configs.isEmpty()) {
             GroupCard {
                 Text(
-                    "No realtime providers saved. Add one when you have a realtime speech endpoint; the key is stored encrypted on this phone.",
+                    "No realtime providers saved.",
                     style = ShiinaType.Caption,
                     color = c.ink3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
