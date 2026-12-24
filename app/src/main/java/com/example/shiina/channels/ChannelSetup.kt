@@ -438,11 +438,11 @@ private fun ChannelEditorRoot(
                                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 ) {
-                                    RowPill("Copy link") {
+                                    RowPill("Copy link", onClick = {
                                         val ok = ExportShare.copyToClipboard(context, "WeChat pairing link", s.qrContent)
                                         pairingActionLine = if (ok) "WeChat pairing link copied." else "Could not copy the pairing link."
                                     }
-                                    RowPill("Share QR") {
+                                    RowPill("Share QR", onClick = {
                                         val scope = scope
                                         scope.launch {
                                             val bmp = QrCodeBitmap.bitmap(s.qrContent, modulePx = 16)
@@ -503,7 +503,7 @@ private fun ChannelEditorRoot(
                                 },
                                 more = {
                                     if (SettingsLinks.isHttpUrl(s.inviteUrl)) {
-                                        RowPill("Open") { SettingsLinks.open(context, LinkResult.OpenUrl(s.inviteUrl)) }
+                                        RowPill("Open", onClick = { SettingsLinks.open(context, LinkResult.OpenUrl(s.inviteUrl)) })
                                     }
                                 },
                             )
@@ -518,7 +518,7 @@ private fun ChannelEditorRoot(
                                 },
                                 more = {
                                     if (SettingsLinks.isHttpUrl(s.dmUrl)) {
-                                        RowPill("Open") { SettingsLinks.open(context, LinkResult.OpenUrl(s.dmUrl)) }
+                                        RowPill("Open", onClick = { SettingsLinks.open(context, LinkResult.OpenUrl(s.dmUrl)) })
                                     }
                                 },
                             )

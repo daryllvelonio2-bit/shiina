@@ -1,7 +1,7 @@
 package com.example.shiina.settings
 
-import android.app.Activity
 import android.content.Context
+import com.example.shiina.setup.unwrapActivity
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -98,13 +98,11 @@ fun applyLanguage(context: Context, tag: String): Boolean {
     if (locale.language.isBlank()) return false
     SettingsPrefs.setLanguageTag(context, clean)
     Locale.setDefault(locale)
-    var activity: Activity? = context as? Activity
-    var cursor: Context = context
-    var hops = 0
-    while (activity == null && cursor is android.content.ContextWrapper && hops++ < 8) {
-        cursor = (cursor as android.content.ContextWrapper).baseContext
-        activity = cursor as? Activity
-    }
+    // IMP-109: reuse the existing Context.unwrapActivity() walk (setup/)
+    // rather than a bespoke cursor loop; it advances ctx = ctx.baseContext
+    // so a wrapped context (e.g. attachBaseContext) cannot spin forever.
+    // No Activity found: no-op beyond the persisted tag (applies next launch).
+    val activity = context.unwrapActivity()
     return if (activity != null) {
         activity.recreate()
         true

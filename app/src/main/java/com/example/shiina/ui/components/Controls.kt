@@ -411,6 +411,12 @@ fun ListRow(
                             Spacer(Modifier.width(ShiinaSpacing.sm))
                         }
                         RowValue(value, valueTone)
+                        // IMP-108: value AND trailing both render (never an
+                        // either/or). A small gap keeps a following trailing
+                        // control (switch / Delete / pill) readable next to
+                        // the value; with no trailing it only adds 6dp before
+                        // the chevron.
+                        Spacer(Modifier.width(ShiinaSpacing.sm))
                     }
                     trailing()
                     if (chevron) {

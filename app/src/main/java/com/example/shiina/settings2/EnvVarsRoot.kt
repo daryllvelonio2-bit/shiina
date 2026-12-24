@@ -1,6 +1,7 @@
 package com.example.shiina.settings2
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -14,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.settings.KeyCipher
@@ -209,15 +211,17 @@ fun EnvVarsRoot(onBack: () -> Unit) {
                         first = idx == 0,
                         chevron = false,
                         trailing = {
+                            // IMP-108: deletion lives on this Delete button
+                            // only — tapping the row does nothing (no onClick
+                            // below), so the secret cannot be removed by a
+                            // stray row tap. The button opens the confirmation
+                            // dialog; only its Delete button deletes.
                             Text(
                                 "Delete", style = ShiinaType.Caption, color = c.bad,
-                                modifier = Modifier.padding(horizontal = 6.dp),
+                                modifier = Modifier.clickable(role = Role.Button) { pendingDelete = name }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                             )
                         },
-                        // Checklist #81 (TEST-163): deleting a sealed
-                        // variable asks first — the row tap only opens
-                        // the confirmation, it never deletes directly.
-                        onClick = { pendingDelete = name },
                     )
                 }
             }
