@@ -53,7 +53,7 @@ class SandboxGuardTest {
     }
 
     @Test fun sandboxLoopHasFeedbackLead() {
-        val lead = com.example.shiina.core.prompt.Feedback["guard.sandbox_loop"]
-        assertTrue(lead.isNotBlank())
+        val lead = com.example.shiina.core.prompt.Feedback.format("guard.sandbox_loop", "count" to 3)
+        assertTrue(lead.contains("3"))
     }
 }

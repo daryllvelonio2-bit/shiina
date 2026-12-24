@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
  * the live lock state on every wake regardless).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class KeyguardWaitTest {
 
     @Test
