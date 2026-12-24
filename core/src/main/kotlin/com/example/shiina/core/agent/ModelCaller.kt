@@ -54,6 +54,13 @@ internal class ModelCaller(
     private val contextWindowOverride: Int? = null,
     /** IMP-187: live price tables for per-run cost caps (tariff id -> table); empty map = no fetch. */
     private val priceBook: suspend () -> Map<String, com.example.shiina.core.model.usage.PriceTable?> = { emptyMap() },
+    /**
+     * IMP-105: live sub-status for retries/failovers ("Retrying (1/3) in 2s…",
+     * "Switching to X…"). The loop tags it onto TaskState.Running; null clears.
+     * Invoked before each retry wait (with the wait) and before each model switch;
+     * cleared on success/terminal throw via the caller's finally. Default no-op.
+     */
+    private val subStatus: ((SubStatus?) -> Unit)? = null,
 ) {
     /** One compaction state per model: its own context and its own sent history, so lightweight-model compaction never drags in the main model's request prefix. */
     private val compressors = java.util.IdentityHashMap<ChatModel, ContextCompressor>()
@@ -254,6 +261,7 @@ internal class ModelCaller(
                     ?: throw terminalError(err)
                 onText?.invoke("")
                 emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[next].name} ${RetryPolicy.label(err)}${errorDetail(err)}"))
+                subStatus?.invoke(SubStatus.SwitchingModel(current.name, chain[next].name))
                 chainIndex = next
             }
         }
@@ -362,6 +370,7 @@ internal class ModelCaller(
                     now(), "model_route",
                     "${pool.groupName ?: "group"} ${member.label} -> ${next?.label ?: "-"} ${RetryPolicy.label(e)}",
                 ))
+                subStatus?.invoke(SubStatus.SwitchingModel(member.label, next?.label))
             } catch (e: Exception) {
                 last = e
                 pool.noteResult(member, now() - memberBegan, e)
@@ -458,6 +467,9 @@ internal class ModelCaller(
                 val wait = retrier.waitAfter(e, using, taskRetryWaitMs) ?: throw e
                 taskRetryWaitMs += wait
                 emit(RunEvent.State(now(), "model_retry", "${roleOf(using)} ${RetryPolicy.label(e)} #${retrier.retries} ${wait}ms${errorDetail(e)}"))
+                // IMP-105: live countdown while the backoff/cooldown wait runs
+                // (attempt = this retry's 1-based number, max = this member's retry cap).
+                subStatus?.invoke(SubStatus.Retrying(retrier.retries, maxRetries, wait))
                 // Cancelling the task while waiting ends it here
                 retrier.pause(e, wait)
             }
