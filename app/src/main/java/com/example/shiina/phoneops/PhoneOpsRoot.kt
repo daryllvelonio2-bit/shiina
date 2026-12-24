@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,6 +35,8 @@ import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Checklist #70/#72 — `PhoneOpsRoot`: the pace-only Phone operations page.
@@ -80,7 +83,13 @@ fun PhoneOpsRoot(
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var pace by remember(context) { mutableStateOf(SettingsPrefs.getOperatingPace(context)) }
-    val apps = remember(context) { InstalledApps.list(context) }
+    // IMP-006: PackageManager IPC + label loading off Main composition.
+    // null = still loading; mirrors AppAccessScreen (settings/PhoneOpsScreen.kt).
+    val apps by produceState<List<com.example.shiina.settings.InstalledApp>?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) {
+            InstalledApps.list(context.applicationContext)
+        }
+    }
     var overrides by remember(context) {
         mutableStateOf(PhoneOpsPrefs.getPaceOverrides(context).associate { it.pkg to it.pace })
     }
@@ -90,7 +99,7 @@ fun PhoneOpsRoot(
     // then the note / alias row / footer items. Only the pace key is
     // wired today; any other focusKey leaves the list where it is.
     val focusItemIndex = if (focusKey == SettingsFocusKey.OPERATING_PACE) 1 else null
-    val shown = apps.filter {
+    val shown = apps.orEmpty().filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
     }
 
@@ -129,7 +138,20 @@ fun PhoneOpsRoot(
         item(key = "search", contentType = { "search" }) {
             SearchField(query, { query = it }, "Search apps", Modifier.padding(bottom = 12.dp))
         }
-        if (apps.isEmpty()) {
+        if (apps == null) {
+            item(key = "loading", contentType = { "status" }) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(0, 1)).background(c.surface),
+                ) {
+                    ListRow(
+                        "Reading installed apps…",
+                        subtitle = "Listing apps on this phone.",
+                        chevron = false, first = true,
+                    )
+                }
+            }
+        } else if (apps.isNullOrEmpty()) {
             item(key = "empty", contentType = { "status" }) {
                 Column(
                     modifier = Modifier.fillMaxWidth()

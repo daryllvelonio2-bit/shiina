@@ -55,7 +55,19 @@ import androidx.compose.ui.platform.testTag
  * Supports headings, bold/italic, inline code, fenced code blocks, clickable
  * links, simple pipe tables, blockquotes and lists. Plain paragraphs fall
  * back to normal Text rendering with inline spans applied.
+ *
+ * IMP-010: all patterns are hoisted constants (compiled once) instead of
+ * per-block `Regex(...)` calls in the parse/inline hot paths, and block
+ * parsing is `remember(text)` — streaming re-parse only re-runs when the
+ * text actually changes.
  */
+private val MD_ORDERED_LIST = Regex("^\\d+[.)]\\s+.*")
+private val MD_ORDERED_PREFIX = Regex("^\\d+[.)]\\s+")
+private val MD_BOLD = Regex("""\*\*([^*]+)\*\*""")
+private val MD_ITALIC = Regex("""(?<!\*)\*([^*\n]+)\*(?!\*)""")
+private val MD_CODE_SPAN = Regex("""`([^`]+)`""")
+private val MD_LINK = Regex("""\[([^\]]+)\]\((https?://[^)\s]+)\)""")
+private val MD_BARE_URL = Regex("""https?://[^\s)]+""")
 @Composable
 fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = null) {
     val c = LocalShiinaColors.current
@@ -230,9 +242,9 @@ private fun parseBlocks(text: String): List<MdBlock> {
                 out += MdBlock.ListItem(trimmed.drop(2).trim(), ordered = false, index = 0)
                 orderedIndex = 0; i++
             }
-            Regex("^\\d+[.)]\\s+.*").matches(trimmed) -> {
+            MD_ORDERED_LIST.matches(trimmed) -> {
                 orderedIndex++
-                out += MdBlock.ListItem(trimmed.replaceFirst(Regex("^\\d+[.)]\\s+"), ""), ordered = true, index = orderedIndex)
+                out += MdBlock.ListItem(trimmed.replaceFirst(MD_ORDERED_PREFIX, ""), ordered = true, index = orderedIndex)
                 i++
             }
             else -> {
@@ -241,7 +253,7 @@ private fun parseBlocks(text: String): List<MdBlock> {
                 while (i < lines.size) {
                     val next = lines[i].trim()
                     if (next.isEmpty() || next.startsWith("#") || next.startsWith("```") || next.startsWith(">") ||
-                        next.startsWith("- ") || next.startsWith("* ") || Regex("^\\d+[.)]\\s+.*").matches(next)) break
+                        next.startsWith("- ") || next.startsWith("* ") || MD_ORDERED_LIST.matches(next)) break
                     para.append(' ').append(next)
                     i++
                 }
@@ -264,16 +276,22 @@ private fun openLink(context: Context, url: String) {
 
 @Composable
 private fun inlineAnnotated(text: String, base: Color, linkColor: Color): AnnotatedString {
+    // IMP-010: memoize per (text, colors) so a streaming recomposition that
+    // re-runs this composable doesn't rebuild spans for unchanged text.
+    return remember(text, base, linkColor) { buildAnnotated(text, base, linkColor) }
+}
+
+private fun buildAnnotated(text: String, base: Color, linkColor: Color): AnnotatedString {
     // Build spans for **bold**, *italic*, `code`, [label](url) and bare URLs.
     return buildAnnotatedString {
         var rest = text
         var guard = 0
         while (rest.isNotEmpty() && guard++ < 200) {
-            val bold = Regex("""\*\*([^*]+)\*\*""").find(rest)
-            val italic = Regex("""(?<!\*)\*([^*\n]+)\*(?!\*)""").find(rest)
-            val code = Regex("""`([^`]+)`""").find(rest)
-            val link = Regex("""\[([^\]]+)\]\((https?://[^)\s]+)\)""").find(rest)
-            val bare = Regex("""https?://[^\s)]+""").find(rest)
+            val bold = MD_BOLD.find(rest)
+            val italic = MD_ITALIC.find(rest)
+            val code = MD_CODE_SPAN.find(rest)
+            val link = MD_LINK.find(rest)
+            val bare = MD_BARE_URL.find(rest)
             val candidates = listOfNotNull(
                 bold?.let { Triple(it.range.first, it, "bold") },
                 italic?.let { Triple(it.range.first, it, "italic") },

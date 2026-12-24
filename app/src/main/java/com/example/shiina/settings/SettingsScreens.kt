@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.ImageBitmap
@@ -344,14 +346,23 @@ fun SettingsHome(
     val appContext = LocalContext.current
     var query by remember { mutableStateOf("") }
     BackHandler(enabled = query.isNotEmpty()) { query = "" }
-    // Real on-device counts instead of hard-coded fixtures.
-    val mcpCount = McpServers.count(appContext)
-    val skillPending = SkillsRegistry.pendingCount(appContext)
+    // IMP-006: counts were read straight in composition, so every search
+    // keystroke re-ran McpServers.count / SkillsRegistry.pendingCount /
+    // SafetyPolicyStore.load / SettingsPrefs.channels on Main. Memoize
+    // behind resumeTick: read once per entry, refreshed on ON_RESUME
+    // (returning from an editor page) — never per keystroke. The reads
+    // themselves stay on the caller thread (small JSON/prefs); the win
+    // is not re-running them on every recomposition.
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
+    @Suppress("UNUSED_EXPRESSION") resumeTick
+    val mcpCount = remember(appContext, resumeTick) { McpServers.count(appContext) }
+    val skillPending = remember(appContext, resumeTick) { SkillsRegistry.pendingCount(appContext) }
     // A25: the Memory page lists MemoryRuntime's core store, so this row counts that same
     // store (never the unwritten settings MemoryStore) and says "Unknown" if it can't be read.
     val memoryRuntime = remember(appContext) { MemoryRuntime.of(appContext) }
     var memoryValue by remember { mutableStateOf(MEMORY_READING) }
-    LaunchedEffect(memoryRuntime) {
+    LaunchedEffect(memoryRuntime, resumeTick) {
         memoryValue = withContext(Dispatchers.IO) {
             runCatching {
                 val store = memoryRuntime.store()
@@ -362,11 +373,13 @@ fun SettingsHome(
     }
     // A26: channel state comes from what SettingsPrefs really stores per channel; nothing
     // writes a connection yet, so this reads "Not connected" because that is the stored state.
-    val channelValue = channelsSummary(SettingsPrefs.channels(appContext))
+    val channelValue = remember(appContext, resumeTick) {
+        channelsSummary(SettingsPrefs.channels(appContext))
+    }
     // Checklist #80: hub row value names a blocking service problem (needs
     // key / endpoint / grounding) instead of a bare mode. Read-only; the
     // row opens the one editor (Feature.WEB_SEARCH), not Models.
-    val webSearchValue = remember(appContext, state.webSearch) {
+    val webSearchValue = remember(appContext, state.webSearch, resumeTick) {
         webSearchRowValue(
             state.webSearch,
             com.example.shiina.settings2.WebSearchStore.problem(appContext),
@@ -390,9 +403,15 @@ fun SettingsHome(
             SettingsHomeRow("Permissions", icon = ShiinaIcons.Grid) { onOpen(SettingsRoute.Permissions) },
             // IMP-190: per-app / per-action safety rules, shown with a live
             // count read fresh on each entry (never a remember-cached copy).
+            // IMP-006: memoized behind resumeTick above so search keystrokes
+            // don't re-load the policies file; ON_RESUME still refreshes it.
             SettingsHomeRow(
                 "Safety policies",
-                safetyPolicySummary(SafetyPolicyStore.load(appContext)?.rules?.size ?: 0),
+                safetyPolicySummary(
+                    remember(appContext, resumeTick) {
+                        SafetyPolicyStore.load(appContext)?.rules?.size ?: 0
+                    },
+                ),
                 icon = ShiinaIcons.Shield,
             ) { onOpenSafetyPolicies() },
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },

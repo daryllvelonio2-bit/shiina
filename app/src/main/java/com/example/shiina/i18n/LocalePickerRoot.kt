@@ -65,6 +65,17 @@ fun LocalePickerRoot(onBack: () -> Unit) {
         if (selected.tag.isNotBlank()) Locale.forLanguageTag(selected.tag)
         else Locale.getDefault()
     }
+    // IMP-006: ClockFormat.format allocates a SimpleDateFormat (+ locale
+    // pattern reshape) per call; the picker called it per format per
+    // recomposition. Format the three samples once per (locale, 12/24h)
+    // and reuse the strings.
+    val uses24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
+    val sampleEpochMs = remember(sampleLocale) { System.currentTimeMillis() }
+    val sampleByFormat = remember(sampleLocale, uses24Hour, sampleEpochMs) {
+        ClockFormat.entries.associateWith { format ->
+            format.format(sampleEpochMs, sampleLocale, uses24Hour)
+        }
+    }
 
     PlainPage(title = "Language & clock", onBack = onBack) {
         Text(
@@ -131,7 +142,7 @@ fun LocalePickerRoot(onBack: () -> Unit) {
             ClockFormat.entries.forEach { format ->
                 RadioRow(
                     title = format.label,
-                    subtitle = format.format(System.currentTimeMillis(), sampleLocale, android.text.format.DateFormat.is24HourFormat(context)),
+                    subtitle = sampleByFormat[format].orEmpty(),
                     selected = clockFormat == format,
                 ) {
                     clockFormat = format
