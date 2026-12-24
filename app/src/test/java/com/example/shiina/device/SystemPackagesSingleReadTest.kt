@@ -88,10 +88,10 @@ class SystemPackagesSingleReadTest {
     @Test fun identityModelNameSpelling() {
         // The one derived spelling every consumer shares (feedback, diagnostics,
         // self-check, update ABI): maker dropped when the model already has it.
-        assertEquals("Pixel 7", DeviceIdentity.modelName("Google", "Pixel 7"))
-        assertEquals("Google Pixel 7", DeviceIdentity.modelName("Google", "google Pixel 7"))
+        assertEquals("Google Pixel 7", DeviceIdentity.modelName("Google", "Pixel 7"))
+        assertEquals("google Pixel 7", DeviceIdentity.modelName("Google", "google Pixel 7"))
         assertEquals("Xiaomi 2107113SG", DeviceIdentity.modelName("Xiaomi", "2107113SG"))
         val identity = DeviceIdentity("Google", "Pixel 7", "15", 35, listOf("arm64-v8a"))
-        assertEquals("Pixel 7", identity.modelName)
+        assertEquals("Google Pixel 7", identity.modelName)
     }
 }
