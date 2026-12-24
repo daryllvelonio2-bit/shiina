@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +51,7 @@ import com.example.shiina.ui.components.ProgressDots
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -228,9 +232,13 @@ fun PermissionsSetupPage(
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            // IMP-043: standard onboarding header — leading Back chevron,
+            // trailing Skip.
+            IconButton(onClick = onBack) {
+                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
+            }
             Text("App access", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
             Text("Skip setup", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onSkip() }.padding(8.dp))
-            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
         }
         Text(
             "Everything Shiina needs to work. Tap an item and Android opens the page for it — when you come back, it ticks itself. You can change any of this later in Settings › Permissions.",

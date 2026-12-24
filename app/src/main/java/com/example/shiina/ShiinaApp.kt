@@ -150,6 +150,8 @@ import com.example.shiina.ui.theme.AppBackground
 import com.example.shiina.ui.theme.GradientBackground
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaAccent
+import com.example.shiina.ui.theme.darkColors
+import com.example.shiina.ui.theme.lightColors
 import com.example.shiina.ui.theme.ShiinaTheme
 import com.example.shiina.ui.theme.ThemeMode
 import com.example.shiina.ui.theme.ThemeStore
@@ -389,6 +391,15 @@ fun ShiinaRoot() {
     }
 
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }
+    // IMP-043: nav direction from the stack-depth change (push vs pop), read
+    // by the AnimatedContent below. Derived synchronously from the current
+    // size vs the size at the last committed composition: a shrinking stack
+    // is a pop (slides left-to-right), anything else is a push. The previous
+    // size catches up in SideEffect after the transition-starting
+    // composition, so rapid successive pops each compare correctly.
+    var navPrevDepth by remember { mutableIntStateOf(stack.size) }
+    val navForward = stack.size >= navPrevDepth
+    SideEffect { navPrevDepth = stack.size }
     // Per-destination saveable state (scroll positions included): AnimatedContent
     // disposes the covered page, so keying a holder by route+param (below) is
     // what lets Back return a page to where it was scrolled instead of the top.
@@ -979,10 +990,16 @@ fun ShiinaRoot() {
         val c = LocalShiinaColors.current
         // The window is fitted (no edge-to-edge), so colour the system bars
         // with the app background instead of the theme default dark scrub.
+        // IMP-043: with a custom image/gradient the page bg is transparent,
+        // which rendered as solid black bars; use the opaque base-theme
+        // polarity bg instead (same accent resolution as ShiinaTheme).
+        val barBg = if (hasCustomBg || hasGradientBg) {
+            (if (effectiveDark) darkColors(accent.dark) else lightColors(accent.light)).bg
+        } else c.bg
         SideEffect {
             (context as? Activity)?.window?.let { w ->
-                w.statusBarColor = c.bg.toArgb()
-                w.navigationBarColor = c.bg.toArgb()
+                w.statusBarColor = barBg.toArgb()
+                w.navigationBarColor = barBg.toArgb()
             }
         }
         Box(
@@ -1083,8 +1100,16 @@ fun ShiinaRoot() {
                     .consumeWindowInsets(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
                 targetState = current,
                 transitionSpec = {
-                    (androidx.compose.animation.slideInHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { it } + androidx.compose.animation.fadeIn(tween(com.example.shiina.settings.SettingsMotion.millis(140)))) togetherWith
-                        (androidx.compose.animation.slideOutHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { -it / 4 } + androidx.compose.animation.fadeOut(tween(com.example.shiina.settings.SettingsMotion.millis(200))))
+                    // IMP-043: forward (push) enters from the right and the
+                    // covered page drifts left; backward (pop) is the mirror
+                    // image. Durations unchanged.
+                    if (navForward) {
+                        (androidx.compose.animation.slideInHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { it } + androidx.compose.animation.fadeIn(tween(com.example.shiina.settings.SettingsMotion.millis(140)))) togetherWith
+                            (androidx.compose.animation.slideOutHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { -it / 4 } + androidx.compose.animation.fadeOut(tween(com.example.shiina.settings.SettingsMotion.millis(200))))
+                    } else {
+                        (androidx.compose.animation.slideInHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { -it } + androidx.compose.animation.fadeIn(tween(com.example.shiina.settings.SettingsMotion.millis(140)))) togetherWith
+                            (androidx.compose.animation.slideOutHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { it / 4 } + androidx.compose.animation.fadeOut(tween(com.example.shiina.settings.SettingsMotion.millis(200))))
+                    }
                 },
                 label = "nav",
             ) { entry ->

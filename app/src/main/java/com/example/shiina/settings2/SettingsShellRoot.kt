@@ -220,11 +220,11 @@ fun SettingsShellRoot(
                 ) {
                     ListRow(
                         title = entry.label,
+                        // IMP-044: human breadcrumb only. The path is the
+                        // ancestor page labels; never the internal route
+                        // token (`Route.PhoneOps`) or deep link (`shiina://…`).
                         subtitle = if (entry.mounted) {
-                            listOfNotNull(
-                                entry.path.takeIf { it.isNotBlank() },
-                                entry.deepLink,
-                            ).joinToString(" · ")
+                            entry.path.takeIf { it.isNotBlank() } ?: entry.label
                         } else {
                             "Not wired — ${entry.blocker}"
                         },

@@ -312,6 +312,19 @@ internal fun safetyPolicySummary(count: Int): String = when (count) {
     else -> "$count rules"
 }
 
+/**
+ * IMP-044: Phone-control hub pill. [phoneSupported] is false only when this
+ * device cannot offer phone control at all (built-in helper needs
+ * Android 12+ — `BuiltinShellManager.MIN_SDK`); an unsupported device reads
+ * "Not supported", a supported-but-unfinished one reads "Needs setup"
+ * (the Android 14 pre-setup case), and a ready one reads "Ready". Pure.
+ */
+internal fun phoneControlPill(phoneReady: Boolean, phoneSupported: Boolean): String = when {
+    phoneReady -> "Ready"
+    !phoneSupported -> "Not supported"
+    else -> "Needs setup"
+}
+
 @Composable
 private fun SettingsRowView(r: SettingsHomeRow, first: Boolean) {
     if (r.pill != null) {
@@ -387,6 +400,12 @@ fun SettingsHome(
 
     // Grouped cards with no group labels (Shiina settings home): Model, Capabilities,
     // Remote, then preferences cards. Values mirror the reference screenshots.
+    // IMP-044: the built-in helper (and with it phone control) is enabled
+    // only from Android 12 (`BuiltinShellManager.MIN_SDK`); below that the
+    // hub pill reads "Not supported" instead of the pre-setup "Needs setup".
+    val phoneSupported = remember(appContext) {
+        Build.VERSION.SDK_INT >= com.example.shiina.cap.phone.setup.BuiltinShellManager.MIN_SDK
+    }
     val cards = listOf(
         listOf(
             SettingsHomeRow("Model", state.mainModel ?: "Not set", icon = ShiinaIcons.Sparkles) { onOpen(SettingsRoute.Models) },
@@ -395,7 +414,7 @@ fun SettingsHome(
         listOf(
             SettingsHomeRow(
                 "Phone control", icon = ShiinaIcons.Phone,
-                pill = if (state.phoneReady) "Ready" else "Needs setup",
+                pill = phoneControlPill(state.phoneReady, phoneSupported),
                 pillTone = if (state.phoneReady) ValueTone.Ok else ValueTone.Plain,
             ) { onOpen(SettingsRoute.PhoneControl) },
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
@@ -455,11 +474,21 @@ fun SettingsHome(
             query = q
             if (q.isNotBlank()) onOpenSettingsSearch(q)
         }, "Search all settings", Modifier.padding(bottom = ShiinaSpacing.lg))
-        if (!state.phoneReady) {
+        // IMP-044: distinguish unsupported from merely-unfinished. Below
+        // Android 12 the helper cannot run at all; at/above it the phone
+        // simply needs the setup wizard (accessibility on + wireless on
+        // or absent, `phoneReadyNow`) — not "needs Android 12 or later".
+        if (!state.phoneReady && !phoneSupported) {
             AlertCard(
-                title = "Phone control unavailable",
+                title = "Phone control unsupported",
                 detail = "Chat, web and sandbox tasks are available; phone control needs Android 12 or later",
                 buttonText = "Learn more",
+            ) { onOpen(SettingsRoute.PhoneControl) }
+        } else if (!state.phoneReady) {
+            AlertCard(
+                title = "Phone control needs setup",
+                detail = "Finish setup to let Shiina operate this phone; chat, web and sandbox tasks are available meanwhile",
+                buttonText = "Finish setup",
             ) { onOpen(SettingsRoute.PhoneControl) }
         }
         cards.forEachIndexed { cardIdx, card ->

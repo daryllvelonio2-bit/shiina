@@ -14,6 +14,8 @@ package com.example.shiina.settings
  *    `com.google.protobuf:protobuf-javalite`, `io.opentelemetry.proto:opentelemetry-proto`
  *    (declared by `:app` for OTLP export; `:core` extracts its schemas at build time),
  *    `dev.rikka.shizuku:api` + `dev.rikka.shizuku:provider`,
+ *    `org.tukaani:xz` and the bundled `app/libs/sherpa-onnx-2.0.3-static.aar`
+ *    (IMP-044 — rows below carry the detail),
  *    and for tests `junit:junit` + `org.json:json`.
  *  - `core/build.gradle.kts` — `com.google.protobuf:protobuf-javalite`,
  *    `io.opentelemetry.proto:opentelemetry-proto` (schemas extracted at build time),
@@ -26,8 +28,8 @@ package com.example.shiina.settings
  *
  * Licence names come from each artifact's own POM / LICENSE file, not from guesswork:
  * Apache-2.0 for the AndroidX, Kotlin, KotlinX, OkHttp, Apache Commons, SnakeYAML, Xerial,
- * Conscrypt, OpenTelemetry, Shizuku and AGP artifacts; BSD-3-Clause for protobuf (Google);
- * MIT for jsoup; EPL-1.0 for JUnit 4; public domain for org.json. No version numbers are
+ * Conscrypt, OpenTelemetry, Shizuku, sherpa-onnx and AGP artifacts; BSD-3-Clause for protobuf (Google);
+ * MIT for jsoup; EPL-1.0 for JUnit 4; public domain for org.json and XZ for Java (org.tukaani:xz). No version numbers are
  * copied in here on purpose — they live in the catalog and would drift.
  */
 data class LicenseEntry(

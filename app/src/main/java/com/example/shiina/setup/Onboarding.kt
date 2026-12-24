@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -132,8 +133,13 @@ fun ModelSetupPage(
             .verticalScroll(rememberScrollState()).padding(horizontal = ShiinaSpacing.xl),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            // IMP-043: standard onboarding header — leading Back chevron,
+            // trailing Skip (same pattern as PermissionsSetupPage).
+            IconButton(onClick = onBack) {
+                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
+            }
             Text("Set up a model", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
-            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(ShiinaSpacing.md))
+            Text("Skip setup", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onSkipSetup() }.padding(ShiinaSpacing.md))
         }
         Text(
             "Shiina thinks with your own model service. Connect a provider first; once it's connected, the main model is picked for you.",
