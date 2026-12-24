@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import java.net.ConnectException
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse

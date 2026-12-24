@@ -2,6 +2,9 @@ package com.example.shiina.core.model
 
 import com.example.shiina.core.net.ProxyFailure
 
+/** IMP-104: subtype of a transport failure (classified from the exception chain by [ModelError.Network]). */
+enum class NetworkFailureKind { Dns, Timeout, Tls, Refused, Other }
+
 sealed class ModelError(message: String, cause: Throwable? = null) : Exception(message, cause) {
     class Auth : ModelError("The API Key is invalid or has no permission")
     /**
@@ -60,7 +63,40 @@ sealed class ModelError(message: String, cause: Throwable? = null) : Exception(m
      */
     class ImageUnsupported(val model: String = "", val detail: String = "") :
         ModelError(if (model.isEmpty()) "This model does not accept images" else "Model $model does not accept images")
-    class Network(cause: Throwable? = null) : ModelError("Network connection failed", cause)
+    /**
+     * IMP-104: transport failure with its subtype so the UI can say whether DNS failed, a connection was refused,
+     * TLS failed, or a timeout elapsed. [kind] is classified from [cause]'s chain unless given explicitly.
+     */
+    class Network(
+        cause: Throwable? = null,
+        val kind: NetworkFailureKind = classify(cause),
+    ) : ModelError("Network connection failed", cause) {
+        companion object {
+            private fun classify(cause: Throwable?): NetworkFailureKind {
+                var t = cause
+                var depth = 0
+                while (t != null && depth++ < 16) {
+                    when (t) {
+                        is java.net.UnknownHostException -> return NetworkFailureKind.Dns
+                        is java.net.SocketTimeoutException, is java.util.concurrent.TimeoutException ->
+                            return NetworkFailureKind.Timeout
+                        is javax.net.ssl.SSLException -> return NetworkFailureKind.Tls
+                        is java.net.ConnectException -> return NetworkFailureKind.Refused
+                    }
+                    val text = t.message.orEmpty().lowercase()
+                    when {
+                        "unable to resolve host" in text || "no address associated with hostname" in text ->
+                            return NetworkFailureKind.Dns
+                        "connection refused" in text -> return NetworkFailureKind.Refused
+                        "handshake" in text || "certificate" in text || "ssl" in text -> return NetworkFailureKind.Tls
+                        "timed out" in text || "timeout" in text -> return NetworkFailureKind.Timeout
+                    }
+                    t = t.cause
+                }
+                return NetworkFailureKind.Other
+            }
+        }
+    }
     /**
      * When going through a network proxy, a failure on the proxy leg (cannot reach the proxy, or the proxy rejected the credentials), not the provider's problem. See [com.example.shiina.core.net.NetProxy].
      */

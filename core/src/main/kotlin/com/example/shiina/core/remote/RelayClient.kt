@@ -190,6 +190,14 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         private fun validHeaders(headers: Map<String, String>): Boolean = headers.size <= 16 &&
             headers.entries.sumOf { it.key.length + it.value.length } <= 8192 &&
             headers.all { (k, v) -> k in REQUEST_HEADERS && '\r' !in v && '\n' !in v }
+
+        // IMP-149: pure seams for RelayOAuth149Test (the socket loop needs a live
+        // gateway); same checks the frame handler runs, exposed without a socket.
+        internal val REQUEST_METHODS = setOf("GET", "POST", "PUT", "DELETE")
+        internal fun relayPathForTest(path: String) = relayPath(path)
+        internal fun methodForTest(method: String) = method in REQUEST_METHODS
+        internal fun validHeadersForTest(headers: Map<String, String>) = validHeaders(headers)
+        internal fun responseHeadersForTest() = RESPONSE_HEADERS
     }
 }
 
