@@ -27,8 +27,11 @@ import com.example.shiina.ui.theme.ShiinaType
  * through this file: [VoiceServicePickerGroup] (pick one, test, edit,
  * delete) and [VoiceServiceEditorForm] (the one endpoint/model/key form).
  *
- * Nothing here changes persistence: the stores, sealed-key format
- * (`apiKeySealed`), prefs keys and fallback semantics are untouched. A
+ * IMP-059: persistence is now unified for STT — [VoicePrefs.loadSttServices]
+ * merges the vendor and custom STT stores, so a service added on Voice
+ * services appears in Speech input (and vice versa). Sealed-key format
+ * (`apiKeySealed`) and prefs keys are unchanged; fallback semantics were
+ * wired in the controllers (IMP-059). A
  * service is shown through the small [VoiceServiceEntry] projection; the
  * editor writes back through the caller's existing save function only.
  * STT entries project to [VoicePrefs.VendorSttConfig] for the vendor
@@ -72,6 +75,7 @@ internal fun VoiceServiceEntry.toCustomVoiceService(): VoicePrefs.CustomVoiceSer
         model = model,
         apiKey = apiKey,
         enabled = enabled,
+        language = language,
     )
 
 internal fun VoicePrefs.VendorSttConfig.toEntry(): VoiceServiceEntry = VoiceServiceEntry(
@@ -94,6 +98,7 @@ internal fun VoicePrefs.CustomVoiceService.toEntry(): VoiceServiceEntry = VoiceS
     model = model,
     apiKey = apiKey,
     enabled = enabled,
+    language = language,
 )
 
 /**

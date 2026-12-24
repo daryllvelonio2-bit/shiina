@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.settings.SettingsPrefs
-import com.example.shiina.settings.TtsEngine
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -35,7 +34,10 @@ import kotlinx.coroutines.launch
  * Read aloud (M19, ported from the upstream read-aloud page).
  *
  * The page is one radio list, like the image/video/speech pages:
- * - Off at the top (the master switch: no read-aloud in chat, no reader here);
+ * - Off at the top (the `read_aloud_target` master switch: no read-aloud in
+ *   chat, no reader here); the "Read every answer aloud" auto-read switch is
+ *   a separate `auto_read_replies` preference that never hides this picker
+ *   (IMP-058);
  * - "This phone": the system speech engine, with its engine, voice and rate
  *   rows hanging under the selected row, plus "try";
  * - one group per saved text-to-speech provider, each with its own voice name,
@@ -57,9 +59,11 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
 
-    val engine = remember { TtsEngine(appContext) }
-    DisposableEffect(engine) { onDispose { engine.shutdown() } }
-    val engineState by engine.state.collectAsState()
+    // IMP-058: one TtsEngine, owned by the shared controller. This page used
+    // to construct a second private engine, so its state (speaking/ready)
+    // never reflected reads started through the controller and Stop stayed
+    // disabled while speaking. Observe the controller's engine directly;
+    // engine list/voices/voice params go through it too.
     // M34: borrow the app-wide media holder's controller instead of
     // owning a private one: leaving this page stops playback but must
     // not shut down the shared instance chat and calls depend on.
@@ -68,6 +72,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     val playback by controller.playback.collectAsState()
     val progress by controller.progress.collectAsState()
     val readError by controller.error.collectAsState()
+    val engineState by controller.engineState.collectAsState()
+    val speaking by controller.speaking.collectAsState()
 
     var tick by remember { mutableStateOf(0) }
     var showEngines by remember { mutableStateOf(false) }
@@ -86,24 +92,28 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     var readText by remember { mutableStateOf("This is a read-aloud sample.") }
 
-    val enabled = remember(tick) { VoicePrefs.getReadAloud(appContext) }
+    // IMP-058: `off` is purely the read-aloud target (the master switch).
+    // Auto-read (`auto_read_replies`) is a separate preference read below;
+    // toggling it never changes `off`, so the picker stays visible.
     val target = remember(tick) { VoicePrefs.getReadAloudTarget(appContext) }
-    val off = !enabled
+    val off = target == VoicePrefs.READ_ALOUD_OFF
     val voice = remember(tick) { VoicePrefs.getVoiceName(appContext) }
     var rate by remember(tick) { mutableStateOf(VoicePrefs.getRate(appContext)) }
-    val engines = remember(tick) { engine.installedEngines() }
+    val engines = remember(tick) { controller.installedEngines() }
     val chosenEngine = remember(tick) { SettingsPrefs.getTtsEngine(appContext) }
     val services = remember(tick) { VoicePrefs.loadCustomServices(appContext) }
         .filter { it.kind == VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH }
 
+    // Picking a voice changes only the target (IMP-058); auto-read keeps
+    // whatever the "Read every answer aloud" switch holds.
     fun selectSystem() {
-        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.READ_ALOUD_SYSTEM, true)
+        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_SYSTEM)
         status = null
         tick++
     }
 
     fun selectService(id: String) {
-        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.readAloudServiceTarget(id), true)
+        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.readAloudServiceTarget(id))
         status = null
         tick++
     }
@@ -130,7 +140,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                 first = true,
                 onClick = {
                     controller.stop()
-                    VoicePrefs.setReadAloud(appContext, false)
+                    VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_OFF)
                     status = null
                     tick++
                 },
@@ -174,7 +184,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     subtitle = "Speaks the text in Read this text with the phone engine",
                     showIcon = false,
                     chevron = false,
-                    value = if (engineState.speaking) "Speaking..." else "Try",
+                    value = if (speaking || engineState.speaking) "Speaking..." else "Try",
                     onClick = {
                         controller.stop()
                         readNow { failure -> status = failure ?: "Reading the text with the phone engine." }
@@ -226,7 +236,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                 onDelete = {
                     controller.stop()
                     if (VoicePrefs.getReadAloudTarget(appContext) == targetForService) {
-                        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.READ_ALOUD_SYSTEM, false)
+                        // Fall back to the phone engine; auto-read is untouched (IMP-058).
+                        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_SYSTEM)
                     }
                     VoicePrefs.deleteCustomService(appContext, service.id)
                     tick++
@@ -265,10 +276,16 @@ fun ReadAloudRoot(onBack: () -> Unit) {
             )
         }
 
+        // IMP-058: auto-read is decoupled from the Off radio — toggling it
+        // writes only `auto_read_replies`, never the target, so the voice
+        // picker above stays visible with auto-read off. The switch is
+        // shown whenever a voice is picked; with Off selected there is no
+        // voice to read with, so it stays hidden (target-based, not
+        // auto-read-based).
         if (!off) {
             GroupLabel("When to read")
             GroupCard {
-                var autoRead by remember(tick) { mutableStateOf(VoicePrefs.getReadAloud(appContext)) }
+                var autoRead by remember(tick) { mutableStateOf(VoicePrefs.getAutoReadReplies(appContext)) }
                 ListRow(
                     title = "Read every answer aloud",
                     subtitle = "Speak each settled reply with the voice picked above",
@@ -278,7 +295,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     trailing = {
                         ShiinaSwitch(autoRead, onCheckedChange = { on ->
                             autoRead = on
-                            VoicePrefs.setReadAloud(appContext, on)
+                            VoicePrefs.setAutoReadReplies(appContext, on)
                             if (!on) controller.stop()
                         })
                     },
@@ -294,7 +311,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     playback is ReadAloudPlayback.Playing -> "Playing segment ${progress.index} of ${progress.total}."
                     playback is ReadAloudPlayback.Paused -> "Paused at segment ${progress.index} of ${progress.total}."
                     playback is ReadAloudPlayback.Loading -> "Synthesizing..."
-                    engineState.speaking -> "The phone engine is speaking."
+                    speaking || engineState.speaking -> "The phone engine is speaking."
                     else -> "Play reads the whole text above: it is cut into sentences and nothing is truncated."
                 },
                 style = ShiinaType.Caption, color = c.ink3,
@@ -317,7 +334,8 @@ fun ReadAloudRoot(onBack: () -> Unit) {
             }
         }
 
-        val busy = playback is ReadAloudPlayback.Playing || playback is ReadAloudPlayback.Paused
+        val busy = playback is ReadAloudPlayback.Playing || playback is ReadAloudPlayback.Paused ||
+            playback is ReadAloudPlayback.Loading
         ShiinaButton(
             text = "Play",
             enabled = !off && readText.isNotBlank() && !busy,
@@ -337,9 +355,12 @@ fun ReadAloudRoot(onBack: () -> Unit) {
             },
             large = false,
         )
+        // IMP-058: Stop follows the shared controller's speaking/playback
+        // state (plus the engine's own), so it enables while a system
+        // read started through the controller is actually speaking.
         ShiinaButton(
             text = "Stop",
-            enabled = busy || engineState.speaking,
+            enabled = busy || speaking || engineState.speaking,
             onClick = { controller.stop(); status = "Stopped." },
             large = false,
         )
@@ -358,7 +379,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
         }
         if (showVoices) {
             val voices = remember(engineState.ready, tick) {
-                if (engineState.ready) engine.voices().map { it.name } else emptyList()
+                if (engineState.ready) controller.voices().map { it.name } else emptyList()
             }
             GroupCard {
                 RadioRow(
@@ -369,7 +390,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                     first = true,
                     onClick = {
                         VoicePrefs.setVoiceName(appContext, null)
-                        engine.setVoiceParams(null, rate, VoicePrefs.getPitch(appContext))
+                        controller.setVoiceParams(null, rate, VoicePrefs.getPitch(appContext))
                         showVoices = false
                         tick++
                     },
@@ -382,7 +403,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                         first = false,
                         onClick = {
                             VoicePrefs.setVoiceName(appContext, name)
-                            engine.setVoiceParams(name, rate, VoicePrefs.getPitch(appContext))
+                            controller.setVoiceParams(name, rate, VoicePrefs.getPitch(appContext))
                             showVoices = false
                             tick++
                         },

@@ -407,8 +407,8 @@
 - [ ] **IMP-058** — **Fix `ReadAloudRoot` double-`TtsEngine` desync & self-hiding "Read every answer aloud" toggle**  
   - **Where:** `voice/ReadAloudPage.kt:60-66,253-267,314-318`, `voice/ReadAloudController.kt:44,144-154`  
   - **Problem:** `ReadAloudRoot` creates a second `TtsEngine` separate from `ReadAloudController`, so **Stop** stays disabled while speaking; **Read every answer aloud** writes the same pref as the **Off** radio button, hiding the voice picker when toggled off.  
-  - **Improvement:** Separate `read_aloud_target` (`off | system | service:<id>`) from `auto_read_replies: Boolean`, and observe `ReadAloudController`'s engine state directly.  
-  - **Test (`IMP-058`):** Tap **Play** in **Read aloud**, tap **Stop**, and toggle **Read every answer aloud** off. **Expected:** Stop is enabled and halts audio; voice picker stays visible when auto-read is off. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Improvement:** Separate `read_aloud_target` (`off | system | service:<id>`) from `auto_read_replies: Boolean`, and observe `ReadAloudController`'s engine state directly. DONE (code, CI test pending): page's private `TtsEngine` deleted; it collects `controller.engineState`/`controller.speaking` and routes engines/voices/voice-params through the controller; Stop enabled on `busy || speaking || engineState.speaking`; Off writes only `READ_ALOUD_OFF`, auto-read toggle writes only `auto_read_replies`, picker visibility is target-based only. Legacy `read_aloud` kept as read-fallback + mirrored write for older builds.  
+  - **Test (`IMP-058`):** Tap **Play** in **Read aloud**, tap **Stop**, and toggle **Read every answer aloud** off. **Expected:** Stop is enabled and halts audio; voice picker stays visible when auto-read is off. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED` — code fix landed uncommitted (no local Gradle per rule; verify on CI/device).
 
 - [ ] **IMP-059** — **Consolidate duplicate STT/TTS endpoint stores (`SpeechInputPage` vs `VoiceServicesRoot`) & wire fallback toggles**  
   - **Where:** `voice/SpeechInputPage.kt:277-370`, `voice/VoiceServices.kt:35-190`, `voice/VoicePrefs.kt:143-290`  

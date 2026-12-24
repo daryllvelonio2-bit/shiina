@@ -44,6 +44,10 @@ import kotlinx.coroutines.withContext
  *
  * The persisted choice lives in [VoicePrefs] (`speech_input_choice`) and is the
  * single source for what the rest of the app should use.
+ *
+ * IMP-059: the provider list reads [VoicePrefs.loadSttServices] — the merged
+ * vendor + custom STT store — so a service added in Voice services appears
+ * here (and vice versa); edit/delete sync the same-id row in the other store.
  */
 @Composable
 fun SpeechInputRoot(onBack: () -> Unit) {
@@ -301,7 +305,8 @@ fun SpeechInputRoot(onBack: () -> Unit) {
             ) { showPacks = true }
         }
 
-        val vendors = remember(tick) { VoicePrefs.loadVendorStt(context) }
+        // IMP-059: merged store — services added on Voice services appear here too.
+        val vendors = remember(tick) { VoicePrefs.loadSttServices(context) }
         vendors.forEach { config ->
             val entry = config.toEntry()
             val selected = choice == VoicePrefs.speechInputServiceTarget(config.id)

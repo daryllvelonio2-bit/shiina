@@ -63,11 +63,8 @@ object VoicePrefs {
 
     // ------------------------------------------------------------ read aloud
 
-    /** "Read every answer aloud" — off by default (P157). */
-    fun getReadAloud(context: Context): Boolean = prefs(context).getBoolean("read_aloud", false)
-    fun setReadAloud(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean("read_aloud", value).apply()
-    }
+    /** Master off (IMP-058): the [getReadAloudTarget] value meaning no read-aloud voice is picked at all. */
+    const val READ_ALOUD_OFF = "off"
 
     /** The phone's own speech engine is the read-aloud voice (M19). */
     const val READ_ALOUD_SYSTEM = "system"
@@ -75,22 +72,81 @@ object VoicePrefs {
     /** Prefix of the read-aloud target that points at a saved custom service: `service:<id>`. */
     const val READ_ALOUD_SERVICE_PREFIX = "service:"
 
-    /** Which voice read-aloud uses (M19): [READ_ALOUD_SYSTEM] or a `service:<id>` target. */
-    fun getReadAloudTarget(context: Context): String =
-        prefs(context).getString("read_aloud_target", READ_ALOUD_SYSTEM)?.takeIf { it.isNotBlank() } ?: READ_ALOUD_SYSTEM
+    /**
+     * Which voice read-aloud uses (M19; split by IMP-058): [READ_ALOUD_OFF],
+     * [READ_ALOUD_SYSTEM] or a `service:<id>` target. This is the master
+     * switch — `off` keeps read-aloud out of chat, the reader page and the
+     * voice picker — and it is independent of [getAutoReadReplies].
+     *
+     * Legacy fallback: builds before the split stored no `off` target; the
+     * old `read_aloud` boolean doubled as the master switch (`false` =
+     * off, `true` = the then-default system voice). A missing/blank target
+     * therefore resolves to `off` when the legacy flag is false (which
+     * includes fresh installs, matching the old disabled-by-default page)
+     * and to [READ_ALOUD_SYSTEM] when it is true.
+     */
+    fun getReadAloudTarget(context: Context): String {
+        val stored = prefs(context).getString("read_aloud_target", null)?.takeIf { it.isNotBlank() }
+        if (stored != null) return stored
+        return if (prefs(context).getBoolean("read_aloud", false)) READ_ALOUD_SYSTEM else READ_ALOUD_OFF
+    }
 
     fun setReadAloudTarget(context: Context, value: String) {
-        prefs(context).edit().putString("read_aloud_target", value.ifBlank { READ_ALOUD_SYSTEM }).apply()
-    }
-
-    /** IMP-030: pick the read-aloud voice and enable it in one editor (one
-     *  apply) instead of two single-key applies back-to-back. */
-    fun setReadAloudSelection(context: Context, target: String, enabled: Boolean) {
+        val target = value.ifBlank { READ_ALOUD_SYSTEM }
+        // Keep the legacy boolean readable by older builds: it mirrors
+        // "a voice is picked and auto-read is on" (compat only; new code
+        // reads the split keys).
         prefs(context).edit()
-            .putString("read_aloud_target", target.ifBlank { READ_ALOUD_SYSTEM })
-            .putBoolean("read_aloud", enabled)
+            .putString("read_aloud_target", target)
+            .putBoolean("read_aloud", target != READ_ALOUD_OFF && getAutoReadReplies(context))
             .apply()
     }
+
+    /** IMP-030: pick the read-aloud voice and set auto-read in one editor (one
+     *  apply) instead of two single-key applies back-to-back. IMP-058:
+     *  [enabled] now drives `auto_read_replies`; pass [READ_ALOUD_OFF] as
+     *  [target] for the master switch (which leaves auto-read untouched). */
+    fun setReadAloudSelection(context: Context, target: String, enabled: Boolean) {
+        val picked = target.ifBlank { READ_ALOUD_SYSTEM }
+        prefs(context).edit()
+            .putString("read_aloud_target", picked)
+            .putBoolean("auto_read_replies", enabled)
+            .putBoolean("read_aloud", picked != READ_ALOUD_OFF && enabled)
+            .apply()
+    }
+
+    /**
+     * "Read every answer aloud" (P157; split by IMP-058): automatic reads
+     * of settled replies. Independent of the `off` target — toggling this
+     * never hides the voice picker, and picking Off never rewrites it.
+     * Until the new key is first written it falls back to the legacy
+     * shared `read_aloud` boolean, so pre-split users keep their setting.
+     */
+    fun getAutoReadReplies(context: Context): Boolean =
+        if (prefs(context).contains("auto_read_replies")) {
+            prefs(context).getBoolean("auto_read_replies", false)
+        } else {
+            prefs(context).getBoolean("read_aloud", false)
+        }
+
+    fun setAutoReadReplies(context: Context, value: Boolean) {
+        prefs(context).edit()
+            .putBoolean("auto_read_replies", value)
+            .putBoolean("read_aloud", value && getReadAloudTarget(context) != READ_ALOUD_OFF)
+            .apply()
+    }
+
+    /**
+     * Legacy combined read-aloud state (pre-IMP-058), kept for existing
+     * callers: true only when a voice is picked (target is not `off`) and
+     * auto-read is on. New code reads [getReadAloudTarget] and
+     * [getAutoReadReplies] separately.
+     */
+    fun getReadAloud(context: Context): Boolean =
+        getReadAloudTarget(context) != READ_ALOUD_OFF && getAutoReadReplies(context)
+
+    /** Legacy setter (pre-IMP-058): now drives auto-read only; use [setReadAloudTarget] with [READ_ALOUD_OFF] for the master switch. */
+    fun setReadAloud(context: Context, value: Boolean) = setAutoReadReplies(context, value)
 
     fun readAloudServiceTarget(id: String): String = READ_ALOUD_SERVICE_PREFIX + id
 
@@ -137,7 +193,7 @@ object VoicePrefs {
         val choice = getSpeechInputChoice(context)
         if (!choice.startsWith(SPEECH_INPUT_SERVICE_PREFIX)) return null
         val id = choice.removePrefix(SPEECH_INPUT_SERVICE_PREFIX)
-        return loadVendorStt(context).firstOrNull { it.id == id }
+        return loadSttServices(context).firstOrNull { it.id == id }
     }
 
     /** TTS speech rate multiplier; 1f = normal. Persisted for the voice picker. */
@@ -204,7 +260,42 @@ object VoicePrefs {
         val apiKey: String = "",
     )
 
-    fun loadVendorStt(context: Context): List<VendorSttConfig> {
+    fun loadVendorStt(context: Context): List<VendorSttConfig> = loadSttServices(context)
+
+    /**
+     * IMP-059: the ONE STT endpoint store. Speech input used to read only
+     * `vendor_stt_json` ([VendorSttConfig]) while Voice services wrote only
+     * `custom_services_json` ([CustomVoiceService] STT rows), so a service
+     * added on one page never appeared on the other. Both readers now merge:
+     * vendor rows (vendor kind + language kept) plus custom STT rows
+     * ([CustomVoiceService.SPEECH_TO_TEXT]; the speech-input choice is the
+     * user's explicit enable, so the custom `enabled` flag does not filter
+     * here), de-duplicated by id with the vendor store winning a same-id
+     * collision (it carries the fuller model). Custom rows carry no vendor
+     * kind, so [VendorSttConfig.kind] stays blank and
+     * `VendorAsrRouting.kindOf` detects the protocol as before. Existing
+     * rows are read, never rewritten: no migration write, no key loss.
+     */
+    fun loadSttServices(context: Context): List<VendorSttConfig> {
+        val vendor = readVendorSttRaw(context)
+        val vendorIds = vendor.map { it.id }.toSet()
+        val custom = loadCustomServices(context)
+            .filter { it.kind == CustomVoiceService.SPEECH_TO_TEXT && it.id !in vendorIds }
+            .map { it.toVendorSttConfig() }
+        return vendor + custom
+    }
+
+    /** Projection of a custom STT service onto the vendor listen shape (IMP-059). */
+    fun CustomVoiceService.toVendorSttConfig(): VendorSttConfig = VendorSttConfig(
+        id = id,
+        name = name,
+        endpoint = endpoint,
+        model = model,
+        language = language,
+        apiKey = apiKey,
+    )
+
+    private fun readVendorSttRaw(context: Context): List<VendorSttConfig> {
         val raw = prefs(context).getString("vendor_stt_json", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -230,17 +321,37 @@ object VoicePrefs {
     fun saveVendorStt(context: Context, config: VendorSttConfig) {
         if (config.name.isBlank()) return
         if (!canOpenAll(context, "vendor_stt_json")) return
-        val next = loadVendorStt(context).filter { it.id != config.id } + config
+        val next = readVendorSttRaw(context).filter { it.id != config.id } + config
         writeVendorStt(context, next)
+        // IMP-059: keep a same-id custom STT row (created on Voice services)
+        // in step so the two readers never diverge on an edit.
+        val custom = loadCustomServices(context).firstOrNull { it.id == config.id }
+        if (custom != null) {
+            val synced = custom.copy(
+                name = config.name,
+                endpoint = config.endpoint,
+                model = config.model,
+                language = config.language,
+                apiKey = config.apiKey,
+            )
+            if (!canOpenAll(context, "custom_services_json")) return
+            writeCustomServices(
+                context,
+                loadCustomServices(context).filter { it.id != config.id } + synced,
+            )
+        }
     }
 
     fun deleteVendorStt(context: Context, id: String): Boolean {
         if (!canOpenAll(context, "vendor_stt_json")) return false
-        val current = loadVendorStt(context)
+        val current = readVendorSttRaw(context)
         val next = current.filter { it.id != id }
-        if (next.size == current.size) return false
-        writeVendorStt(context, next)
-        return true
+        val removed = next.size != current.size
+        if (removed) writeVendorStt(context, next)
+        // IMP-059: a service added on Voice services lives only in the custom
+        // store; deleting it from Speech input must remove it there too.
+        val customRemoved = deleteCustomService(context, id)
+        return removed || customRemoved
     }
 
     private fun writeVendorStt(context: Context, list: List<VendorSttConfig>) {
@@ -273,6 +384,8 @@ object VoicePrefs {
         val model: String = "",
         val apiKey: String = "",
         val enabled: Boolean = true,
+        /** IMP-059: STT language tag (mirrors [VendorSttConfig.language]); blank = Auto/detect. */
+        val language: String = "",
     ) {
         companion object {
             const val SPEECH_TO_TEXT = "Speech to text"
@@ -296,6 +409,7 @@ object VoicePrefs {
                             model = o.optString("model"),
                             apiKey = open(o.optString("apiKeySealed")),
                             enabled = o.optBoolean("enabled", true),
+                            language = o.optString("language"),
                         )
                     )
                 }
@@ -308,15 +422,42 @@ object VoicePrefs {
         if (!canOpenAll(context, "custom_services_json")) return
         val next = loadCustomServices(context).filter { it.id != service.id } + service
         writeCustomServices(context, next)
+        // IMP-059: keep a same-id vendor STT row in step (see [saveVendorStt]).
+        if (service.kind == CustomVoiceService.SPEECH_TO_TEXT) {
+            val vendor = readVendorSttRaw(context).firstOrNull { it.id == service.id }
+            if (vendor != null && canOpenAll(context, "vendor_stt_json")) {
+                val synced = vendor.copy(
+                    name = service.name,
+                    endpoint = service.endpoint,
+                    model = service.model,
+                    language = service.language,
+                    apiKey = service.apiKey,
+                )
+                writeVendorStt(
+                    context,
+                    readVendorSttRaw(context).filter { it.id != service.id } + synced,
+                )
+            }
+        }
     }
 
     fun deleteCustomService(context: Context, id: String): Boolean {
         if (!canOpenAll(context, "custom_services_json")) return false
         val current = loadCustomServices(context)
         val next = current.filter { it.id != id }
-        if (next.size == current.size) return false
-        writeCustomServices(context, next)
-        return true
+        val removed = next.size != current.size
+        if (removed) writeCustomServices(context, next)
+        // IMP-059: mirror of [deleteVendorStt] — a same-id vendor STT row
+        // (created on Speech input) must not outlive its custom twin.
+        val vendorRemoved = if (canOpenAll(context, "vendor_stt_json")) {
+            val vendorCurrent = readVendorSttRaw(context)
+            val vendorNext = vendorCurrent.filter { it.id != id }
+            if (vendorNext.size != vendorCurrent.size) {
+                writeVendorStt(context, vendorNext)
+                true
+            } else false
+        } else false
+        return removed || vendorRemoved
     }
 
     fun setCustomServiceEnabled(context: Context, id: String, enabled: Boolean) {
@@ -335,6 +476,7 @@ object VoicePrefs {
                 .put("kind", s.kind)
                 .put("endpoint", s.endpoint)
                 .put("model", s.model)
+                .apply { if (s.language.isNotBlank()) put("language", s.language) }
                 .put("apiKeySealed", sealedKey)
                 .put("enabled", s.enabled)
         }

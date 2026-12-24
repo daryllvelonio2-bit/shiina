@@ -18,6 +18,10 @@ import kotlinx.coroutines.launch
  *   transcribe on release through `transcribeEnabledPack`.
  * - `stt:<id>` → live vendor session ([vendorSttSession]).
  * Unknown/corrupt choices fall back to system — never a dead mic.
+ *
+ * IMP-059: with the "Fall back for speech to text" preference on
+ * ([VoicePrefs.getFallbackStt]), a vendor/pack session that errors settles
+ * once through the phone recognizer; the error is still reported first.
  */
 object VoiceSource {
     sealed interface Session {
@@ -30,6 +34,42 @@ object VoiceSource {
         override fun start() { controller.start() }
         override fun stop() { controller.stop() }
         override fun cancel() { controller.cancel() }
+    }
+
+    /**
+     * IMP-059 fallback: a vendor/pack session that errors before producing
+     * a final transcript retries once through the phone recognizer
+     * ([SystemSession]) when the fallback preference is on. The error is
+     * still reported to the caller first — the retry is additive, never a
+     * silent swallow — and only a started (non-cancelled) session retries.
+     */
+    private class FallbackVendorSession(
+        private val inner: Session,
+        private val system: Session,
+        private val fallBack: () -> Boolean,
+        private val onError: (Throwable) -> Unit,
+    ) : Session {
+        @Volatile private var started = false
+        @Volatile private var settled = false
+        override fun start() {
+            started = true
+            inner.start()
+        }
+        override fun stop() = inner.stop()
+        override fun cancel() {
+            started = false
+            settled = true
+            inner.cancel()
+        }
+        fun onFailure(error: Throwable) {
+            if (!started || settled) return
+            settled = true
+            onError(error)
+            if (fallBack()) system.start()
+        }
+        fun onSuccess() {
+            settled = true
+        }
     }
 
     private class UnavailableSession : Session {
@@ -100,18 +140,33 @@ object VoiceSource {
         val choice = VoicePrefs.getSpeechInputChoice(context)
         return when {
             choice == VoicePrefs.SPEECH_INPUT_OFF -> UnavailableSession()
-            VoicePrefs.speechInputPack(context) != null -> PackSession(context, onFinal = onFinal, onError = onError)
-            VoicePrefs.speechInputService(context) != null ->
-                VendorSession(
+            VoicePrefs.speechInputPack(context) != null -> {
+                // IMP-059: pack failure -> phone recognizer (fallback pref on).
+                var packSession: FallbackVendorSession? = null
+                val pack = PackSession(
+                    context,
+                    onFinal = { text -> packSession?.onSuccess(); onFinal(text) },
+                    onError = { error -> packSession?.onFailure(error) },
+                )
+                FallbackVendorSession(pack, SystemSession(system), { VoicePrefs.getFallbackStt(context) }, onError)
+                    .also { packSession = it }
+            }
+            VoicePrefs.speechInputService(context) != null -> {
+                // IMP-059: vendor failure -> phone recognizer (fallback pref on).
+                var vendorSession: FallbackVendorSession? = null
+                val vendor = VendorSession(
                     vendorSttSession(
                         VoicePrefs.speechInputService(context)!!,
                         VendorAsrCallbacks(
                             onPartial = { stable, tail -> onPartial(stable + tail) },
-                            onFinal = onFinal,
-                            onError = onError,
+                            onFinal = { text -> vendorSession?.onSuccess(); onFinal(text) },
+                            onError = { error -> vendorSession?.onFailure(error) },
                         ),
                     ),
                 )
+                FallbackVendorSession(vendor, SystemSession(system), { VoicePrefs.getFallbackStt(context) }, onError)
+                    .also { vendorSession = it }
+            }
             else -> SystemSession(system)
         }
     }

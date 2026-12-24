@@ -205,6 +205,10 @@ fun VoiceServicesScreen(onBack: () -> Unit) = VoiceServicesRoot(onBack)
  * [VoiceServicesRoot] — a second home for the same services job with no
  * callers. Custom services stay single-homed in [VoiceServicesRoot]
  * ([VoicePrefs.loadCustomServices] unchanged); nothing routed here.
+ *
+ * IMP-059: STT rows added here are merged into Speech input via
+ * [VoicePrefs.loadSttServices]; fallback toggles are consumed by the STT/TTS
+ * controllers (see VoiceSource / ReadAloudController).
  */
 @Composable
 fun VoiceFallbackSection() {

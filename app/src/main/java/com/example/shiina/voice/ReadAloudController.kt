@@ -2,6 +2,7 @@ package com.example.shiina.voice
 
 import android.content.Context
 import com.example.shiina.settings.TtsEngine
+import com.example.shiina.settings.TtsUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,8 +19,10 @@ import kotlinx.coroutines.launch
  * provider path).
  *
  * The host calls [speak] for every assistant reply (or only for replies it
- * chooses to read); nothing is spoken unless the persisted preference
- * ("Read every answer aloud", off by default) is on. [stop] halts playback
+ * chooses to read); nothing is spoken unless a voice is picked (the
+ * `read_aloud_target` master switch is not `off`) *and* "Read every answer
+ * aloud" (`auto_read_replies`, off by default) is on (IMP-058 split).
+ * [stop] halts playback
  * immediately. Rate/pitch/voice persisted in [VoicePrefs] are applied via
  * [TtsEngine.setVoiceParams] before each utterance.
  *
@@ -45,7 +48,24 @@ class ReadAloudController(context: Context) {
     private var ttsCreated = false
 
     // Lazy as well; constructing the player allocates nothing until it plays.
+    // One cached instance per controller (IMP-058): `playback`/`progress`
+    // read through this lazy delegate, so every observer shares the same
+    // player flows for the controller's life — including after `stop()`.
     private val player: ReadAloudPlayer by lazy { ReadAloudPlayer(appContext) }
+
+    /**
+     * The phone engine's own state (ready/speaking/error) straight from the
+     * single [TtsEngine] this controller owns (IMP-058). The read-aloud page
+     * used to construct a second private engine, so its `speaking`/`ready`
+     * never reflected reads started here and Stop stayed disabled while
+     * speaking. The engine is only created on first use (see [tts]); the
+     * flow is read through the lazy engine on each access, so a page that
+     * collects it before first use still observes the real engine's state
+     * once created — a not-yet-created engine reports the default (not
+     * ready, not speaking). Reading this property does create the engine
+     * object (no platform engine starts until it speaks).
+     */
+    val engineState: StateFlow<TtsUiState> get() = tts.state
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var reading: Job? = null
 
@@ -63,8 +83,16 @@ class ReadAloudController(context: Context) {
     /** Provider-path segment progress (1-based index out of total; 0/0 when idle). */
     val progress: StateFlow<ReadAloudProgress> get() = player.progress
 
-    /** Current persisted on/off state. */
-    fun enabled(): Boolean = VoicePrefs.getReadAloud(appContext)
+    /**
+     * Current persisted on/off state (IMP-058): the master switch only —
+     * true when a read-aloud voice is picked, i.e. the target is not `off`.
+     * Gates `speak`/`speakStreaming` together with [autoReadReplies] below;
+     * `read` (the page's explicit play button) ignores both.
+     */
+    fun enabled(): Boolean = VoicePrefs.getReadAloudTarget(appContext) != VoicePrefs.READ_ALOUD_OFF
+
+    /** "Read every answer aloud" (IMP-058): automatic settled-reply reads. Independent of the `off` master switch. */
+    fun autoReadReplies(): Boolean = VoicePrefs.getAutoReadReplies(appContext)
 
     /** True when read-aloud currently reads through a saved provider service instead of the phone engine. */
     fun usesProvider(): Boolean = readAloudModel(appContext) != null
@@ -77,14 +105,14 @@ class ReadAloudController(context: Context) {
      */
     fun speak(text: String) {
         if (text.isBlank()) return
-        if (!enabled()) return
+        if (!enabled() || !autoReadReplies()) return
         stop()
         val model = readAloudModel(appContext)
         if (model != null) {
             _error.value = null
             reading = scope.launch {
-                player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
-                    ?.let { _error.value = it }
+                val failure = player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
+                fallBackToEngine(text, failure)
             }
             return
         }
@@ -107,8 +135,8 @@ class ReadAloudController(context: Context) {
         if (model != null) {
             _error.value = null
             reading = scope.launch {
-                player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
-                    ?.let { _error.value = it }
+                val failure = player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
+                fallBackToEngine(text, failure)
             }
             return
         }
@@ -130,7 +158,7 @@ class ReadAloudController(context: Context) {
      * Returns false when read-aloud is off (callers then just show text).
      */
     fun speakStreaming(delta: String): Boolean {
-        if (!enabled() && !streamForced) return false
+        if (!streamForced && (!enabled() || !autoReadReplies())) return false
         if (delta.isEmpty()) return true
         val splitter = synchronized(streamLock) {
             streamSplitter ?: SentenceSplitter().also { streamSplitter = it }
@@ -195,13 +223,13 @@ class ReadAloudController(context: Context) {
         // System path: queue behind the current utterance, never flush.
         val cleaned = SentenceSplitter.clean(piece)
         if (cleaned.isBlank()) return
-        ttsCreated = true
-        tts.setVoiceParams(
+        val engine = ensureEngine()
+        engine.setVoiceParams(
             voiceName = VoicePrefs.getVoiceName(appContext),
             rate = VoicePrefs.getRate(appContext),
             pitch = VoicePrefs.getPitch(appContext),
         )
-        tts.speakQueued(cleaned)
+        engine.speakQueued(cleaned)
         _speaking.update { true }
     }
 
@@ -223,13 +251,15 @@ class ReadAloudController(context: Context) {
                 } ?: break
                 // The player failure lands on its own state; keep draining the
                 // queue so one bad segment does not strand the rest of the reply.
+                // IMP-059: with fallback on, the failed segment is re-read on
+                // the phone engine (failure stays published first).
                 val failure = player.speak(
                     model,
                     piece,
                     VoicePrefs.getVoiceName(appContext),
                     VoicePrefs.getRate(appContext),
                 )
-                if (failure != null) _error.value = failure
+                fallBackToEngine(piece, failure)
             }
         } finally {
             _speaking.update { false }
@@ -247,13 +277,43 @@ class ReadAloudController(context: Context) {
         stop()
         val model = readAloudModel(appContext)
         if (model == null) {
-            speakOnEngine(text)
-            return null
+            val failure = speakOnEngine(text)
+            if (failure != null) _error.value = failure
+            return failure
         }
         _error.value = null
         val failure = player.speak(model, text, VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
-        if (failure != null) _error.value = failure
+        // IMP-059: explicit page read — failure still returns to the caller,
+        // and with fallback on the text is also re-read on the phone engine.
+        fallBackToEngine(text, failure)
         return failure
+    }
+
+    /**
+     * IMP-059: provider failure with the "Fall back for text to speech"
+     * preference on ([VoicePrefs.getFallbackTts]) re-reads [text] on the
+     * phone engine. The failure stays published on [error] first — the
+     * fallback is additive, never a silent swallow. Returns true when the
+     * fallback engine was asked to speak.
+     */
+    private fun fallBackToEngine(text: String, failure: String?): Boolean {
+        if (failure == null) return false
+        if (!VoicePrefs.getFallbackTts(appContext)) return false
+        _error.value = failure
+        speakOnEngine(text)
+        return true
+    }
+
+    /** Engines installed on this phone (read from PackageManager; never creates the engine). */
+    fun installedEngines(): List<String> = tts.installedEngines()
+
+    /** Voices the ready phone engine exposes; empty before it has started. */
+    fun voices(): List<android.speech.tts.Voice> = tts.voices()
+
+    /** Forward a picked voice/rate/pitch to the phone engine (created on first use). */
+    fun setVoiceParams(voiceName: String?, rate: Float, pitch: Float) {
+        ttsCreated = true
+        tts.setVoiceParams(voiceName, rate, pitch)
     }
 
     /** Pause a provider read; false when the phone engine is the target (it cannot pause) or nothing is playing. */
@@ -290,17 +350,34 @@ class ReadAloudController(context: Context) {
     /** True when the platform TTS reports ready (mirrors the engine state). */
     fun ready(): Boolean = if (ttsCreated) tts.state.value.ready else false
 
-    /** One cleaned utterance on the phone engine: markup is decoration, not something a voice reads out. */
-    private fun speakOnEngine(text: String) {
+    /**
+     * One cleaned utterance on the phone engine: markup is decoration, not
+     * something a voice reads out. Returns the engine's own failure
+     * (`TtsUiState.error` after the speak attempt), or null when the
+     * utterance was handed to the engine — the engine may still be
+     * initialising, in which case its state flow reports the outcome.
+     */
+    private fun speakOnEngine(text: String): String? {
         val cleaned = SentenceSplitter.clean(text)
-        if (cleaned.isBlank()) return
-        ttsCreated = true
-        tts.setVoiceParams(
+        if (cleaned.isBlank()) return null
+        val engine = ensureEngine()
+        engine.setVoiceParams(
             voiceName = VoicePrefs.getVoiceName(appContext),
             rate = VoicePrefs.getRate(appContext),
             pitch = VoicePrefs.getPitch(appContext),
         )
-        tts.speak(cleaned)
-        _speaking.update { true }
+        engine.speak(cleaned)
+        // IMP-058: mirror the engine's real state instead of claiming
+        // speech unconditionally — an uninitialised/refused engine must
+        // not light up `_speaking` (and the page's Stop) for audio that
+        // never started; the engine flow later flips `speaking` on start.
+        _speaking.update { engine.state.value.speaking }
+        return engine.state.value.error
+    }
+
+    /** The single phone engine, created (and marked) on first use. */
+    private fun ensureEngine(): TtsEngine {
+        ttsCreated = true
+        return tts
     }
 }
