@@ -248,8 +248,9 @@ object ModelProfiles {
                     if (eo != null) {
                         eo.keys().forEach { k ->
                             val role = runCatching { ModelRole.valueOf(k) }.getOrNull() ?: return@forEach
-                            val v = eo.optString(k).takeIf { it.isNotBlank() && it in EFFORTS_OK }
-                            efforts[role] = v
+                            eo.optString(k).takeIf { it.isNotBlank() && it in EFFORTS_OK }?.let { v ->
+                                efforts[role] = v
+                            }
                         }
                     }
                     add(

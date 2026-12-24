@@ -75,6 +75,7 @@ object ProactiveDigest {
     fun dueSlot(nowMs: Long, morning: String, evening: String, lastMorningDay: Long, lastEveningDay: Long, zone: ZoneId = ZoneId.systemDefault()): Slot? {
         val zoned = Instant.ofEpochMilli(nowMs).atZone(zone)
         val day = zoned.toLocalDate().toEpochDay()
+        if (lastEveningDay == day) return null
         // Qualifying slots in chronological order; deliver the MOST RECENT one
         // that is still undelivered (09:00 with an 08:00 morning time delivers
         // MORNING; 21:00 with 08:00+20:00 delivers EVENING, not MORNING).

@@ -76,11 +76,11 @@ fun planDueState(plan: Plan, nowMs: Long): PlanDueState {
     val missed = com.example.shiina.core.trigger.overdueSlotCount(def, nowMs)
     val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(def.catchUpPolicyId)
     val label = when {
-        missed > 1L -> when (policy) {
+        missed > 1L || (missed == 1L && def.calendarTime != null) -> when (policy) {
             com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED ->
                 "Overdue — $missed missed · will be skipped"
             com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH ->
-                "Overdue — $missed missed · will run each"
+                "Overdue — $missed missed · will run each missed"
             com.example.shiina.core.trigger.CatchUpPolicy.CATCH_UP_ONCE ->
                 "Overdue — $missed missed · will catch up once"
         }

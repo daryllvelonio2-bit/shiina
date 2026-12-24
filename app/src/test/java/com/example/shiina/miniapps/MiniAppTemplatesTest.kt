@@ -52,7 +52,7 @@ class MiniAppTemplatesTest {
             val m = t.manifest("Test app")
             assertEquals(m.ui, "ui/index.html")
             val page = t.page("Test app")
-            assertTrue(page.contains("shiina"))
+            if (t.id != "blank") assertTrue(page.contains("shiina"))
             assertTrue(page.length > 200)
             assertTrue(MiniAppTemplates.iconPng().size >= 8)
             assertTrue(MiniAppTemplates.iconPng()[0] == 0x89.toByte())

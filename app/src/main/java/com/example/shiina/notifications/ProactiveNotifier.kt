@@ -55,7 +55,7 @@ import java.util.UUID
 object ProactiveNotifier {
 
     const val CHANNEL_ID = "shiina_proactive"
-    const val GROUP_PREFIX = "shiina.proactive."
+    const val GROUP_PREFIX = "com.example.shiina.PROACTIVE."
     const val EXTRA_PACKAGE = "proactive_package"
     const val KEY_REPLY = "proactive_reply"
     const val ACTION_REPLY = "com.example.shiina.notifications.PROACTIVE_REPLY"

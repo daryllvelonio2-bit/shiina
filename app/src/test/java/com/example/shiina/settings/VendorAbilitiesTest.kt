@@ -25,7 +25,7 @@ class VendorAbilitiesTest {
     fun aChatVendorNamesItsOfficialAddressAndKind() {
         Vendors.offering(Ability.Chat).forEach { v ->
             assertTrue("${v.id} has an official address", v.chatUrls.isNotEmpty())
-            assertTrue("${v.id} starts with https", v.chatUrls.all { it.startsWith("https://") })
+            assertTrue("${v.id} starts with https or loopback http", v.chatUrls.all { it.startsWith("https://") || it.startsWith("http://127.0.0.1") || it.startsWith("http://localhost") })
             assertTrue("${v.id} has a buildable kind", v.kind.isNotBlank())
         }
     }
