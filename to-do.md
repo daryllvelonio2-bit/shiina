@@ -416,17 +416,18 @@
   - **Improvement:** Unify STT endpoints into one store and wire `getFallbackStt()`/`getFallbackTts()` into the controllers.  
   - **Test (`IMP-059`):** Add an STT provider once and trigger a failing TTS provider with fallback ON. **Expected:** STT appears in **Speech input** and TTS falls back to system speech. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-060** — **Speak replies aloud in `VoiceCallRoot`, seal transcripts, & replace disabled button**  
+- [x] **IMP-060** — **Speak replies aloud in `VoiceCallRoot`, seal transcripts, & replace disabled button**  
   - **Where:** `voice/VoiceCall.kt:87-148,197-225,404-415`  
   - **Problem:** **Voice call** never invokes `ReadAloudController` to speak replies, stores transcripts in plaintext `records.json`, and shows a permanently disabled `"Hold ball to talk"` button.  
   - **Improvement:** Wire `ReadAloudController` playback (with Mute toggle), seal `userText`/`assistantText` via `SecretEnvelope`, and replace the disabled button with a caption or active Push-to-Talk/Cancel control.  
-  - **Test (`IMP-060`):** Hold the orb in **Voice call**, ask a question, and inspect `files/voice-calls/records.json`. **Expected:** Reply is spoken aloud and JSON fields are sealed. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-060`):** Hold the orb in **Voice call**, ask a question, and inspect `files/voice-calls/records.json`. **Expected:** Reply is spoken aloud and JSON fields are sealed. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED` — code fix landed uncommitted (no local Gradle per rule; verify on CI/device).  
+  - DONE (code, CI test pending): (a) playback was already wired by IMP-177/178 (`ReadAloudHolder.controller` + `streamForced`; `settleTurn` speaks via `speakStreaming`/`speakCall`) — added the missing session-only **Mute replies** switch (`readAloud.stop()` on enable, `muted()` gate in `settleTurn`). (b) `VoiceCallStore` now seals `userText`/`assistantText` as `userTextSealed`/`assistantTextSealed` via `SecretEnvelope` (VoicePrefs/CallStores helpers, fail-closed) and unseals on read with legacy-plaintext fallback (read-once migration, re-sealed on next write). (c) the disabled `Hold ball to talk` button no longer exists anywhere — the ball is the active hold-to-talk control (`VoiceCallBall` press/release) with a status caption, so no second gesture was added.  
 
-- [ ] **IMP-061** — **Fix negative step numbering (`-6.`) in `TeachCaptureSection` & add floating Recording pill**  
+- [x] **IMP-061** — **Fix negative step numbering (`-6.`) in `TeachCaptureSection` & add floating Recording pill**  
   - **Where:** `skills/TeachScreen.kt:377-465`  
   - **Problem:** `${liveSteps.size - 7 + i}.` prints negative numbers when <8 steps are captured, and no floating HUD exists while demonstrating in another app.  
-  - **Improvement:** Compute `${(liveSteps.size - shown.size) + i + 1}.` and display a compact `OverlayHost` pill (`Recording · N steps · Pause/Finish`) during recording.  
-  - **Test (`IMP-061`):** Start a Teach demonstration and tap 2 buttons in another app. **Expected:** Floating Stop pill is visible and steps number `1.`, `2.` (never negative). **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Improvement:** Compute `${(liveSteps.size - shown.size) + i + 1}.` and display a compact `OverlayHost` pill (`Recording · N steps · Pause/Finish`) during recording. Numbering was already landed (`firstShownIndex + i + 1`); the pill now opens from the connected `ScreenAccessibility` service (`TYPE_ACCESSIBILITY_OVERLAY`, no draw-over-apps permission) at `start()` and is wired to the same `pauseCapture()`/`resumeCapture()`/`finish()` callbacks as the in-page buttons, closing on finish/dispose.  
+  - **Test (`IMP-061`):** Start a Teach demonstration and tap 2 buttons in another app. **Expected:** Floating Stop pill is visible and steps number `1.`, `2.` (never negative). **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED` (code done in `TeachScreen.kt`; device verification pending)
 
 - [ ] **IMP-062** — **Add interactive Active Call controls & wire `"New outgoing AI call"` row in `CallSettingsRoot`**  
   - **Where:** `calls/CallSettingsRoot.kt:210-219,294-302`  

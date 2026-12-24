@@ -49,6 +49,10 @@ import com.example.shiina.core.learn.teach.teachGoalAccepted
 import com.example.shiina.core.learn.teach.TEACH_VAR_NAME
 import com.example.shiina.core.learn.teach.teachExtractVars
 import com.example.shiina.a11y.AccessibilityTeachCapture
+import com.example.shiina.a11y.OverlayPlacement
+import com.example.shiina.a11y.OverlayWindow
+import com.example.shiina.a11y.ScreenAccessibility
+import com.example.shiina.ui.theme.ShiinaTheme
 import com.example.shiina.settings.SkillsRegistry
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.GroupCard
@@ -471,6 +475,22 @@ fun TeachCaptureSection(
     androidx.compose.runtime.DisposableEffect(captureJob) {
         onDispose { captureJob?.cancel() }
     }
+    // IMP-061: floating recording pill state. The accessibility service
+    // that OverlayHost draws through is the same one TeachCapture
+    // observes through (TYPE_ACCESSIBILITY_OVERLAY needs no
+    // draw-over-apps permission and no extra service); when it is not
+    // connected there is simply no pill, never a simulated one.
+    var pillWindow by remember { mutableStateOf<OverlayWindow?>(null) }
+    val pillSteps = remember { mutableStateOf(0) }
+    val pillPaused = remember { mutableStateOf(false) }
+
+    // IMP-061: dispose/cancel of this section always removes the pill.
+    val latestPill = androidx.compose.runtime.rememberUpdatedState(pillWindow)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            latestPill.value?.close()
+        }
+    }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<com.example.shiina.core.learn.skills.PersonalSkill?>(null) }
@@ -507,18 +527,143 @@ fun TeachCaptureSection(
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(32)
         session = TeachSession(id = id, goal = goal.trim(), phase = TeachPhase.Recording)
         recording = true
+        pillSteps.value = 0
+        pillPaused.value = false
+        // IMP-061: open the floating pill now that recording is active. It
+        // is shown only while recording (closed by finish() above and by
+        // the DisposableEffect below on dispose/cancel). A null service
+        // or a refused window means no pill — recording continues in-page.
+        val pillService = ScreenAccessibility.instance.value
+        if (pillService != null && pillWindow == null) {
+            val host = pillService.overlays()
+            val area = host.area()
+            val density = pillService.resources.displayMetrics.density
+            val topInset = area.insetTop + (8 * density).toInt()
+            pillWindow = host.open(
+                OverlayPlacement(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL, y = topInset),
+            ) {
+                ShiinaTheme {
+                    val pColors = LocalShiinaColors.current
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(50),
+                        color = pColors.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, pColors.hair),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (pillPaused.value) "Paused \u00b7 ${pillSteps.value} step(s)" else "Recording \u00b7 ${pillSteps.value} step(s)",
+                                style = ShiinaType.Label, color = pColors.ink,
+                            )
+                            Text(
+                                if (pillPaused.value) "Resume" else "Pause",
+                                style = ShiinaType.Label, color = pColors.accent,
+                                modifier = Modifier.clickable {
+                                    if (pillPaused.value) resumeCapture() else pauseCapture()
+                                }.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                            Text(
+                                "Finish",
+                                style = ShiinaType.Label, color = pColors.accent,
+                                modifier = Modifier.clickable { finish() }.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 capture.observe { obs ->
                     val current = session ?: return@observe
-                    session = TeachTrace.reduce(current, obs, ownPackage)
+                    val reduced = TeachTrace.reduce(current, obs, ownPackage)
+                    session = reduced
+                    // IMP-061: keep the floating pill's count in step.
+                    pillSteps.value = reduced.steps.size
+                }
+            }
+        }
+    }
+
+    fun pauseCapture() {
+        paused = true
+        pillPaused.value = true
+        captureJob?.cancel()
+        captureJob = null
+    }
+
+    fun resumeCapture() {
+        paused = false
+        pillPaused.value = false
+        // IMP-061: if the pill was unavailable at start (no service then),
+        // try once more on resume; still best-effort, never simulated.
+        if (pillWindow == null) {
+            val svc = ScreenAccessibility.instance.value
+            if (svc != null) {
+                val host = svc.overlays()
+                val topInset = host.area().insetTop + (8 * svc.resources.displayMetrics.density).toInt()
+                pillWindow = host.open(
+                    OverlayPlacement(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL, y = topInset),
+                ) {
+                    ShiinaTheme {
+                        val pColors = LocalShiinaColors.current
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(50),
+                            color = pColors.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, pColors.hair),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (pillPaused.value) "Paused \u00b7 ${pillSteps.value} step(s)" else "Recording \u00b7 ${pillSteps.value} step(s)",
+                                    style = ShiinaType.Label, color = pColors.ink,
+                                )
+                                Text(
+                                    if (pillPaused.value) "Resume" else "Pause",
+                                    style = ShiinaType.Label, color = pColors.accent,
+                                    modifier = Modifier.clickable {
+                                        if (pillPaused.value) resumeCapture() else pauseCapture()
+                                    }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    "Finish",
+                                    style = ShiinaType.Label, color = pColors.accent,
+                                    modifier = Modifier.clickable { finish() }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val current = session ?: return
+        captureJob?.cancel()
+        captureJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                capture.observe { obs ->
+                    val s2 = session ?: return@observe
+                    val reduced = TeachTrace.reduce(s2, obs, ownPackage)
+                    session = reduced
+                    // IMP-061: keep the floating pill's count in step.
+                    pillSteps.value = reduced.steps.size
                 }
             }
         }
     }
 
     fun finish() {
+        // IMP-061: the pill lives only while recording; finish removes it.
+        pillWindow?.close()
+        pillWindow = null
+        pillSteps.value = 0
+        pillPaused.value = false
         // IMP-147: stop observing — the old fire-and-forget launch leaked
         // the collector past the review screen and kept mutating state.
         captureJob?.cancel()
@@ -631,27 +776,9 @@ fun TeachCaptureSection(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShiinaButton("Finish demonstration", { finish() }, enabled = !busy, modifier = Modifier.weight(1f))
                 if (paused) {
-                    ShiinaButton("Resume", {
-                        paused = false
-                        val current = session
-                        if (current != null) {
-                            captureJob?.cancel()
-                            captureJob = scope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    capture.observe { obs ->
-                                        val s = session ?: return@observe
-                                        session = TeachTrace.reduce(s, obs, ownPackage)
-                                    }
-                                }
-                            }
-                        }
-                    }, enabled = !busy, large = false)
+                    ShiinaButton("Resume", { resumeCapture() }, enabled = !busy, large = false)
                 } else {
-                    ShiinaButton("Pause", {
-                        paused = true
-                        captureJob?.cancel()
-                        captureJob = null
-                    }, enabled = !busy, large = false)
+                    ShiinaButton("Pause", { pauseCapture() }, enabled = !busy, large = false)
                 }
             }
         } else if (reviewing) {
@@ -661,6 +788,9 @@ fun TeachCaptureSection(
         }
         val liveSteps = live?.steps.orEmpty()
         val shown = liveSteps.takeLast(8)
+        // IMP-061: number from the first shown step, 1-based, never
+        // negative: (liveSteps.size - shown.size) + i + 1. The old
+        // `size - 7 + i` went negative below 8 steps.
         val firstShownIndex = liveSteps.size - shown.size
         shown.forEachIndexed { i, step ->
             val absIndex = firstShownIndex + i + 1

@@ -43,6 +43,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.core.secure.SecretEnvelope
+import com.example.shiina.settings.DEFAULT_KEY_ALIAS
+import com.example.shiina.settings.KeyCipher
+import com.example.shiina.settings.KeystoreKeyCipher
 import com.example.shiina.setup.VoiceInputController
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ListRow
@@ -101,7 +105,11 @@ data class VoiceCallRecord(
     val error: String? = null,
 )
 
-/** org.json call-record store: one JSON document per call session turn set. */
+/** org.json call-record store: one JSON document per call session turn set.
+ * IMP-060: transcripts ([VoiceCallRecord.userText]/[VoiceCallRecord.assistantText])
+ * are sealed on write as `userTextSealed`/`assistantTextSealed` fields via
+ * [SecretEnvelope] (same helpers/shape as VoicePrefs/CallStores); legacy
+ * plaintext rows still load and are re-sealed on the next write. */
 object VoiceCallStore {
     const val DIR_NAME = "voice-calls"
     private const val FILE_NAME = "records.json"
@@ -123,14 +131,34 @@ object VoiceCallStore {
                         VoiceCallRecord(
                             id = o.optString("id"),
                             startedAtMillis = o.optLong("startedAtMillis"),
-                            userText = o.optString("userText"),
-                            assistantText = o.optString("assistantText").takeIf { it.isNotBlank() },
+                            // IMP-060: sealed fields win; a legacy plaintext
+                            // row (pre-sealing build) reads as-is (read-once
+                            // migration — the next write seals it). A sealed
+                            // value that does not open reads empty, never as
+                            // the plaintext field (same rule as MemoryStore).
+                            userText = unsealField(o, "userTextSealed", "userText"),
+                            assistantText = unsealField(o, "assistantTextSealed", "assistantText")
+                                .takeIf { it.isNotBlank() },
                             error = o.optString("error").takeIf { it.isNotBlank() },
                         )
                     )
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    // IMP-060: transcript sealing, same helpers/shape as VoicePrefs/CallStores
+    // (KeystoreKeyCipher under DEFAULT_KEY_ALIAS via SecretEnvelope).
+    private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+
+    /** Sealed form of [value]; null when blank or the key cannot seal (fail closed — never plaintext). */
+    private fun seal(value: String?): String? =
+        value?.takeIf { it.isNotBlank() }?.let { runCatching { SecretEnvelope.sealText(cipher(), it) }.getOrNull() }
+
+    /** Opens [sealedKey]; absent sealed field falls back to the legacy plaintext [legacyKey]. */
+    private fun unsealField(o: JSONObject, sealedKey: String, legacyKey: String): String = when {
+        o.has(sealedKey) -> runCatching { SecretEnvelope.openText(cipher(), o.optString(sealedKey)) }.getOrNull().orEmpty()
+        else -> o.optString(legacyKey)
     }
 
     fun append(context: Context, record: VoiceCallRecord) {
@@ -155,8 +183,12 @@ object VoiceCallStore {
                 JSONObject()
                     .put("id", r.id)
                     .put("startedAtMillis", r.startedAtMillis)
-                    .put("userText", r.userText)
-                    .put("assistantText", r.assistantText ?: JSONObject.NULL)
+                    // IMP-060: transcripts are sealed on write (fail closed:
+                    // a value whose key cannot seal writes ""/NULL, never
+                    // plaintext — CallStores rule). Legacy plaintext values
+                    // loaded above are re-sealed here on the next write.
+                    .put("userTextSealed", seal(r.userText) ?: "")
+                    .put("assistantTextSealed", seal(r.assistantText) ?: JSONObject.NULL)
                     .put("error", r.error ?: JSONObject.NULL)
             )
         }
@@ -185,7 +217,9 @@ object VoiceCallStore {
  * fall back to the settled reply, spoken through the call path
  * ([ReadAloudController.speakCall]) so the call never waits for the
  * whole reply before sound starts and never stays silent just because
- * the chat-wide read-aloud preference is off.
+ * the chat-wide read-aloud preference is off. IMP-060: a session-only
+ * "Mute replies" switch stops playback ([ReadAloudController.stop]) at
+ * once and silences further replies in this call until turned off.
  *
  * Host wiring is the caller's job: the app-side bridge exists in this
  * package — [ChatVoiceCallHost] drives the live `ChatState` through its
@@ -241,6 +275,10 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     var assistantLine by remember { mutableStateOf<String?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
     var handsFree by remember { mutableStateOf(VoicePrefs.getHandsFree(appContext)) }
+    // IMP-060: mute replies for this call (session-only). Turning it on stops
+    // playback at once via the shared controller; settleTurn's muted check
+    // keeps later deltas/settled replies silent until it is turned off.
+    var muted by remember { mutableStateOf(false) }
     var routeLabel by remember { mutableStateOf<String?>(null) }
     // IMP-177: with an enabled offline voice pack the streaming VAD capture
     // (Silero when a model file exists, energy detection otherwise) endpoints
@@ -368,6 +406,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 { assistantLine = it }, { statusLine = it },
                 { records = VoiceCallStore.load(appContext) },
                 isCurrent = { turnEpoch == epoch },
+                muted = { muted },
             )
         }
     }
@@ -383,6 +422,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 { records = VoiceCallStore.load(appContext) },
                 error = voiceState.error,
                 isCurrent = { turnEpoch == epoch },
+                muted = { muted },
             )
         }
     }
@@ -494,6 +534,15 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                     }
                 })
             }
+            // IMP-060: Mute toggle — stops playback via the shared controller
+            // and silences the rest of this call's replies until turned off.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Mute replies", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                ShiinaSwitch(checked = muted, onCheckedChange = { on ->
+                    muted = on
+                    if (on) readAloud.stop()
+                })
+            }
             val routeText = routeLabel ?: routerState.routeNote
             if (routeText != null) {
                 Spacer(Modifier.height(4.dp))
@@ -570,6 +619,8 @@ private suspend fun settleTurn(
     error: String? = null,
     /** False once a barge-in interrupted this turn (silences remaining TTS). */
     isCurrent: () -> Boolean = { true },
+    /** IMP-060: true while the call's Mute toggle is on (silences this turn's TTS). */
+    muted: () -> Boolean = { false },
 ) {
     if (host == null) {
         val record = VoiceCallRecord(userText = text, assistantText = null, error = error)
@@ -582,10 +633,10 @@ private suspend fun settleTurn(
     var streamed = false
     val reply = try {
         val streaming = host.respondStreaming(text) { delta ->
-            if (isCurrent()) streamed = readAloud.speakStreaming(delta)
+            if (isCurrent() && !muted()) streamed = readAloud.speakStreaming(delta)
         }
         if (streaming != null) {
-            if (isCurrent()) readAloud.finishStreaming()
+            if (isCurrent() && !muted()) readAloud.finishStreaming()
             streaming
         } else {
             host.respondAsync(text)
@@ -597,7 +648,7 @@ private suspend fun settleTurn(
     }
     // Speak a settled (non-streamed) reply through the call path, which
     // speaks even when the chat-wide read-aloud preference is off.
-    if (reply != null && !streamed && isCurrent()) {
+    if (reply != null && !streamed && isCurrent() && !muted()) {
         readAloud.speakCall(reply)
     }
     val record = VoiceCallRecord(userText = text, assistantText = reply, error = error)
