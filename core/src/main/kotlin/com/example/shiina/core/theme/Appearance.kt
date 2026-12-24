@@ -213,7 +213,14 @@ object Appearance {
     ): Float {
         if (!apiSupportsBlur || !hasCustomBackground) return 0f
         val studio = clampBlurDp(backgroundBlurDp)
-        val wanted = if (studio > 0f) studio else if (defaultWhenZero) GLASS_DEFAULT_BLUR_DP else return 0f
+        // A negative slider value floors at GLASS_MIN_BLUR_DP (test-pinned);
+        // exactly 0 means "unset" and takes the default (or off).
+        val wanted = when {
+            studio > 0f -> studio
+            backgroundBlurDp < 0f -> GLASS_MIN_BLUR_DP
+            defaultWhenZero -> GLASS_DEFAULT_BLUR_DP
+            else -> return 0f
+        }
         return wanted.coerceIn(GLASS_MIN_BLUR_DP, GLASS_MAX_BLUR_DP)
     }
 
