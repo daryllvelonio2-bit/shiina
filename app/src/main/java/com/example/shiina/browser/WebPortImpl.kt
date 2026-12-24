@@ -208,6 +208,19 @@ class WebPortImpl(private val store: BrowserStore) :
     }
 
     /**
+     * IMP-119: if this tab already has a CDP session (attached by an earlier
+     * DevTools path), start its network tracker now — before loadUrl — so
+     * the ledger covers this navigation's first requests instead of only
+     * attaching lazily at the first captures call (which misses them).
+     * Never attaches a new session for a mere navigation.
+     */
+    private fun startExistingSessionTracker(tab: BrowserTab) {
+        val session = WebDevtoolsHost.session(tab.id) ?: return
+        startTrackerEagerly(tab, session)
+        markActionIfTracked(tab)
+    }
+
+    /**
      * Polish (P131 lazy-start): start (or reuse) the tab's network tracker
      * at attach time so the ledger covers the first navigation. Idempotent
      * per session; a start failure is swallowed (honest `devtools_unavailable`
@@ -351,9 +364,15 @@ class WebPortImpl(private val store: BrowserStore) :
         // just to fill the field (null = no DevTools signal, per contract).
         val settledTracker = existingTracker(tab)
         markActionIfTracked(tab)
+        // IMP-119: start the tracker at navigate time when a session
+        // already exists, so first-request coverage is not missed.
+        startExistingSessionTracker(tab)
         val wv = onMain { currentWebView(tab) }
-        // Register the waiter before loadUrl so a fast finish cannot race past it.
-        val waiterStarted = onMain {
+        // IMP-119: arm the waiter AND mark loading before loadUrl, so a
+        // fast finish can neither complete before the waiter exists nor
+        // leave awaitLoadFinished returning on a stale not-loading.
+        onMain {
+            tab.setLoading(true)
             loadWaiters.getOrPut(tab.id) { mutableListOf() }
         }
         onMain { wv.loadUrl(trimmed) }
@@ -384,12 +403,21 @@ class WebPortImpl(private val store: BrowserStore) :
 
     /** Suspends until the current load of [tab] finishes (already-finished loads return at once). */
     private suspend fun awaitLoadFinished(tab: BrowserTab, timeoutMs: Long): Boolean {
+        // IMP-119: register first, then re-check loading under the lock —
+        // checking `loading` before registering loses a fast finish that
+        // lands between the check and the registration (waiter never runs).
         if (!tab.loading.value) return true
         val done = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<Unit> { cont ->
-                synchronized(loadWaiters) {
-                    loadWaiters.getOrPut(tab.id) { mutableListOf() } += cont
+                val alreadyFinished = synchronized(loadWaiters) {
+                    if (!tab.loading.value) {
+                        true
+                    } else {
+                        loadWaiters.getOrPut(tab.id) { mutableListOf() } += cont
+                        false
+                    }
                 }
+                if (alreadyFinished && cont.isActive) cont.resume(Unit)
                 cont.invokeOnCancellation {
                     synchronized(loadWaiters) { loadWaiters[tab.id]?.remove(cont) }
                 }
@@ -461,7 +489,8 @@ class WebPortImpl(private val store: BrowserStore) :
         }
         val raw = evalJsBlocking(wv, DIGEST_JS, READ_SCRIPT_TIMEOUT_MS)
         val digestObj = parseDigest(raw) ?: return PageText(
-            url = wv.url.orEmpty(), title = tab.title.value, text = "",
+            // IMP-119: wv.url is main-thread state — read it on Main.
+            url = onMain { wv.url.orEmpty() }, title = tab.title.value, text = "",
             links = emptyList(), images = emptyList(), truncated = false, nextOffset = null,
         )
         val digest = com.example.shiina.core.cap.web.PageDigest.parse(digestObj)
@@ -597,7 +626,7 @@ class WebPortImpl(private val store: BrowserStore) :
 
     /** Refuses model JS that would mutate / navigate / touch secrets / use the network. */
     private fun evaluateRefusal(script: String): EvalJs.Failed? {
-        val lower = script.lowercase()
+        val lower = stripJsLiteralsAndComments(script).lowercase()
         val hit = SENSITIVE_JS_TOKENS.firstOrNull { it in lower }
             ?: return null
         return when (hit) {
@@ -611,6 +640,45 @@ class WebPortImpl(private val store: BrowserStore) :
                 EvalJs.Failed("read_only", "read scripts cannot read cookies or web storage")
             else -> EvalJs.Failed("read_only", "read scripts are read-only: '$hit' would change the page")
         }
+    }
+
+    /**
+     * IMP-119: blank out JS string/template literals and comments so the
+     * token scan matches code, not text — `"fetch("` inside a string or a
+     * comment mentioning `document.cookie` must not block a safe script,
+     * and a token split across a literal boundary cannot smuggle past.
+     * Regex literals are left as-is (rare in read scripts; a `/fetch(/`
+     * regex would still trip the scan, which fails closed).
+     */
+    private fun stripJsLiteralsAndComments(script: String): String {
+        val out = StringBuilder(script.length)
+        var i = 0
+        while (i < script.length) {
+            val c = script[i]
+            when {
+                c == '/' && i + 1 < script.length && script[i + 1] == '/' -> {
+                    while (i < script.length && script[i] != '\n') { out.append(' '); i++ }
+                }
+                c == '/' && i + 1 < script.length && script[i + 1] == '*' -> {
+                    out.append("  "); i += 2
+                    while (i + 1 < script.length && !(script[i] == '*' && script[i + 1] == '/')) {
+                        out.append(if (script[i] == '\n') '\n' else ' '); i++
+                    }
+                    if (i + 1 < script.length) { out.append("  "); i += 2 }
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val quote = c
+                    out.append(' '); i++
+                    while (i < script.length && script[i] != quote) {
+                        if (script[i] == '\\' && i + 1 < script.length) { out.append("  "); i += 2 }
+                        else { out.append(if (script[i] == '\n') '\n' else ' '); i++ }
+                    }
+                    if (i < script.length) { out.append(' '); i++ }
+                }
+                else -> { out.append(c); i++ }
+            }
+        }
+        return out.toString()
     }
 
     // ------------------------------------------------------------------
