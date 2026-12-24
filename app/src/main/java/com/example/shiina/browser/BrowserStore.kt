@@ -609,7 +609,7 @@ class BrowserStore private constructor(context: Context) {
             arr.put(JSONObject().apply {
                 put("id", d.id); put("url", d.url); put("fileName", d.fileName)
                 put("mime", d.mime ?: JSONObject.NULL); put("path", d.path)
-                put("bytes", d.bytes); put("status", d.status)
+                put("bytes", d.bytes); put("totalBytes", d.totalBytes); put("status", d.status)
                 put("error", d.error ?: JSONObject.NULL); put("startedAt", d.startedAt)
             })
         }
@@ -625,6 +625,7 @@ class BrowserStore private constructor(context: Context) {
                 url = o.optString("url"), fileName = o.optString("fileName"),
                 mime = if (o.isNull("mime")) null else o.optString("mime").ifBlank { null },
                 path = o.optString("path"), bytes = o.optLong("bytes"),
+                totalBytes = o.optLong("totalBytes"),
                 // IMP-089: a persisted "running" download never finished
                 // (process died / force-stop mid-transfer; no transfer is
                 // live yet at load). Recover it as failed+"Interrupted" so

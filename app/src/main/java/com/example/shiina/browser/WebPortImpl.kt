@@ -431,11 +431,16 @@ class WebPortImpl(private val store: BrowserStore) :
     // Reading
     // ------------------------------------------------------------------
 
-    override suspend fun readPage(maxChars: Int, offset: Int, scrollLazy: Boolean): PageText {
+    override suspend fun readPage(maxChars: Int, offset: Int, scrollLazy: Boolean): PageText =
+        readPage(maxChars, offset, offset, scrollLazy)
+
+    // IMP-170: reader reads chain text and blocks by separate offsets
+    // (a text cut can land mid-block); other callers keep offset == blockOffset.
+    suspend fun readPage(maxChars: Int, offset: Int, blockOffset: Int, scrollLazy: Boolean): PageText {
         val tab = currentTabOrNull()
             ?: return PageText("", "", "", emptyList(), emptyList(), false, null)
         checkCrashed(tab)
-        return readTab(tab, maxChars, offset, scrollLazy, unfold = false)
+        return readTab(tab, maxChars, offset, blockOffset, scrollLazy, unfold = false)
     }
 
     override suspend fun read(req: PageRead): PageText {
@@ -500,10 +505,14 @@ class WebPortImpl(private val store: BrowserStore) :
             digest, rendered, checkScreenFor(tab, digest), tab.httpStatus,
         )
         val segment = reqSegment(rendered.text, maxChars.coerceAtLeast(1), offset.coerceAtLeast(0))
-        // IMP-170: carry the digest blocks for the reader overlay. The
-        // blocks describe the whole page read this round; segmentation
-        // (offset/maxChars) still slices [text] exactly as before.
-        val blocks = com.example.shiina.core.cap.web.PageDigest.readerBlocks(digest, unfold)
+        // IMP-170: carry this read's slice of the digest blocks for the
+        // reader overlay. readerSegment uses the same budget, but its
+        // offset chain is block-aligned (blockOffset/blockNextOffset):
+        // a text cut can land mid-block, so chaining blocks by the text
+        // offset would repeat the straddling block on "continue".
+        val (blocks, blockNext) = com.example.shiina.core.cap.web.PageDigest.readerSegment(
+            digest, unfold, maxChars.coerceAtLeast(1), blockOffset.coerceAtLeast(0),
+        )
         return PageText(
             url = digest.url.ifBlank { tab.url.value },
             title = digest.title.ifBlank { tab.title.value },

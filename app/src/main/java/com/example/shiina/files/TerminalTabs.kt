@@ -38,6 +38,7 @@ import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** One terminal tab: its own PTY session bound to [workspace]. */
 data class TerminalTab(val id: Int, val workspace: String)
@@ -117,6 +118,62 @@ object TerminalTabs {
     }
 
     /**
+     * Tabs after closing [tabId] from [tabs], plus the id that becomes
+     * active: the tab that slid into the closed slot, else the previous
+     * one, else (closing the last tab) null. Closing the only tab keeps
+     * it open — [TerminalTab] restore always has at least one tab — so a
+     * single-tab close returns the same list, which the caller treats as
+     * "nothing to do". Pure, so the bar's close behaviour is testable
+     * without Compose.
+     */
+    fun closeTab(tabs: List<TerminalTab>, tabId: Int, activeTabId: Int): Pair<List<TerminalTab>, Int?> {
+        if (tabs.size <= 1) return tabs to activeTabId.takeIf { tabs.any { it.id == activeTabId } }
+        val closingIndex = tabs.indexOfFirst { it.id == tabId }
+        if (closingIndex < 0) return tabs to activeTabId
+        val remaining = tabs.filterNot { it.id == tabId }
+        val nextActive = if (activeTabId == tabId) {
+            (remaining.getOrNull(closingIndex) ?: remaining.lastOrNull())?.id
+        } else {
+            activeTabId.takeIf { id -> remaining.any { it.id == id } }
+                ?: remaining.firstOrNull()?.id
+        }
+        return remaining to nextActive
+    }
+
+    /**
+     * Switcher seed for the entry [workspace]: [entryWorkspace] while its
+     * tab is still open (or before any tab exists, e.g. a fresh screen),
+     * null once every tab for [entryWorkspace] has been closed. A restored
+     * tab list that never contained [entryWorkspace] also yields null —
+     * the screen was resumed into other workspaces, so seeding the entry
+     * back in would resurrect a workspace the user left.
+     */
+    fun finishWorkspaceTabs(entryWorkspace: String, tabs: List<TerminalTab>): String? =
+        entryWorkspace.takeIf { ws -> tabs.any { it.workspace == ws } }
+
+    /**
+     * Tabs after opening [newWorkspace] (a switcher pick or New tab):
+     * the existing tab for that workspace becomes active (never a second
+     * copy), else a new tab is appended when under [MAX_TABS]. At the cap
+     * the list is returned unchanged with the current active id, so the
+     * caller can say so instead of silently doing nothing. [nextId] is
+     * the id the new tab would take; it is ignored when no tab is added.
+     */
+    fun openTab(
+        tabs: List<TerminalTab>,
+        newWorkspace: String,
+        nextId: Int,
+        activeTabId: Int,
+    ): Triple<List<TerminalTab>, Int, Boolean> {
+        tabs.firstOrNull { it.workspace == newWorkspace }?.let { existing ->
+            return Triple(tabs, existing.id, true)
+        }
+        if (!canAdd(tabs.size)) return Triple(tabs, activeTabId, false)
+        val tab = TerminalTab(id = nextId, workspace = newWorkspace)
+        return Triple(tabs + tab, tab.id, true)
+    }
+
+    /**
      * The argv the package sheet runs in the sandbox: the same direct-argv
      * form the rootfs installer uses for apk restores, so package names are
      * never spliced into a shell command string.
@@ -138,9 +195,24 @@ object TerminalTabs {
      */
     fun knownWorkspaces(context: Context): List<String> = runCatching {
         val root = SandboxWorkspaceDirs.workspacesRoot(context.applicationContext)
-        root.listFiles().orEmpty()
+        val flat = root.listFiles().orEmpty()
             .filter { it.isDirectory && it.name != SandboxWorkspaceDirs.BRANCHES_DIR }
             .mapNotNull { SandboxWorkspaceDirs.workspaceForDirName(it.name) }
+        // Branch copies live one level deeper (workspaces/.branches/<target>/
+        // <visitorSlug>/); their visitor slug round-trips back to a br: wire
+        // so a branch workspace can be opened as its own tab too. Halting at
+        // hashed (h-) names mirrors the flat case: no reversible wire.
+        val branches = File(root, SandboxWorkspaceDirs.BRANCHES_DIR).listFiles().orEmpty()
+            .filter { it.isDirectory }
+            .flatMap { target ->
+                target.listFiles().orEmpty()
+                    .filter { it.isDirectory }
+                    .mapNotNull { visitor ->
+                        val targetWire = SandboxWorkspaceDirs.workspaceForDirName(target.name)
+                        targetWire?.let { "br:$it:${visitor.name}" }
+                    }
+            }
+        flat + branches
     }.getOrDefault(emptyList())
 
     /**

@@ -116,11 +116,20 @@ fun BrowserSurface(
                 .getBoolean("serif", false),
         )
     }
-    // A reader left open for a tab that navigated away or was closed would
-    // keep showing the old extraction; leaving reader mode on navigation
-    // restores the live page the user is looking at now.
-    LaunchedEffect(tab?.id, currentUrl) {
-        if (readerActive && currentUrl.isBlank()) readerActive = false
+    // A reader is a snapshot of the page it was opened on: if the tab
+    // navigates to a different URL (page-initiated or agent-driven) or
+    // goes blank while the reader shows, exit to the live page instead
+    // of silently re-reading behind the overlay. The first-seen URL is
+    // tracked so merely (re)entering reader mode does not self-exit.
+    var readerUrl by remember(tab?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(tab?.id, currentUrl, readerActive) {
+        if (!readerActive) {
+            readerUrl = null
+        } else if (readerUrl == null) {
+            readerUrl = currentUrl
+        } else if (currentUrl != readerUrl) {
+            readerActive = false
+        }
     }
     // System Back exits reader mode first (restoring the live page);
     // only a second Back leaves the browser, via the host's onBack.

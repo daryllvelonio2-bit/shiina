@@ -91,4 +91,52 @@ class TerminalTabsTest {
         assertEquals(null, TerminalTabs.decodeTabSpec("2|"))
         assertEquals(null, TerminalTabs.decodeTabSpec("no-separator"))
     }
+
+    @Test
+    fun closeTabKeepsOneTabAndSlidesActive() {
+        val a = TerminalTab(1, "c-a")
+        val b = TerminalTab(2, "c-b")
+        val cTab = TerminalTab(3, "c-c")
+        // Closing the only tab is a no-op (restore always keeps ≥1 tab).
+        assertEquals(listOf(a) to 1, TerminalTabs.closeTab(listOf(a), 1, 1))
+        // Closing the active middle tab activates the tab that slid in.
+        assertEquals(listOf(a, cTab) to 3, TerminalTabs.closeTab(listOf(a, b, cTab), 2, 2))
+        // Closing the active last tab falls back to the previous one.
+        assertEquals(listOf(a, b) to 2, TerminalTabs.closeTab(listOf(a, b, cTab), 3, 3))
+        // Closing a background tab keeps the active id.
+        assertEquals(listOf(b, cTab) to 3, TerminalTabs.closeTab(listOf(a, b, cTab), 1, 3))
+        // Unknown id is a no-op.
+        assertEquals(listOf(a, b) to 1, TerminalTabs.closeTab(listOf(a, b), 99, 1))
+    }
+
+    @Test
+    fun openTabSwitchesExistingAndRefusesAtCap() {
+        val a = TerminalTab(1, "c-a")
+        val b = TerminalTab(2, "c-b")
+        val cTab = TerminalTab(3, "c-c")
+        // Already-open workspace: switch, never duplicate.
+        assertEquals(
+            Triple(listOf(a, b), 1, true),
+            TerminalTabs.openTab(listOf(a, b), "c-a", 9, 2),
+        )
+        // Under the cap: append with the supplied id and activate.
+        assertEquals(
+            Triple(listOf(a, b, TerminalTab(9, "p:proj")), 9, true),
+            TerminalTabs.openTab(listOf(a, b), "p:proj", 9, 1),
+        )
+        // At the cap: unchanged, not opened.
+        assertEquals(
+            Triple(listOf(a, b, cTab), 2, false),
+            TerminalTabs.openTab(listOf(a, b, cTab), "c-d", 9, 2),
+        )
+    }
+
+    @Test
+    fun finishedEntryWorkspaceLeavesSwitcherSeed() {
+        val tabs = listOf(TerminalTab(1, "c-a"), TerminalTab(2, "c-b"))
+        assertEquals("c-a", TerminalTabs.finishWorkspaceTabs("c-a", tabs))
+        // Entry tab closed: no seed, so the switcher cannot resurrect it.
+        assertEquals(null, TerminalTabs.finishWorkspaceTabs("c-a", listOf(TerminalTab(2, "c-b"))))
+        assertEquals(null, TerminalTabs.finishWorkspaceTabs("c-a", emptyList()))
+    }
 }

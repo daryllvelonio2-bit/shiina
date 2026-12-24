@@ -1098,10 +1098,11 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Block ads & trackers", style = ShiinaType.Body, color = colors.ink)
                     Text(
-                        if (blockedCount > 0)
-                            "On for this site. $blockedCount request(s) blocked this session."
-                        else
-                            "On for this site — known ad/tracker hosts are refused before they load.",
+                        // IMP-171: when the toggle is off the session count
+                        // is stale — show the off wording instead of the
+                        // blocked total (blockedSummary is covered by
+                        // BrowserBlockerTest).
+                        BrowserBlocker.blockedSummary(blockAds, blockedCount),
                         style = ShiinaType.Caption, color = colors.ink3,
                     )
                 }
@@ -1244,6 +1245,9 @@ fun ReaderView(
     }
     var truncated by remember(tab.id, url) { mutableStateOf(false) }
     var nextOffset by remember(tab.id, url) { mutableStateOf<Int?>(null) }
+    // IMP-170: blocks chain by their own block-aligned offset (see
+    // PageText.blockNextOffset); the text offset can land mid-block.
+    var blockNextOffset by remember(tab.id, url) { mutableStateOf<Int?>(null) }
     var loadingMore by remember(tab.id, url) { mutableStateOf(false) }
     var reloadTick by remember(tab.id, url) { mutableStateOf(0) }
     val bodySp = listOf(15.sp, 17.sp, 20.sp)[fontStep.coerceIn(0, 2)]
@@ -1269,15 +1273,17 @@ fun ReaderView(
         blocks = emptyList()
         truncated = false
         nextOffset = null
+        blockNextOffset = null
         runCatching {
             val page = store.webPort.readPage(READER_PAGE_CHARS, 0, scrollLazy = true)
             body = page.text
             blocks = page.blocks
             truncated = page.truncated
             nextOffset = page.nextOffset
+            blockNextOffset = page.blockNextOffset
             if (page.netError != null) error = page.netError
         }.onFailure { throwable ->
-            error = throwable.message ?: "Reader could not read this page."
+            error = throwable.message ?: stringResource(R.string.reader_read_error)
         }
         loading = false
     }
@@ -1309,56 +1315,79 @@ fun ReaderView(
             Spacer(Modifier.height(2.dp))
             Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
         }
-        // IMP-170 font controls: smaller / larger steps + serif toggle.
-        // The host persists these (shiina_reader_prefs) on every change.
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                enabled = fontStep > 0,
-                onClick = { onFontStepChange(fontStep - 1) },
-            ) { Text("A-", color = if (fontStep > 0) colors.accent else colors.ink3) }
-            TextButton(
-                enabled = fontStep < 2,
-                onClick = { onFontStepChange(fontStep + 1) },
-            ) { Text("A+", color = if (fontStep < 2) colors.accent else colors.ink3) }
-            TextButton(onClick = { onSerifChange(!serif) }) {
-                Text(if (serif) "Serif" else "Serif", color = colors.accent)
+            // IMP-170 font controls: smaller / larger steps + serif toggle.
+            // The host persists these (shiina_reader_prefs) on every change;
+            // the active font is the tinted one, the other stays muted.
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    enabled = fontStep > 0,
+                    onClick = { onFontStepChange(fontStep - 1) },
+                ) {
+                    Text(
+                        "A\u2212",
+                        color = if (fontStep > 0) colors.accent else colors.ink3,
+                        style = ShiinaType.BodyStrong,
+                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.reader_smaller) },
+                    )
+                }
+                TextButton(
+                    enabled = fontStep < 2,
+                    onClick = { onFontStepChange(fontStep + 1) },
+                ) {
+                    Text(
+                        "A+",
+                        color = if (fontStep < 2) colors.accent else colors.ink3,
+                        style = ShiinaType.BodyStrong,
+                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.reader_larger) },
+                    )
+                }
+                TextButton(onClick = { onSerifChange(true) }) {
+                    Text(
+                        stringResource(R.string.reader_serif),
+                        color = if (serif) colors.accent else colors.ink3,
+                        style = if (serif) ShiinaType.BodyStrong else ShiinaType.Body,
+                    )
+                }
+                TextButton(onClick = { onSerifChange(false) }) {
+                    Text(
+                        stringResource(R.string.reader_sans),
+                        color = if (!serif) colors.accent else colors.ink3,
+                        style = if (!serif) ShiinaType.BodyStrong else ShiinaType.Body,
+                    )
+                }
             }
-            TextButton(onClick = { onSerifChange(false) }) {
-                Text(if (!serif) "Sans" else "Sans", color = colors.accent)
-            }
-        }
         Spacer(Modifier.height(4.dp))
         when {
             loading -> {
-                Text("Reading this page\u2026", style = ShiinaType.Body, color = colors.ink2)
+                Text(stringResource(R.string.reader_reading), style = ShiinaType.Body, color = colors.ink2)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onExit) { Text("Back to page", color = colors.accent) }
+                TextButton(onClick = onExit) { Text(stringResource(R.string.reader_exit), color = colors.accent) }
             }
             error != null && body.isBlank() -> {
                 Text(error!!, style = ShiinaType.Body, color = colors.bad)
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { reloadTick++ }) {
-                        Text("Try again", color = colors.accent)
+                        Text(stringResource(R.string.reader_try_again), color = colors.accent)
                     }
-                    TextButton(onClick = onExit) { Text("Back to page", color = colors.ink2) }
+                    TextButton(onClick = onExit) { Text(stringResource(R.string.reader_exit), color = colors.ink2) }
                 }
             }
             body.isBlank() -> {
                 Text(
-                    "No readable article text was found on this page.",
+                    stringResource(R.string.reader_no_article),
                     style = ShiinaType.Body,
                     color = colors.ink2,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Try a page with a clear article, or keep reading the live page.",
+                    stringResource(R.string.reader_no_article_hint),
                     style = ShiinaType.Caption,
                     color = colors.ink3,
                 )
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onExit) { Text("Back to page", color = colors.accent) }
+                TextButton(onClick = onExit) { Text(stringResource(R.string.reader_exit), color = colors.accent) }
             }
             else -> {
                 Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -1377,18 +1406,26 @@ fun ReaderView(
                     } else {
                         Text(body, style = bodyStyle, color = colors.ink)
                     }
-                    if (truncated && nextOffset != null) {
+                    // IMP-170 verify: Continue gates on the block chain,
+                    // not the text chain. A deferred straddling block can
+                    // leave blockNextOffset set after the text window has
+                    // ended (truncated == false); gating on truncated hid
+                    // that tail block. The text-fallback path (no visible
+                    // blocks yet) still continues on the text offset.
+                    if (blockNextOffset != null || (visibleBlocks.isEmpty() && nextOffset != null)) {
                         Spacer(Modifier.height(16.dp))
                         TextButton(
                             enabled = !loadingMore,
                             onClick = {
-                                val offset = nextOffset ?: return@TextButton
+                                val bOffset = blockNextOffset ?: nextOffset ?: return@TextButton
+                                val offset = nextOffset ?: bOffset
                                 loadingMore = true
-                                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                scope.launch {
                                     runCatching {
                                         val page = store.webPort.readPage(
                                             READER_PAGE_CHARS,
                                             offset,
+                                            bOffset,
                                             scrollLazy = true,
                                         )
                                         withContext(Dispatchers.Main) {
@@ -1398,18 +1435,19 @@ fun ReaderView(
                                             }
                                             truncated = page.truncated
                                             nextOffset = page.nextOffset
+                                            blockNextOffset = page.blockNextOffset
                                             loadingMore = false
                                         }
                                     }.onFailure {
                                         withContext(Dispatchers.Main) {
-                                            error = it.message ?: "Could not load more of this page."
+                                            error = it.message ?: stringResource(R.string.reader_load_more_error)
                                             loadingMore = false
                                         }
                                     }
                                 }
                             },
                         ) {
-                            Text(if (loadingMore) "Loading\u2026" else "Continue reading", color = colors.accent)
+                            Text(if (loadingMore) stringResource(R.string.reader_loading_more) else stringResource(R.string.reader_continue), color = colors.accent)
                         }
                     }
                     if (error != null) {

@@ -132,37 +132,37 @@ fun TerminalRoot(
     var activeTabId by rememberSaveable(workspace) { mutableIntStateOf(1) }
     var nextTabId by rememberSaveable(workspace) { mutableIntStateOf(2) }
     var showPackages by rememberSaveable(workspace) { mutableStateOf(false) }
-    val knownWorkspaces by produceState<List<String>>(listOf(workspace), workspace) {
+    val knownWorkspaces by produceState<List<String>>(listOf(workspace), workspace, tabs) {
         value = withContext(Dispatchers.IO) {
             val known = TerminalTabs.knownWorkspaces(context)
-            (listOf(workspace) + known).distinct()
+            // The entry workspace only seeds the switcher while a tab for it
+            // is still open: once its tab closes the user left it on purpose,
+            // and re-adding it here made the switcher offer a workspace the
+            // user just closed (and a "New tab" tap re-opened it silently).
+            // finishWorkspaceTabs drops a finished workspace from that seed
+            // so the switcher stays honest; keying on tabs re-runs this when
+            // a tab closes.
+            val seeded = TerminalTabs.finishWorkspaceTabs(workspace, tabs)
+            ((if (seeded != null) listOf(seeded) else emptyList()) + known).distinct()
         }
     }
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
 
     fun openTab(newWorkspace: String) {
-        val existing = tabs.firstOrNull { it.workspace == newWorkspace }
-        if (existing != null) {
-            activeTabId = existing.id
-            return
-        }
-        if (!TerminalTabs.canAdd(tabs.size)) return
-        val tab = TerminalTab(id = nextTabId, workspace = newWorkspace)
-        nextTabId++
-        tabs = tabs + tab
-        activeTabId = tab.id
+        val (nextTabs, nextActive, _) = TerminalTabs.openTab(tabs, newWorkspace, nextTabId, activeTabId)
+        if (nextTabs == tabs && nextActive == activeTabId) return
+        // Only a genuinely new tab consumes an id; switching to an existing
+        // one (or a no-op at the cap) leaves the counter alone.
+        if (nextTabs.any { it.workspace == newWorkspace } && nextTabs.size > tabs.size) nextTabId++
+        tabs = nextTabs
+        activeTabId = nextActive
     }
 
     fun closeTab(tab: TerminalTab) {
-        if (tabs.size <= 1) return
-        val closingIndex = tabs.indexOfFirst { it.id == tab.id }
-        val remaining = tabs.filterNot { it.id == tab.id }
+        val (remaining, nextActive) = TerminalTabs.closeTab(tabs, tab.id, activeTabId)
+        if (remaining == tabs) return
         tabs = remaining
-        if (activeTabId == tab.id) {
-            // Prefer the tab that slid into the closed slot, else the previous one.
-            val next = remaining.getOrNull(closingIndex) ?: remaining.lastOrNull()
-            if (next != null) activeTabId = next.id
-        }
+        if (nextActive != null) activeTabId = nextActive
     }
 
     val c = LocalShiinaColors.current
@@ -263,6 +263,11 @@ private fun TerminalTabBar(
                 ) {
                     knownWorkspaces.forEach { ws ->
                         val tab = tabs.firstOrNull { it.workspace == ws }
+                        // A workspace whose tab is already open just switches to
+                        // it; it is never opened twice. At the cap, a closed
+                        // workspace stays listed but disabled (honest label)
+                        // instead of looking tappable and silently doing nothing.
+                        val atCap = tab == null && !TerminalTabs.canAdd(tabs.size)
                         androidx.compose.material3.DropdownMenuItem(
                             text = {
                                 Text(
@@ -270,6 +275,7 @@ private fun TerminalTabBar(
                                         if (tab != null && tab.id == activeTabId) "  •" else "",
                                 )
                             },
+                            enabled = !atCap,
                             onClick = {
                                 switcherOpen = false
                                 if (tab != null) onSelect(tab.id) else onOpenWorkspace(ws)
@@ -286,8 +292,9 @@ private fun TerminalTabBar(
             )
             Text(
                 "New tab",
-                style = ShiinaType.Label, color = c.accent,
-                modifier = Modifier.clickable(onClick = onNewTab)
+                style = ShiinaType.Label,
+                color = if (TerminalTabs.canAdd(tabs.size)) c.accent else c.ink3,
+                modifier = Modifier.clickable(enabled = TerminalTabs.canAdd(tabs.size), onClick = onNewTab)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }

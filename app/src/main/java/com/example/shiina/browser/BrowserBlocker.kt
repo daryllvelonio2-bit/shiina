@@ -64,4 +64,17 @@ internal object BrowserBlocker {
     fun hostOf(url: String?): String? =
         runCatching { java.net.URI(url).host }.getOrNull()
             ?.trim()?.trimEnd('.')?.lowercase()?.removePrefix("[")?.removeSuffix("]")?.takeIf { it.isNotEmpty() }
+
+    /**
+     * IMP-171: one-line Site Settings summary for the blocker toggle.
+     * Pure so the off-state wording is JVM-testable. When blocking is
+     * off the stale session count must not be shown as if it were
+     * current — the count only describes this session (it resets on
+     * process start) and no new requests are being blocked.
+     */
+    fun blockedSummary(enabled: Boolean, blockedCount: Int): String = when {
+        !enabled -> "Off for this site — known ad/tracker hosts load normally."
+        blockedCount > 0 -> "On for this site. $blockedCount request(s) blocked this session."
+        else -> "On for this site — known ad/tracker hosts are refused before they load."
+    }
 }

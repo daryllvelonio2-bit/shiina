@@ -495,7 +495,7 @@ private fun ZipViewer(file: File, context: Context) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "Extract",
+                "Inspect / Extract here",
                 style = ShiinaType.Label, color = c.accent,
                 modifier = Modifier.clickable(enabled = !busy) { showExtract = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -574,7 +574,7 @@ private fun ZipViewer(file: File, context: Context) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "New folder (blank = parent):",
+                        "New folder (blank = \"extracted\" folder):",
                         style = ShiinaType.Caption, color = c.ink2,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -595,25 +595,6 @@ private fun ZipViewer(file: File, context: Context) {
                             style = ShiinaType.Caption, color = c.bad,
                             modifier = Modifier.padding(top = 4.dp),
                         )
-                    }
-                    if (busy) {
-                        val p = progress
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = {
-                                if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
-                            },
-                            color = c.accent,
-                            trackColor = c.fill,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (p != null) {
-                            Text(
-                                "${p.done}/${p.total}: ${p.name}",
-                                style = ShiinaType.Caption, color = c.ink2,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
                     }
                 }
             },
