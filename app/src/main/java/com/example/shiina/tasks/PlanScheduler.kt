@@ -445,6 +445,14 @@ class PlanBootReceiver : BroadcastReceiver() {
         val ctx = context?.applicationContext ?: return
         val action = intent?.action.orEmpty()
         if (action.isNotEmpty() && action !in BOOT_ACTIONS) return
+        // IMP-150: on timezone change, the old zone travels in the intent's
+        // "time-zone" extra; move zone-following plan times into the new
+        // zone before re-arming (a bare re-arm keeps old-zone times).
+        if (action == Intent.ACTION_TIMEZONE_CHANGED) {
+            runCatching {
+                com.example.shiina.keepalive.TriggerRuntime.rezone(ctx, intent?.getStringExtra("time-zone"))
+            }
+        }
         runCatching { com.example.shiina.keepalive.TriggerRuntime.rearm(ctx) }
         runCatching { PlanScheduler.rearmDigest(ctx) }
         runCatching {

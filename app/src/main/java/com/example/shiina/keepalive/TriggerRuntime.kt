@@ -163,6 +163,21 @@ object TriggerRuntime {
     }
 
     /**
+     * IMP-150: after a device timezone change, move calendar/execution
+     * windows that followed the old zone into the new zone (core
+     * [com.example.shiina.core.trigger.TriggerEngine.rezone]) and re-arm,
+     * instead of leaving plan times computed against the old zone.
+     * [fromZoneId] is the zone the plans were stored in; null/blank skips.
+     */
+    fun rezone(context: Context, fromZoneId: String?, nowMs: Long = System.currentTimeMillis()) {
+        val from = fromZoneId?.takeIf { it.isNotBlank() } ?: return
+        val toZone = java.time.ZoneId.systemDefault()
+        if (from == toZone.id) return
+        val handler = dispatchHandler ?: NOOP_HANDLER
+        synchronized(lock) { newEngine(context, handler).rezone(nowMs, from, toZone) }
+    }
+
+    /**
      * Claim + dispatch everything due at [nowMs]. Returns the number of
      * dispatches the handler accepted. Returns 0 claiming nothing when no
      * handler is registered.
