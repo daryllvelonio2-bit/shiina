@@ -109,6 +109,10 @@ object ZenFreeTransport {
     @Volatile
     private var port: Int? = null
 
+    /** Job draining the live forwarder's stderr (IMP-122); cancelled on restart. */
+    @Volatile
+    private var activeStderrDrain: kotlinx.coroutines.Job? = null
+
     @Volatile
     private var opencodePath: String? = null
 
@@ -181,6 +185,8 @@ object ZenFreeTransport {
             return loopbackBaseUrl(port!!)
         }
         runCatching { live?.close() }
+        activeStderrDrain?.cancel()
+        activeStderrDrain = null
         process = null
         port = null
         activeSecret = null
@@ -227,10 +233,17 @@ object ZenFreeTransport {
         }
 
         // IMP-122: drain stderr too, or a chatty forwarder blocks forever on
-        // a full stderr pipe and the proxy silently wedges.
-        drainScope.launch {
-            runCatching { BufferedReader(InputStreamReader(started.stderr)).forEachLine { } }
+        // a full stderr pipe and the proxy silently wedges. Tied to the
+        // process lifetime below (cancelled when the forwarder is closed /
+        // restarted); the previous launch leaked one drainer per start.
+        val stderrDrain = drainScope.launch {
+            try {
+                BufferedReader(InputStreamReader(started.stderr)).forEachLine { }
+            } catch (e: Exception) {
+                // pipe closed on stop - normal exit path for the drainer.
+            }
         }
+        activeStderrDrain = stderrDrain
 
         process = started
         port = boundPort
@@ -325,9 +338,10 @@ object ZenFreeTransport {
     /**
      * IMP-122: pinned SHA-256 of the opencode installer
      * (`https://opencode.ai/install`). Empty until a release publishes the
-     * digest: with no pin, [installCli] fails the `sha256sum -c` check
-     * (refusing to run unverified bytes) instead of piping curl into a
-     * shell. Set this to the published digest to enable Free installs.
+     * digest: with no pin, [installCli] REFUSES to download at all and
+     * throws a plain reason - unverified bytes are never executed, and
+     * never even fetched. Set this to the published digest to enable
+     * Free installs (download, `sha256sum -c` verify, then run).
      */
     internal const val INSTALLER_SHA256 = ""
 

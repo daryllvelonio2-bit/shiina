@@ -379,11 +379,20 @@ class SandboxPortImpl(
         // are Settings IO paths, never the sandbox worker).
         val gone = kotlinx.coroutines.runBlocking {
             tree.exclusive {
-                val deleted = target.deleteRecursively()
-                val cleared = deleted && !target.exists()
+                // IMP-122: delete through the fd gate (handle-relative,
+                // never follows symlinks swapped in by sandbox commands)
+                // instead of File.deleteRecursively, which would follow a
+                // planted symlink and delete outside the workspaces root.
+                // `rel` is confined under root by the guard above; split
+                // it as (root, rel-under-root) for gate.deleteTree.
+                val rel = target.path.removePrefix(root.path + File.separator)
+                val cleared = runCatching {
+                    files.deleteTree(root, rel)
+                    !target.exists()
+                }.getOrDefault(false)
                 if (branchDir == null) {
                     runCatching {
-                        File(File(root, SandboxWorkspaceDirs.BRANCHES_DIR), SandboxWorkspaceDirs.dirNameFor(workspace)).deleteRecursively()
+                        files.deleteTree(root, "${SandboxWorkspaceDirs.BRANCHES_DIR}/${SandboxWorkspaceDirs.dirNameFor(workspace)}")
                     }
                 } else {
                     runCatching { BranchStore.manifestFile(target).delete() }
@@ -403,20 +412,47 @@ class SandboxPortImpl(
 
     /** P138 clear every conversation workspace under the workspaces root. */
     fun clearAllWorkspaces(): Boolean {
-        val root = SandboxWorkspaceDirs.workspacesRoot(appContext)
-        val gone = root.deleteRecursively()
+        // IMP-122: same guard as clearWorkspace - take the shared singleton
+        // tree's exclusive lock for the whole delete, and delete via the fd
+        // gate (never File.deleteRecursively, which follows symlinks a
+        // sandbox command may have planted inside a workspace).
+        val root = SandboxWorkspaceDirs.workspacesRoot(appContext).canonicalFile
+        val gone = kotlinx.coroutines.runBlocking {
+            tree.exclusive {
+                val cleared = runCatching {
+                    // gate.deleteTree refuses an empty rel (it would name the
+                    // root itself); delete each child of the root instead,
+                    // then the now-empty root by name so nothing survives.
+                    root.listFiles().orEmpty().forEach { child ->
+                        files.deleteTree(root, child.name)
+                    }
+                    !root.exists() || root.listFiles().orEmpty().isEmpty()
+                }.getOrDefault(false)
+                runCatching { root.mkdirs() }
+                cleared
+            }
+        }
         sizes.clear()
-        return gone && !root.exists()
+        return gone
     }
 
-    override val tree = com.example.shiina.core.workspace.SandboxTree()
+    // IMP-122: ONE process-wide tree shared by every SandboxPortImpl instance
+    // (and the SandboxState.get singleton), so a clear on any instance
+    // serializes against runs/installs on any other instance. Previously
+    // each instance minted its own tree and the exclusive lock in
+    // clearWorkspace only excluded writers on that same instance.
+    override val tree = sharedTree
 
     // P138: the ShiinaRunExecutor port (files/sandbox) over the same tree and
     // directories this port already owns, so installs, leases and clears
     // stay mutually exclusive per instance.
     private val sandboxDirs = com.example.shiina.files.sandbox.SandboxDirs(appContext, tree)
 
-    private val sandboxState = com.example.shiina.files.sandbox.SandboxState(
+    // IMP-122: go through SandboxState.get so this instance and the process
+    // singleton share ONE state/dirs/tree. Constructing SandboxState directly
+    // here minted a second tree, so an install via the singleton path was not
+    // mutually exclusive with this port's runs/clears.
+    private val sandboxState = com.example.shiina.files.sandbox.SandboxState.get(
         appContext, tree, defaultNetworkAllowed = allowNetwork,
     )
 
@@ -593,5 +629,8 @@ class SandboxPortImpl(
 
     companion object {
         private const val SIZE_CACHE_MS = 60_000L
+
+        /** IMP-122: the single sandbox tree for the whole process (see [tree]). */
+        val sharedTree = com.example.shiina.core.workspace.SandboxTree()
     }
 }

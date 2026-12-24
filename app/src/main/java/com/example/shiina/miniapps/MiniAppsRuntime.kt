@@ -193,6 +193,17 @@ class WebUiProbe(context: Context) : UiProbe {
                     inner?.onPageStarted(view, url, favicon)
                 }
 
+                // IMP-123 (this pass): forward SSL-error handling to the
+                // installed client (fail-closed cancel) so the probe wrapper
+                // does not shadow it with WebView defaults.
+                override fun onReceivedSslError(
+                    view: WebView,
+                    handler: android.webkit.SslErrorHandler,
+                    error: android.net.http.SslError,
+                ) {
+                    inner?.onReceivedSslError(view, handler, error) ?: handler.cancel()
+                }
+
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
                     if (request.url.path == "/favicon.ico") return
                     val host = request.url.host

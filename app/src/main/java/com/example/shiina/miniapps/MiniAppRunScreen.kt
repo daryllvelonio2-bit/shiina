@@ -363,6 +363,17 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                     // the prompt is denied even if the app is allowed.
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest) {
+                            // IMP-123 (this pass): only the app's own origin may
+                            // be granted camera/mic; anything else is denied
+                            // outright. There is no in-page prompt UI to reuse
+                            // here — the user prompt is the per-app permission
+                            // sheet (MiniAppsScreen); without a stored grant
+                            // (and the OS permission) the prompt is denied and
+                            // the page sees the denial (honest status, no grant).
+                            if (!MiniAppBridge.isBridgeOrigin(request.origin?.toString())) {
+                                request.deny()
+                                return
+                            }
                             val fresh = MiniAppPermissionStore.permissionsFor(context, appId)
                             val effective = fresh.copy(
                                 camera = fresh.camera && osGranted(context, android.Manifest.permission.CAMERA),
@@ -379,6 +390,15 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                         override fun onGeolocationPermissionsShowPrompt(
                             origin: String?, callback: GeolocationPermissions.Callback?,
                         ) {
+                            // IMP-123 (this pass): own origin only, and
+                            // retain=false so a stored grant is re-checked on
+                            // every prompt (previously Retain=true cached an
+                            // allow in the WebView until restart, surviving
+                            // an in-session revocation in the sheet).
+                            if (!MiniAppBridge.isBridgeOrigin(origin)) {
+                                callback?.invoke(origin, false, false)
+                                return
+                            }
                             val fresh = MiniAppPermissionStore.permissionsFor(context, appId)
                             val allowed = fresh.location && osGrantedAll(
                                 context,
@@ -386,10 +406,7 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                                 android.Manifest.permission.ACCESS_COARSE_LOCATION,
                                 requireAll = false,
                             )
-                            // Retain=true so the WebView keeps this origin's
-                            // answer until the app is closed or settings
-                            // change; an allow is only ever stored here.
-                            callback?.invoke(origin, allowed, allowed)
+                            callback?.invoke(origin, allowed, false)
                         }
                     }
                     setOnTouchListener { _, event ->

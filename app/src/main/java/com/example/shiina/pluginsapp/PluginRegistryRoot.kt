@@ -95,11 +95,17 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
         scope.launch {
             val imported = withContext(Dispatchers.IO) { PluginStore.importTree(context, uri) }
             importing = false
-            if (imported != null && pluginDisclosureOf(imported) != null) {
-                // Would be enabled by default (absent pref): hold it paused
-                // until the disclosure is accepted.
-                PluginPrefs.setEnabled(context, imported.dirName, false)
-                pendingDisclosure = imported
+            if (imported != null) {
+                // IMP-125: imported plugins stay disabled atomically on
+                // import (PluginStore already does this; repeat here before
+                // any resumeTick rescan shows the plugin, so no enabled
+                // window exists even if a scan races the disclosure).
+                withContext(Dispatchers.IO) {
+                    PluginPrefs.setEnabled(context, imported.dirName, false)
+                }
+                if (pluginDisclosureOf(imported) != null) {
+                    pendingDisclosure = imported
+                }
             }
             message = if (imported != null) {
                 "Imported ${imported.name} (${imported.fileCount} files) into filesDir/plugins/${imported.dirName}."
@@ -115,11 +121,17 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
         scope.launch {
             val imported = withContext(Dispatchers.IO) { PluginStore.importZip(context, uri) }
             importing = false
-            if (imported != null && pluginDisclosureOf(imported) != null) {
-                // Would be enabled by default (absent pref): hold it paused
-                // until the disclosure is accepted.
-                PluginPrefs.setEnabled(context, imported.dirName, false)
-                pendingDisclosure = imported
+            if (imported != null) {
+                // IMP-125: imported plugins stay disabled atomically on
+                // import (PluginStore already does this; repeat here before
+                // any resumeTick rescan shows the plugin, so no enabled
+                // window exists even if a scan races the disclosure).
+                withContext(Dispatchers.IO) {
+                    PluginPrefs.setEnabled(context, imported.dirName, false)
+                }
+                if (pluginDisclosureOf(imported) != null) {
+                    pendingDisclosure = imported
+                }
             }
             message = if (imported != null) {
                 "Imported ${imported.name} (${imported.fileCount} files) from the zip."

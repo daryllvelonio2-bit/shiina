@@ -289,19 +289,27 @@ class MiniAppBridge(
         var currentUrl = url
         var currentMethod = method
         var currentBody = body
+        // IMP-123 (this pass): per-hop mutable copy so credentials can be
+        // stripped when a redirect crosses hosts (see below).
+        var currentHeaders = headers
         var hops = 0
         while (true) {
             val refusal = com.example.shiina.core.cap.web.DownloadAddressPolicy.refusal(currentUrl)
                 ?: preResolveRefusal(currentUrl)
             if (refusal != null) throw BridgeError("blocked_url", refusal)
             val req = okhttp3.Request.Builder().url(currentUrl)
-            headers.forEach { (k, v) -> req.header(k, v) }
+            currentHeaders.forEach { (k, v) -> req.header(k, v) }
             when (currentMethod) {
                 "GET", "HEAD" -> req.method(currentMethod, null)
                 else -> req.method(currentMethod, (currentBody ?: "")
                     .toRequestBody("application/octet-stream".toMediaTypeOrNull()))
             }
             val call = client.newCall(req.build())
+            // IMP-123 (this pass): timeoutMs now actually bounds the call
+            // (previously accepted and ignored); clamped to 100ms..60s.
+            runCatching {
+                call.timeout().timeout(timeoutMs.coerceIn(100L, 60_000L), TimeUnit.MILLISECONDS)
+            }
             val resp = try {
                 call.execute()
             } catch (e: Exception) {
@@ -312,7 +320,16 @@ class MiniAppBridge(
                 if (status in 300..399 && status != 304) {
                     val loc = resp.header("Location")
                     if (loc != null && hops < MAX_REDIRECTS) {
-                        currentUrl = resolveRedirect(currentUrl, loc)
+                        val nextUrl = resolveRedirect(currentUrl, loc)
+                        // IMP-123 (this pass): never forward credentials to a
+                        // different host on redirect (would leak page-supplied
+                        // Authorization/Cookie to a bounce target).
+                        if (!sameHost(currentUrl, nextUrl)) {
+                            currentHeaders = currentHeaders.filterKeys { k ->
+                                !k.equals("Authorization", true) && !k.equals("Cookie", true)
+                            }
+                        }
+                        currentUrl = nextUrl
                         // 303 always converts to GET; 301/302 convert POST to GET.
                         if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
                             currentMethod = "GET"
@@ -348,6 +365,13 @@ class MiniAppBridge(
         return null
     }
 
+    /** Same host (case-insensitive) for redirect credential stripping. */
+    private fun sameHost(a: String, b: String): Boolean {
+        val ha = runCatching { java.net.URI(a).host }.getOrNull()?.lowercase()
+        val hb = runCatching { java.net.URI(b).host }.getOrNull()?.lowercase()
+        return ha != null && ha == hb
+    }
+
     private fun resolveRedirect(base: String, location: String): String {
         val b = java.net.URI(base)
         val l = java.net.URI(location)
@@ -356,6 +380,11 @@ class MiniAppBridge(
 
     /** Read at most [MAX_HTTP_BYTES] bytes; one byte past the cap refuses. */
     private fun readCapped(resp: okhttp3.Response): ByteArray {
+        // IMP-123 (this pass): refuse up front on a declared oversize body
+        // instead of only discovering it mid-stream.
+        resp.header("Content-Length")?.trim()?.toLongOrNull()
+            ?.takeIf { it > MAX_HTTP_BYTES }
+            ?.let { throw BridgeError("too_large", "response exceeds ${MAX_HTTP_BYTES / (1024 * 1024)} MB") }
         val body = resp.body ?: return ByteArray(0)
         val out = java.io.ByteArrayOutputStream()
         body.byteStream().use { input ->
@@ -607,9 +636,20 @@ object MiniAppWebSetup {
                 return when (url.host) {
                     APP_HOST -> if (url.scheme == "https") withCsp(serveFile(uiDir, url.path.orEmpty()), csp) else forbidden()
                     LIB_HOST -> if (url.scheme == "https") serveLibAsset(view.context, url.path.orEmpty()) else forbidden()
-                    // File/content URLs stay blocked; every other scheme (http, https, ws, wss,
-                    // data, blob, ...) goes straight to WebView with no CORS/CSP gate.
-                    else -> null
+                    else -> when {
+                        // IMP-123 (this pass): block file/content (and any
+                        // non-web scheme) subresources — previously they fell
+                        // through to the WebView. http/https/data/blob/ws/wss
+                        // pass unchanged (no CORS/CSP gate), except SSRF guard below.
+                        url.scheme !in SUBRESOURCE_SCHEMES -> forbidden()
+                        // IMP-123 (this pass): refuse loopback/LAN/private-host
+                        // subresource literals (127.0.0.1, 192.168.x, *.local...)
+                        // in-page; hostname-resolution SSRF is covered at the
+                        // socket layer only for bridge http, not WebView loads,
+                        // so literal/local-suffix hosts are blocked here.
+                        url.host?.let { com.example.shiina.core.cap.web.DownloadAddressPolicy.blockedHost(it) } == true -> forbidden()
+                        else -> null
+                    }
                 }
             }
 
@@ -622,6 +662,15 @@ object MiniAppWebSetup {
                 if (navigationAllowed(request.url)) return false
                 if (!probeMode && request.hasGesture()) handOffExternal(view, request.url)
                 return true
+            }
+
+            // IMP-123 (this pass): fail closed on TLS errors — never proceed().
+            override fun onReceivedSslError(
+                view: WebView,
+                handler: android.webkit.SslErrorHandler,
+                error: android.net.http.SslError,
+            ) {
+                handler.cancel()
             }
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
@@ -708,9 +757,14 @@ object MiniAppWebSetup {
     }
 
     internal fun contentSecurityPolicy(): String {
-        // Deliberately unrestricted: a mini app is a general web sandbox here.
-        // file:// and content:// are still refused by shouldInterceptRequest.
+        // IMP-123 (this pass): general web sandbox, but framing/navigation
+        // surfaces are locked to the app's own origin + component library.
+        // Previously frame-src/child-src * let an own-origin page embed an
+        // external iframe that could reach window.ShiinaBridge (the bridge
+        // gate only checks the top-frame URL). file:// and content:// are
+        // still refused by shouldInterceptRequest.
         val all = "* data: blob: filesystem:"
+        val own = "https://$APP_HOST https://$LIB_HOST"
         return listOf(
             "default-src $all",
             "script-src $all 'unsafe-inline' 'unsafe-eval'",
@@ -719,12 +773,12 @@ object MiniAppWebSetup {
             "media-src $all",
             "font-src $all",
             "connect-src $all ws: wss:",
-            "worker-src $all",
-            "frame-src $all",
-            "child-src $all",
-            "object-src $all",
-            "base-uri $all",
-            "form-action $all",
+            "worker-src $own blob:",
+            "frame-src $own",
+            "child-src $own",
+            "object-src 'none'",
+            "base-uri $own",
+            "form-action $own",
         ).joinToString("; ")
     }
 
@@ -781,6 +835,8 @@ object MiniAppWebSetup {
     private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     private const val TAG = "MiniAppWeb"
+    /** IMP-123 (this pass): schemes a mini-app subresource may use. */
+    private val SUBRESOURCE_SCHEMES = setOf("http", "https", "data", "blob", "ws", "wss", "about")
     private const val LIB_ASSETS = "miniapp-lib"
     private const val CSP_HEADER = "Content-Security-Policy"
     private const val DNS_PREFETCH_HEADER = "X-DNS-Prefetch-Control"

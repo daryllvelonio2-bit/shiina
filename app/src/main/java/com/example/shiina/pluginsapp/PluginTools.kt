@@ -70,6 +70,13 @@ object PluginToolSpecs {
                 val toolName = tool.optString("name").trim()
                 val script = tool.optString("script").trim()
                 if (toolName.isBlank() || script.isBlank()) continue
+                // IMP-125: a tool script must stay inside the plugin dir
+                // (no ../ traversal to arbitrary files on the device).
+                // scriptPath is kept relative; PluginScriptTool resolves it
+                // against scriptDir at run time.
+                val scriptFile = File(entry.dir, script).canonicalFile
+                val root = entry.dir.canonicalFile
+                if (!scriptFile.path.startsWith(root.path + File.separator)) continue
                 specs += PluginToolSpec(
                     name = "plugin_${id.replace('.', '_')}_$toolName",
                     description = tool.optString("description"),
@@ -107,7 +114,7 @@ object PluginToolSpecs {
                 // (no ../ traversal to arbitrary files on the device).
                 val file = File(entry.dir, script).canonicalFile
                 val root = entry.dir.canonicalFile
-                if (!file.path.startsWith(root.path + java.io.File.separator)) return@mapNotNull null
+                if (!file.path.startsWith(root.path + File.separator)) return@mapNotNull null
                 file
             },
     )
@@ -144,12 +151,19 @@ class PluginScriptRunner(
     ): ScriptResult = withContext(Dispatchers.IO) {
         val pb = ProcessBuilder(shell, script.absolutePath, argsFile.absolutePath)
         pb.environment().apply {
-            put("SHIINA_ARGS_FILE", argsFile.absolutePath)
-            // IMP-125: pass only env keys the caller declared for this run
-            // (the `env` argument), never every sealed user variable.
+            // IMP-125: start from an empty environment so neither the app's
+            // inherited env nor every sealed user variable reaches the
+            // script — only the keys the caller declared for this run
+            // (the `env` argument) plus SHIINA_ARGS_FILE. PATH (inherited,
+            // non-secret, needed to find sh's external tools) is restored
+            // unless the caller declared its own.
+            val inheritedPath = remove("PATH")
+            clear()
+            if ("PATH" !in env && inheritedPath != null) put("PATH", inheritedPath)
             putAll(env)
+            put("SHIINA_ARGS_FILE", argsFile.absolutePath)
         }
-        runProcess(pb, stdin = null, timeoutMs = timeoutMs)
+        runProcess(pb, stdin = null, timeoutMs = timeoutMs) { !isActive }
     }
 
     override suspend fun runStdin(
@@ -160,13 +174,22 @@ class PluginScriptRunner(
     ): ScriptResult = withContext(Dispatchers.IO) {
         val pb = ProcessBuilder(shell, script.absolutePath)
         pb.environment().apply {
-            // IMP-125: only the declared keys reach the prompt hook too.
+            // IMP-125: only the declared keys reach the prompt hook too
+            // (empty inherited environment, as in run(), PATH restored).
+            val inheritedPath = remove("PATH")
+            clear()
+            if ("PATH" !in env && inheritedPath != null) put("PATH", inheritedPath)
             putAll(env)
         }
-        runProcess(pb, stdin = stdin, timeoutMs = timeoutMs)
+        runProcess(pb, stdin = stdin, timeoutMs = timeoutMs) { !isActive }
     }
 
-    private fun runProcess(pb: ProcessBuilder, stdin: String?, timeoutMs: Long): ScriptResult {
+    private fun runProcess(
+        pb: ProcessBuilder,
+        stdin: String?,
+        timeoutMs: Long,
+        isCancelled: () -> Boolean = { Thread.currentThread().isInterrupted },
+    ): ScriptResult {
         val process = pb.start()
         val outF = CompletableFuture.supplyAsync { readCapped(process.inputStream, MAX_OUTPUT_BYTES) }
         val errF = CompletableFuture.supplyAsync { readCapped(process.errorStream, MAX_OUTPUT_BYTES) }
@@ -179,7 +202,23 @@ class PluginScriptRunner(
             // waiting on stdin blocks until the timeout kill.
             runCatching { process.outputStream.close() }
         }
-        val finished = process.waitFor(timeoutMs.coerceAtLeast(1), TimeUnit.MILLISECONDS)
+        // Wait in slices so a cancelled caller (coroutine cancel interrupts
+        // no blocking waitFor) still reaps the child instead of orphaning it:
+        // on cancel, kill the process group and stop waiting.
+        val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(1) * 1_000_000L
+        var finished = false
+        var cancelled = false
+        while (true) {
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0) break
+            if (isCancelled()) { cancelled = true; break }
+            if (process.waitFor(minOf(remainingMs, 100L), TimeUnit.MILLISECONDS)) { finished = true; break }
+        }
+        if (cancelled) {
+            killProcessGroup(process)
+            process.waitFor(2, TimeUnit.SECONDS)
+            throw kotlinx.coroutines.CancellationException("plugin script cancelled")
+        }
         if (!finished) {
             // IMP-125: kill the process group (shell + children it spawned),
             // not just the shell, so no orphan keeps running past timeout.
@@ -192,13 +231,23 @@ class PluginScriptRunner(
         return ScriptResult(exitCode, read(outF), read(errF), !finished)
     }
 
-    /** Kill [process] and its descendants (negative pgid via `kill`), best-effort. */
+    /** Kill [process] and its descendants, best-effort: TERM then KILL. */
     private fun killProcessGroup(process: Process) {
+        // Best-effort descendant walk (minSdk 29 => ProcessHandle available):
+        // snapshot descendants before the parent dies, TERM them, then
+        // destroyForcibly the parent and KILL any survivors.
+        val descendants = runCatching {
+            process.toHandle().descendants().iterator().asSequence().toList()
+        }.getOrDefault(emptyList())
+        descendants.forEach { runCatching { it.destroy() } }
+        runCatching { process.destroy() }
+        descendants.forEach { runCatching { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
         // /system/bin/sh children share the process group on Android; a
         // group kill also reaps grandchildren (sleep, curl, …) the shell
-        // spawned. The pid is read reflectively (libcore ProcessImpl);
-        // when unavailable the destroyForcibly above is the fallback.
+        // spawned that ProcessHandle may miss after reparenting. The pid
+        // is read reflectively (libcore ProcessImpl); when unavailable
+        // the destroyForcibly above is the fallback.
         runCatching {
             val pidField = process.javaClass.getDeclaredField("pid")
             pidField.isAccessible = true

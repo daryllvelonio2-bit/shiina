@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 /**
@@ -182,16 +183,21 @@ object PluginStore {
                 // Refuse (whole import fails) rather than write unbounded.
                 var entries = 0
                 var totalBytes = 0L
-                var entry = zip.nextEntry
+                var failed = false
+                var entry: ZipEntry? = zip.nextEntry
                 while (entry != null) {
                     entries++
-                    check(entries <= MAX_ZIP_ENTRIES) { "zip has too many entries" }
-                    val outFile = File(dest, entry.name)
+                    if (entries > MAX_ZIP_ENTRIES) {
+                        failed = true
+                        break
+                    }
+                    val current = entry ?: break
+                    val outFile = File(dest, current.name)
                     val outCanon = outFile.canonicalPath
                     check(outCanon == destCanon || outCanon.startsWith("$destCanon${File.separator}")) {
-                        "zip entry escapes destination: ${entry.name}"
+                        "zip entry escapes destination: ${current.name}"
                     }
-                    if (entry.isDirectory) {
+                    if (current.isDirectory) {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
@@ -203,17 +209,31 @@ object PluginStore {
                                 if (n < 0) break
                                 entryBytes += n
                                 totalBytes += n
-                                check(entryBytes <= MAX_ZIP_ENTRY_BYTES) { "zip entry too large: ${entry.name}" }
-                                check(totalBytes <= MAX_ZIP_BYTES) { "zip expands beyond the size cap" }
+                                if (entryBytes > MAX_ZIP_ENTRY_BYTES || totalBytes > MAX_ZIP_BYTES) {
+                                    // IMP-121: a cap refusal must not leave the partial
+                                    // plugin dir registered/visible — the runCatching
+                                    // wrapper above only nulls the result, so flag it
+                                    // and delete dest below before returning null.
+                                    failed = true
+                                    break
+                                }
                                 out.write(buf, 0, n)
                             }
                         }
                     }
                     zip.closeEntry()
+                    if (failed) break
                     entry = zip.nextEntry
                 }
             }
-        } ?: return null
+        } ?: run {
+            dest.deleteRecursively()
+            return null
+        }
+        if (failed) {
+            dest.deleteRecursively()
+            return null
+        }
         // Single-top-folder zips: unwrap one level so manifest.json sits at the root.
         val effective = unwrapSingleFolder(dest)
         if (effective.isDirectory) {

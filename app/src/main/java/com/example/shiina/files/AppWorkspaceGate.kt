@@ -12,9 +12,9 @@ import org.json.JSONObject
  * - own workspace / same-project workspace: direct.
  * - foreign target: consult [WorkspaceLinkStore] (permanent → branch,
  *   temporary → branch for mutations / live for reads, denied → refuse);
- *   no standing decision → ask (3 choices) with a 15 s fuse: no answer
- *   while a user is present = Temporary; nobody to ask = Denied
- *   (fail-closed, AskPort contract).
+ *   no standing decision → ask (3 choices) with a 15 s fuse: EXPLICIT
+ *   answers only grant (see [askConsent]); timeout, drift, unattended or
+ *   no ask port = Denied (fail-closed, AskPort contract).
  * - mutations always land in an isolated branch copy
  *   ([BranchStore.ensureBranch]); reads after branching read the branch,
  *   before that the live owner dir.
@@ -75,6 +75,9 @@ class AppWorkspaceGate(
         val prompt = "Work in another conversation's workspace '$target'? Your changes go to a branch copy for its owner to review and merge — the original files are not touched directly."
         val options = listOf("Allow for this session only", "Link permanently (branch)", "Deny")
         val answer = withTimeoutOrNull(15_000L) { ask.awaitAnswer(prompt, options) } ?: return false
+        // IMP-122: a blank/dismissed answer is not consent - deny rather
+        // than falling into the permissive branch below.
+        if (answer.isBlank()) return false
         val links = WorkspaceLinkStore.of(context)
         return when {
             answer.contains("permanent", ignoreCase = true) || answer.contains("link", ignoreCase = true) -> {
