@@ -155,9 +155,8 @@ class LiveTranscriptionTest {
         val segments = segmentUtterances(
             windows = windows,
             speechOf = { index, _ ->
-                val wasInSpeech = detector.inSpeech
                 detector.feedLevel(com.example.shiina.voice.StreamingVadCapture.rmsLevel(windows[index]))
-                wasInSpeech || detector.inSpeech
+                detector.inSpeech
             },
         ) { chunk -> com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk) }
         assertEquals(2, segments.size)

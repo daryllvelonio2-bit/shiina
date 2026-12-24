@@ -347,22 +347,19 @@ class LiveCallTranscription(
         }
         // The detector is the speech oracle; segmentUtterances owns the
         // accumulate/flush bookkeeping (incl. the end-of-stream tail).
-        // speechOf feeds each window exactly once, in order. A window
-        // counts as speech when the detector was in speech before its
-        // feed (the window that fires SpeechEnd still belongs to the
-        // utterance, as Level-first ordering in SileroVadDetector
-        // implies) or is in speech after it (the window that fires
-        // SpeechStart). Reading only post-feed inSpeech would drop
-        // that trailing SpeechEnd window; reading only pre-feed state
-        // would drop the SpeechStart window.
+        // speechOf feeds each window exactly once, in order, and reports
+        // the detector's speech state AFTER the feed: the window that
+        // fires SpeechEnd (the minSilence-th silence window, pure
+        // silence) ends the utterance without joining it, and the
+        // SpeechStart window joins as the first speech window. Only
+        // post-feed state separates a restart from a continuation.
         val segments = segmentUtterances(
             windows = windows,
             speechOf = { index, _ ->
-                val wasInSpeech = detector.inSpeech
                 detector.feedLevel(
                     com.example.shiina.voice.StreamingVadCapture.rmsLevel(windows[index]),
                 )
-                wasInSpeech || detector.inSpeech
+                detector.inSpeech
             },
             levelOf = { chunk -> com.example.shiina.voice.StreamingVadCapture.rmsLevel(chunk) },
         )

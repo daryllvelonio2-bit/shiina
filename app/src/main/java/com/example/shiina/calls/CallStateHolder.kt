@@ -149,7 +149,7 @@ object CallStateHolder {
         val supportsSwapConference: Boolean
             get() = (callCapabilities and Call.Details.CAPABILITY_SWAP_CONFERENCE) != 0
         /** True for a video call as Telecom reports it (`VideoProfile.isVideo`). */
-        val isVideoCall: Boolean get() = android.telecom.VideoProfile.isVideo(videoState)
+        val isVideoCall: Boolean get() = videoState != android.telecom.VideoProfile.STATE_AUDIO_ONLY
     }
 
     /**
@@ -189,13 +189,20 @@ object CallStateHolder {
 
     // Telecom Call objects are held only here (and only while live) so the
     // port adapter can answer/hangup the exact call. Cleared on removal.
-    // IMP-141 multi-call: every live Telecom call is kept, keyed by its
-    // creation-time telecomId. [current] stays the PRIMARY (first-seen,
-    // highest-priority) call for the existing single-call readers, but a
-    // second call (call-waiting, a conference leg) no longer overwrites /
-    // clears the first one's Telecom handle or LiveCall.
+    // IMP-141 multi-call: every live call keeps its OWN LiveCall entry in
+    // [liveRegistry] (pure map; see LiveCallRegistry below), keyed by its
+    // creation-time telecomId, alongside its Telecom handle. _current stays
+    // the PRIMARY (first-seen) call for the existing single-call readers,
+    // but a second call (call-waiting, a conference leg) no longer
+    // overwrites the first one's LiveCall (number/duration) or Telecom
+    // handle, and removing the primary promotes the next call with its own
+    // snapshot intact instead of materializing from null.
+    private val liveRegistry = LiveCallRegistry()
     private val liveCallsById = LinkedHashMap<String, Call>()
     private var liveTelecomCall: Call? = null
+
+    /** IMP-141: every live call's own snapshot, primary first. */
+    fun allLiveCalls(): List<LiveCall> = liveRegistry.entries()
 
     /** IMP-141: all currently-live calls (primary first), newest state each. */
     fun allLive(): List<Call> = synchronized(liveCallsById) { liveCallsById.values.toList() }
@@ -211,41 +218,68 @@ object CallStateHolder {
     internal fun onServiceUnbound() {
         _bound.update { false }
         synchronized(liveCallsById) { liveCallsById.clear() }
+        liveRegistry.clear()
         liveTelecomCall = null
         _current.update { null }
     }
 
+    private fun publishPrimary() {
+        val key = synchronized(liveCallsById) { liveCallsById.keys.firstOrNull() } ?: return
+        val live = liveRegistry.get(key) ?: return
+        _current.update { live }
+        liveTelecomCall = synchronized(liveCallsById) { liveCallsById[key] }
+    }
+
     internal fun onCallAdded(call: Call) {
-        val key = keyOf(call, _current.value)
+        // IMP-141: key by THIS call's own snapshot — never the current
+        // primary's. A call without creationTimeMillis falls back to a
+        // stable identity key, so the second call keeps its own entry.
+        val self = liveRegistry.get(call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString())
+        val key = keyOf(call, self)
         synchronized(liveCallsById) { liveCallsById[key] = call }
-        if (liveTelecomCall == null) liveTelecomCall = call
-        _current.update { cur ->
-            // IMP-141: the first live call stays primary; a later call
-            // (call-waiting) is tracked in liveCallsById but does not
-            // steal _current until the primary ends.
-            if (cur != null && key != cur.telecomId) cur else call.toLive(stateOf(cur))
+        val live = call.toLive(self)
+        liveRegistry.put(live.telecomId, live)
+        if (liveRegistry.primaryId() == live.telecomId) {
+            _current.update { live }
+            liveTelecomCall = call
         }
     }
 
     internal fun onCallStateChanged(call: Call) {
-        val key = keyOf(call, _current.value)
+        // IMP-141: refresh THIS call's own snapshot (number/duration/
+        // connect time preserved per call in the registry — never the
+        // primary's); only the primary's snapshot is mirrored to _current.
+        val self = liveRegistry.get(call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString())
+        val key = keyOf(call, self)
         synchronized(liveCallsById) { liveCallsById[key] = call }
-        if (liveTelecomCall == null || liveTelecomCall == call) liveTelecomCall = call
-        _current.update { cur ->
-            if (cur != null && key != cur.telecomId) cur else call.toLive(stateOf(cur))
-        }
+        val live = call.toLive(self)
+        liveRegistry.put(live.telecomId, live)
+        if (live.telecomId == liveRegistry.primaryId()) publishPrimary()
     }
 
     /** IMP-141: audio route/mute mirrored from Telecom's audio-state callback. */
     internal fun onAudioStateChanged(audioState: android.telecom.CallAudioState) {
-        _current.update { cur ->
-            cur?.copy(
+        // Service-level audio state applies to the CURRENT (primary)
+        // call; keep it in that call's own registry entry so it survives
+        // a later promotion too.
+        val key = liveRegistry.primaryId() ?: return
+        liveRegistry.update(key) { cur ->
+            cur.copy(
                 audioRoute = audioState.route,
                 audioMuted = audioState.isMuted,
                 supportedAudioRoutes = audioState.supportedRouteMask,
-            ) ?: cur
-        }
+            )
+        } ?: return
+        publishPrimary()
     }
+
+    /** IMP-141: the removed call's own last snapshot — what call-history
+     *  recording must use for THAT call, never the (possibly other)
+     *  primary's state. Null when the call is unknown/already removed. */
+    internal fun snapshotFor(call: Call): LiveCall? =
+        liveRegistry.get(
+            call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString()
+        )
 
     /** IMP-141 audio callback registered by [ShiinaInCallService] while
      *  bound: routes the request to the framework's audio switch. */
@@ -272,29 +306,37 @@ object CallStateHolder {
     }
 
     internal fun onCallRemoved(call: Call) {
-        if (liveTelecomCall == call) liveTelecomCall = null
         val removedKey = call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString()
+            ?: snapshotFor(call)?.telecomId
         synchronized(liveCallsById) {
             if (removedKey != null) liveCallsById.remove(removedKey)
             else liveCallsById.values.remove(call)
         }
-        _current.update { cur ->
-            if (cur == null || (removedKey != null && cur.telecomId == removedKey)) {
-                // IMP-141: promote the next still-live call (call-waiting
-                // remainder / conference leg) instead of blanking to null.
-                val next = synchronized(liveCallsById) { liveCallsById.values.firstOrNull() }
-                if (next != null) {
-                    liveTelecomCall = next
-                    next.toLive(null)
-                } else null
-            } else cur
+        // IMP-141 multi-call: drop ONLY the removed call's own entry;
+        // the next still-live call (call-waiting remainder / conference
+        // leg) is promoted with its OWN snapshot (number, own connect
+        // duration, audio route/mute preserved) instead of blanking or
+        // being replaced by the removed call's state.
+        val wasPrimary = removedKey != null && liveRegistry.primaryId() == removedKey
+        if (removedKey != null) liveRegistry.remove(removedKey)
+        else liveRegistry.removeByValue { it.telecomId == snapshotFor(call)?.telecomId }
+        if (wasPrimary) {
+            val next = liveRegistry.primary()
+            if (next != null) {
+                _current.update { next }
+                liveTelecomCall = synchronized(liveCallsById) { liveCallsById[next.telecomId] }
+            } else {
+                _current.update { null }
+                liveTelecomCall = null
+            }
+        } else if (liveTelecomCall == call) {
+            // Non-primary removed: keep controls pointed at the primary.
+            liveTelecomCall = synchronized(liveCallsById) { liveCallsById[liveRegistry.primaryId()] }
         }
     }
 
     /** The exact Telecom call behind [current], for answer/hangup by the adapter. */
     fun telecomCall(): Call? = liveTelecomCall
-
-    private fun stateOf(previous: LiveCall?): LiveCall? = previous
 
     private fun Call.toLive(previous: LiveCall?): LiveCall {
         val now = System.currentTimeMillis()
@@ -320,7 +362,12 @@ object CallStateHolder {
             state = liveState,
             startedAtMillis = previous?.startedAtMillis ?: d?.creationTimeMillis?.takeIf { it > 0 } ?: now,
             connectedAtMillis = connectedAt,
-            connectDurationMillis = d?.connectTimeMillis?.takeIf { it > 0 } ?: connectedAt?.let { now - it },
+            // IMP-141 epoch-vs-duration: Details.connectTimeMillis is an
+            // epoch INSTANT (when it connected), not an elapsed duration.
+            // Store elapsed ms (now - connectTime); never the epoch value.
+            connectDurationMillis =
+                elapsedSinceConnectMillis(d?.connectTimeMillis ?: connectedAt, now)
+                    ?: previous?.connectDurationMillis,
             audioRoute = previous?.audioRoute ?: -1,
             audioMuted = previous?.audioMuted ?: false,
             supportedAudioRoutes = previous?.supportedAudioRoutes ?: 0,
