@@ -94,7 +94,7 @@ class AgentCheckpoint188Test {
             runId = "r1", conversationId = "chat-1", goal = "do the thing", step = 1,
             history = listOf(
                 Message(Role.User, listOf(Part.Text("do the thing")), Author.User),
-                Message(Role.Assistant, listOf(Part.ToolResult("c-observe", "screen seen")), Author.Shiina),
+                Message(Role.Assistant, listOf(Part.ToolResult("c-observe", "screen seen", isError = false)), Author.Shiina),
             ),
             atMs = 1L,
         )

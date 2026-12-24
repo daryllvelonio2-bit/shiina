@@ -39,15 +39,8 @@ class TaskNotifications191Test {
         assertTrue(AppForeground.taskSilenced("c1", "c1"))
         assertFalse(AppForeground.taskSilenced("c1", "c2"))
         assertFalse(AppForeground.taskSilenced(null, "c1"))
-        // Proactive: app foreg
-
-[tool argument clipped when replayed: middle omitted]
-
-    assertTrue(AppForeground.proactiveSilenced(true, listOf(hint("k1", "com.a", 100L, false))))
-        assertTrue(AppForeground.proactiveSilenced(false, listOf(hint("k1", "com.a", 100L, false))))
-        assertFalse(AppForeground.proactiveSilenced(false, listOf(hint("k1", "com.a", 100L, true))))
+        // Proactive: app foreground suppresses banners only when there are unseen items.
+        assertTrue(AppForeground.proactiveSilenced(true, "com.a"))
+        assertFalse(AppForeground.proactiveSilenced(false, "com.a"))
     }
-
-    private fun hint(key: String, pkg: String, at: Long, seen: Boolean) =
-        com.example.shiina.core.proactive.NoticeHint(key, pkg, at, "t", "b", "r", seen)
 }

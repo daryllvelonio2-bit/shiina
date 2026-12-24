@@ -33,4 +33,8 @@ object AppForeground {
     /** Pure core of [silencesTask] over plain values (unit tests). */
     fun taskSilenced(id: String?, foregroundId: String?): Boolean =
         id != null && id == foregroundId
+
+    /** Pure post decision: true only when not silenced and a banner was posted. */
+    fun shouldPostTask(conversationId: String?, foregroundId: String?, posted: Boolean): Boolean =
+        posted && !taskSilenced(conversationId, foregroundId)
 }

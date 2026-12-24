@@ -149,20 +149,6 @@ class TaskNotifications(private val context: Context) {
             .setContentIntent(contentIntent())
             .build()
 
-    /** IMP-191: per-category summary ("N tasks need you" / "N tasks running"). */
-    fun categorySummaryNotification(category: String, count: Int): Notification =
-        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(smallIcon())
-            .setContentTitle(categorySummaryTitle(category, count))
-            .setContentText(categorySummaryBody(category, count))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setGroup(groupKeyFor(category))
-            .setGroupSummary(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(contentIntent())
-            .build()
-
     fun summaryId(): Int = ID_SUMMARY
     fun categorySummaryId(category: String): Int = ID_CATEGORY_SUMMARY_BASE + (category.hashCode() and 0x3FF)
 
@@ -470,7 +456,7 @@ class TaskNotifications(private val context: Context) {
             if (count == 1) "1 task" else "$count tasks"
 
         /** Re-export for callers that already read this (ChatScreen set it). */
-        @Volatile var foregroundConversationId: String?
+        var foregroundConversationId: String?
             get() = AppForeground.conversationId
             set(v) { AppForeground.conversationId = v }
 

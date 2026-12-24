@@ -16,6 +16,7 @@ import com.example.shiina.core.model.GeminiModel
 import com.example.shiina.core.model.KeyPoolManager
 import com.example.shiina.core.model.ListedModel
 import com.example.shiina.core.model.LocalChatModel
+import com.example.shiina.core.model.ListFailure
 import com.example.shiina.core.model.LocalLlmTransport
 import com.example.shiina.core.model.MemberKey
 import com.example.shiina.core.model.ModelCatalog

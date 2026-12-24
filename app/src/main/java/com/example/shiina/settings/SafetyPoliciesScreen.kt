@@ -190,18 +190,19 @@ fun SafetyPoliciesScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(ShiinaSpacing.md))
             ShiinaButton(
                 text = if (showEditor) "Editing rule below" else "+ Add rule",
+                onClick = {
+                    editingIndex = null
+                    editingPkg = ""
+                    packageText = ""
+                    actionText = ""
+                    selectedPkg = ""
+                    selectedAction = null
+                    selectedMode = SafetyRuleAction.DEFAULT
+                    showEditor = true
+                },
                 enabled = !showEditor,
                 large = false,
-            ) {
-                editingIndex = null
-                editingPkg = ""
-                packageText = ""
-                actionText = ""
-                selectedPkg = ""
-                selectedAction = null
-                selectedMode = SafetyRuleAction.DEFAULT
-                showEditor = true
-            }
+            )
             Spacer(Modifier.height(ShiinaSpacing.lg))
         }
 
@@ -284,7 +285,7 @@ fun SafetyPoliciesScreen(onBack: () -> Unit) {
             }
             item(key = "editor-save", contentType = { "action" }) {
                 Spacer(Modifier.height(ShiinaSpacing.md))
-                ShiinaButton(text = "Save rule", large = false) { upsert() }
+                ShiinaButton(text = "Save rule", onClick = { upsert() }, large = false)
                 Text(
                     "Cancel",
                     style = ShiinaType.Body,

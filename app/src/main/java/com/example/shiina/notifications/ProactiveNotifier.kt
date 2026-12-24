@@ -61,7 +61,8 @@ object ProactiveNotifier {
     const val ACTION_REPLY = "com.example.shiina.notifications.PROACTIVE_REPLY"
     const val ACTION_OPEN_HINTS = "com.example.shiina.notifications.PROACTIVE_OPEN"
 
-    private const val TAG = "ShiinaProactiveNotify"
+    const val TAG = "ShiinaProactiveNotify"
+    const val MAX_REPLY_CHARS = 500
     private const val REQUEST_REPLY_BASE = 61_000
     private const val REQUEST_OPEN_BASE = 62_000
     private const val SUMMARY_BASE = 63_000
@@ -134,6 +135,27 @@ object ProactiveNotifier {
                 .onFailure { DiagLog.warn(TAG, "proactive summary post failed for $pkg", it) }
         }
         return 0
+    }
+
+    /** Group unseen hints by source package, preserving first-seen order. */
+    fun groupByPackage(hints: List<NoticeHint>): List<Pair<String, List<NoticeHint>>> =
+        hints.filter { !it.seen }.groupBy { it.packageName }.map { it.key to it.value }
+
+    fun summaryTitle(label: String, count: Int): String =
+        if (count == 1) "1 new notice" else "$count new notices"
+
+    fun shouldPostHints(appInForeground: Boolean, unseenCount: Int): Boolean =
+        !appInForeground && unseenCount > 0
+
+    fun cleanReplyText(text: String?): String =
+        text?.trim().orEmpty().take(MAX_REPLY_CHARS)
+
+    fun replyIntentKey(pkg: String): String = pkg.take(64)
+
+    /** Runtime entry point: post unseen flagged hints, silenced while foregrounded. */
+    fun postHints(context: Context, hints: List<NoticeHint>, unseenCount: Int = hints.count { !it.seen }) {
+        if (!shouldPostHints(AppForeground.appInForeground, unseenCount)) return
+        postAll(context, hints.filter { !it.seen })
     }
 
     /** Drop the banner children+summary of one hint key/package (hint seen or dismissed). */
@@ -294,9 +316,6 @@ class ProactiveReplyReceiver : BroadcastReceiver() {
                     runCatching { app.startActivity(launch) }
                         .onFailure { DiagLog.warn(ProactiveNotifier.TAG, "open-hints launch failed", it) }
                 }
-                // Hint talk itself opens from MainActivity's existing
-                // surface (ProactiveRoots / capsule), not from here.
-                val _ = MainActivity::class.java
             }
         }
     }
