@@ -67,6 +67,8 @@ private var seq190 = 0
 private fun call190(name: String, args: String = "{}") = Part.ToolCall("p190_${++seq190}", name, args)
 private fun tools190(vararg c: Part.ToolCall) = com.example.shiina.core.model.ModelReply(c.toList(), StopReason.ToolUse, null)
 private fun tap190(ref: String) = tools190(call190("phone_tap", """{"ref":"$ref","snapshotId":"s1"}"""))
+// IMP-160: phone_launch_app is Risk.Write with no GateTarget, so needsCheck is false for it.
+private fun launch190(pkg: String) = tools190(call190("phone_launch_app", """{"package":"$pkg"}"""))
 private fun end190(ref: String) = tools190(call190("phone_tap", """{"ref":"$ref","snapshotId":"s1"}"""))
 private val OBSERVE190 get() = tools190(call190("phone_observe"))
 private val FINISH190 get() = answerReply("Done")
