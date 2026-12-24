@@ -2,6 +2,7 @@ package com.example.shiina.calls
 
 import android.content.Context
 import com.example.shiina.core.secure.SecretEnvelope
+import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.settings.DEFAULT_KEY_ALIAS
 import com.example.shiina.settings.KeyCipher
 import com.example.shiina.settings.KeystoreKeyCipher
@@ -99,16 +100,34 @@ object CallPersonaStore {
 
     fun save(context: Context, persona: CallPersona) {
         if (persona.name.isBlank()) return
+        // IMP-148: refuse the save when a stored secret cannot be opened —
+        // load() blanks it and re-sealing "" would wipe it for good.
+        if (!canOpenAll(context)) return
         val next = load(context).filter { it.id != persona.id } + persona
         write(context, next)
     }
 
     fun delete(context: Context, id: String): Boolean {
+        if (!canOpenAll(context)) return false
         val current = load(context)
         val next = current.filter { it.id != id }
         if (next.size == current.size) return false
         write(context, next)
         return true
+    }
+
+    /** IMP-148: true only when every stored sealed field opens cleanly. */
+    private fun canOpenAll(context: Context): Boolean {
+        val f = file(context)
+        if (!f.isFile) return true
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).all { i ->
+                val o = arr.optJSONObject(i) ?: return@all false
+                o.optString("callNameSealed").let { it.isBlank() || CallSealer.openOrNull(it) != null } &&
+                    o.optString("detailsSealed").let { it.isBlank() || CallSealer.openOrNull(it) != null }
+            }
+        }.getOrDefault(false)
     }
 
     private fun write(context: Context, list: List<CallPersona>) {
@@ -127,7 +146,12 @@ object CallPersonaStore {
         }
         val arr = JSONArray()
         rows.forEach { arr.put(it) }
-        runCatching { file(context).writeText(arr.toString()) }
+        // IMP-148: atomic write (tmp + rename) — a crash mid-writeText
+        // would truncate the store to unparseable JSON.
+        runCatching {
+            AtomicFiles.write(file(context), arr.toString(), durable = false,
+                move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
+        }
     }
 }
 
@@ -212,7 +236,10 @@ object CallTemplatesStore {
                     .put("contact", t.contact.take(40))
             )
         }
-        runCatching { file(context).writeText(arr.toString()) }
+        runCatching {
+            AtomicFiles.write(file(context), arr.toString(), durable = false,
+                move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
+        }
     }
 }
 
@@ -238,7 +265,10 @@ object CallInstructionsStore {
     }
 
     fun save(context: Context, text: String) {
-        runCatching { file(context).writeText(JSONObject().put("text", text).toString()) }
+        runCatching {
+            AtomicFiles.write(file(context), JSONObject().put("text", text).toString(), durable = false,
+                move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
+        }
     }
 }
 
@@ -308,16 +338,19 @@ object CallSummariesStore {
     }
 
     fun append(context: Context, record: CallSummaryRecord) {
+        if (!canOpenAll(context)) return
         val next = load(context) + record
         write(context, next)
     }
 
     fun save(context: Context, record: CallSummaryRecord) {
+        if (!canOpenAll(context)) return
         val next = load(context).filter { it.id != record.id } + record
         write(context, next)
     }
 
     fun delete(context: Context, id: String): Boolean {
+        if (!canOpenAll(context)) return false
         val current = load(context)
         val next = current.filter { it.id != id }
         if (next.size == current.size) return false
@@ -326,6 +359,22 @@ object CallSummariesStore {
     }
 
     fun clear(context: Context) = write(context, emptyList())
+
+    /** IMP-148: true only when every stored sealed field opens cleanly
+     *  (sealed and legacy-plain transcript both covered). */
+    private fun canOpenAll(context: Context): Boolean {
+        val f = file(context)
+        if (!f.isFile) return true
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).all { i ->
+                val o = arr.optJSONObject(i) ?: return@all false
+                o.optString("summarySealed").let { it.isBlank() || CallSealer.openOrNull(it) != null } &&
+                    (!o.has("transcriptSealed") ||
+                        o.optString("transcriptSealed").let { it.isBlank() || CallSealer.openOrNull(it) != null })
+            }
+        }.getOrDefault(false)
+    }
 
     private fun write(context: Context, list: List<CallSummaryRecord>) {
         // IMP-148: abort the whole write if any secret cannot be sealed —
@@ -351,6 +400,9 @@ object CallSummariesStore {
         }
         val arr = JSONArray()
         sealedRows.forEach { arr.put(it) }
-        runCatching { file(context).writeText(arr.toString()) }
+        runCatching {
+            AtomicFiles.write(file(context), arr.toString(), durable = false,
+                move = AtomicFiles.Move.AtomicThenRename, fallback = AtomicFiles.Fallback.None)
+        }
     }
 }

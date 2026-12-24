@@ -40,6 +40,27 @@ object VoicePrefs {
         return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull().orEmpty()
     }
 
+    /** IMP-148 strict open: null on failure (blank stays ""). Savers abort
+     *  when a stored secret cannot be opened — re-sealing the lenient ""
+     *  would permanently wipe the stored key on a transient Keystore error. */
+    private fun openOrNull(raw: String): String? {
+        if (raw.isBlank()) return ""
+        return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull()
+    }
+
+    /** True when every sealed field in [jsonKey]'s stored list opens cleanly;
+     *  false (abort the save) when any stored secret is unopenable. */
+    private fun canOpenAll(context: Context, jsonKey: String): Boolean {
+        val raw = prefs(context).getString(jsonKey, null) ?: return true
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).all { i ->
+                val sealed = arr.optJSONObject(i)?.optString("apiKeySealed").orEmpty()
+                openOrNull(sealed) != null
+            }
+        }.getOrDefault(false)
+    }
+
     // ------------------------------------------------------------ read aloud
 
     /** "Read every answer aloud" — off by default (P157). */
@@ -208,11 +229,13 @@ object VoicePrefs {
 
     fun saveVendorStt(context: Context, config: VendorSttConfig) {
         if (config.name.isBlank()) return
+        if (!canOpenAll(context, "vendor_stt_json")) return
         val next = loadVendorStt(context).filter { it.id != config.id } + config
         writeVendorStt(context, next)
     }
 
     fun deleteVendorStt(context: Context, id: String): Boolean {
+        if (!canOpenAll(context, "vendor_stt_json")) return false
         val current = loadVendorStt(context)
         val next = current.filter { it.id != id }
         if (next.size == current.size) return false
@@ -282,11 +305,13 @@ object VoicePrefs {
 
     fun saveCustomService(context: Context, service: CustomVoiceService) {
         if (service.name.isBlank()) return
+        if (!canOpenAll(context, "custom_services_json")) return
         val next = loadCustomServices(context).filter { it.id != service.id } + service
         writeCustomServices(context, next)
     }
 
     fun deleteCustomService(context: Context, id: String): Boolean {
+        if (!canOpenAll(context, "custom_services_json")) return false
         val current = loadCustomServices(context)
         val next = current.filter { it.id != id }
         if (next.size == current.size) return false
@@ -365,11 +390,13 @@ object VoicePrefs {
 
     fun saveRealtime(context: Context, config: RealtimeConfig) {
         if (config.name.isBlank()) return
+        if (!canOpenAll(context, "realtime_json")) return
         val next = loadRealtime(context).filter { it.id != config.id } + config
         writeRealtime(context, next)
     }
 
     fun deleteRealtime(context: Context, id: String): Boolean {
+        if (!canOpenAll(context, "realtime_json")) return false
         val current = loadRealtime(context)
         val next = current.filter { it.id != id }
         if (next.size == current.size) return false
