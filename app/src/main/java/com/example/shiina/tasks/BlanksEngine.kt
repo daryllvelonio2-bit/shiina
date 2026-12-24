@@ -107,7 +107,7 @@ object BlanksEngine {
         val occurrences = parse(text).occurrences
         if (occurrences.isEmpty()) return null
         val anchor = caret.coerceIn(0, text.length)
-        val next = occurrences.firstOrNull { it.start > anchor } ?: return if (wrap) {
+        val next = occurrences.firstOrNull { it.start >= anchor } ?: return if (wrap) {
             val first = occurrences.first()
             first.start..(first.endExclusive - 1)
         } else null

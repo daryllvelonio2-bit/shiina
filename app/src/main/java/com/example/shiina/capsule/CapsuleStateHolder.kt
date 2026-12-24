@@ -258,6 +258,11 @@ object CapsuleStateHolder {
      */
     fun progressFraction(state: TaskState): Float? {
         val running = state as? TaskState.Running ?: return null
+        // IMP-105: spawn_agent batch drain is an honest fraction too;
+        // Retrying / SwitchingModel carry no fraction (ring spins).
+        (running.subStatus as? com.example.shiina.core.agent.SubStatus.SubtasksDone)?.takeIf { it.total > 0 }?.let {
+            return (it.done.toFloat() / it.total.toFloat()).coerceIn(0f, 1f)
+        }
         return when (val p = running.progress) {
             is RunProgress.Replay ->
                 if (p.total > 0) ((p.step - 1).toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
