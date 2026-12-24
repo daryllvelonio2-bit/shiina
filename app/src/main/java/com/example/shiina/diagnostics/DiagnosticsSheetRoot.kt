@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +29,7 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -75,6 +77,11 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
     }
     var confirmClear by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
+    // IMP-195: bundle assembly (self-check run + zip write + FileProvider)
+    // does disk/process work, so it runs on IO off the click handler;
+    // `exporting` disables the button and flips its label while in flight.
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
 
     PlainPage(title = "Diagnostics", onBack = onBack) {
         GroupLabel("Device")
@@ -126,20 +133,24 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         ShiinaButton(
-            text = "Export redacted diagnostics .zip",
+            text = if (exporting) "Preparing diagnostics bundle…" else "Export redacted diagnostics .zip",
             // IMP-195: facts, self-check and last failed run are useful even
             // before any in-memory log lines exist; the bundle degrades with
             // honest placeholder entries instead of hiding the export.
-            enabled = true,
+            enabled = !exporting,
             large = false,
             onClick = {
                 // IMP-195: redacted bundle (facts + logs + last failed run)
-                // via the system share sheet.
-                DiagnosticsBundle.shareIntent(context)?.let { intent ->
-                    runCatching {
-                        context.startActivity(
-                            Intent.createChooser(intent, "Export diagnostics bundle"),
-                        )
+                // via the system share sheet. Assembly runs on IO (self-check
+                // + zip); only startActivity returns to Main.
+                exporting = true
+                scope.launch {
+                    val intent = withContext(Dispatchers.IO) { DiagnosticsBundle.shareIntent(context) }
+                    exporting = false
+                    intent?.let { share ->
+                        runCatching {
+                            context.startActivity(Intent.createChooser(share, "Export diagnostics bundle"))
+                        }
                     }
                 }
             },
