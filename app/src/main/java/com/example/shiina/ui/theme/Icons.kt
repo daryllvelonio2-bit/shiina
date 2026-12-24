@@ -12,13 +12,19 @@ import androidx.compose.ui.unit.dp
  * Shiina's own outline icon set: 24dp viewport, 1.7 stroke, round caps/joins,
  * tinted by the call site. Paths are simple geometric constructions written
  * for Shiina, matching Shiina's visual weight at 20-22dp.
+ *
+ * IMP-038 family rule: prefer [ShiinaIcons] over Material `Icons.Filled.*` in
+ * app UI so stroke weight stays uniform. Directional glyphs (chevrons,
+ * back/forward arrows, undo/send/terminal/retry) set `autoMirror = true` and
+ * mirror under RTL layouts (`ar`/`fa`); vertical/horizontal-neutral glyphs
+ * (up/down chevrons, play triangle, list rows) do not mirror.
  */
 object ShiinaIcons {
     private fun stroke(
         name: String,
         vararg paths: String,
         width: Float = 1.7f,
-        // IMP-040: directional glyphs mirror in RTL locales (ar/fa) when the
+        // IMP-038: directional glyphs mirror in RTL locales (ar/fa) when the
         // layout direction is Rtl. Non-directional icons keep autoMirror=false.
         autoMirror: Boolean = false,
     ): ImageVector =
@@ -179,6 +185,7 @@ object ShiinaIcons {
         "minimize",
         "M4 4h5v5 M20 4h-5v5 M20 20h-5v-5 M4 20h5v-5",
     )
+    // IMP-038: vertical expand/collapse chevrons - no mirror.
     val ChevronDown = stroke(
         "chevron-down",
         "M5 8l7 7 7-7",
@@ -223,6 +230,7 @@ object ShiinaIcons {
         "M8 10h.01 M12 10h.01 M16 10h.01",
         width = 1.7f,
     )
+    // IMP-038: List rows are non-navigation decoration - no mirror.
     val List = stroke(
         "list",
         "M9.5 6H20 M9.5 12H20 M9.5 18H20",
@@ -313,6 +321,7 @@ object ShiinaIcons {
         "M4 6h16 M9 6V4h6v2 M6.5 6l.7 13h9.6l.7-13",
         "M10 10.5v6 M14 10.5v6",
     )
+    // IMP-038: Play is a media glyph (points right in every locale) - no mirror.
     val Play = stroke(
         "play",
         "M7 4.5L19 12L7 19.5z",
@@ -336,6 +345,7 @@ object ShiinaIcons {
         width = 1.9f,
         autoMirror = true,
     )
+    // IMP-038: vertical expand/collapse chevron - no mirror.
     val ChevronUp = stroke(
         "chevron-up",
         "M5 15l7-7 7 7",

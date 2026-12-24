@@ -225,6 +225,7 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
             if (onBack != null) {
                 // IMP-072: 48x48dp minimum touch target (was 40dp).
                 IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    // IMP-038: ChevronLeft autoMirror flips this back glyph in RTL (ar/fa).
                     Icon(
                         com.example.shiina.ui.theme.ShiinaIcons.ChevronLeft,
                         contentDescription = stringResource(R.string.ui_back), tint = c.ink, modifier = Modifier.size(22.dp),
@@ -381,7 +382,7 @@ fun ListRow(
                     trailing()
                     if (chevron) {
                         Spacer(Modifier.width(ShiinaSpacing.xs))
-                        // IMP-040: ShiinaIcons.ChevronRight has autoMirror (mirrors in RTL);
+                        // IMP-038: ShiinaIcons.ChevronRight has autoMirror (mirrors in RTL);
                         // Material ShiinaIcons.ChevronRight does not, so it pointed
                         // the wrong way in ar/fa.
                         Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
