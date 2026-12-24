@@ -117,6 +117,16 @@ object KeyguardWait {
             val woken = synchronized(lock) {
                 val active = waiters.filter { it.isActive }
                 waiters.clear()
+                // Last waiter(s) leaving via wake: restore the captured
+                // handler now (the cancellation path in removeWaiter
+                // cannot, they are already resumed and gone).
+                if (active.isNotEmpty() && dispatcherInstalled) {
+                    if (DeviceStateWatcher.onStateChanged === dispatcher) {
+                        DeviceStateWatcher.onStateChanged = previousHandler
+                    }
+                    previousHandler = null
+                    dispatcherInstalled = false
+                }
                 active
             }
             if (woken.isNotEmpty()) {
