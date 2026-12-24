@@ -97,6 +97,7 @@ import com.example.shiina.core.model.usage.UsagePurpose
 import com.example.shiina.core.model.usage.UsageSink
 import com.example.shiina.core.model.usage.UsageSource
 import com.example.shiina.core.model.usage.metered
+import com.example.shiina.core.model.usage.PriceBook
 import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.RunHandle
 import com.example.shiina.core.run.RunId
