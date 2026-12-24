@@ -1307,7 +1307,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
     // used to decide from. Read here alongside the record rows so both
     // kinds of "waiting for you" are decided in one inbox. The store is
     // file IO, so reads/writes run on IO and tick re-reads (same pattern
-    // as the record rows above, whose DB calls stay on the caller thread).
+    // as the record rows above, whose DB calls now run on IO too, IMP-032).
     val notesStore = remember(context) { AppKnowledgeFiles(context.filesDir) }
     var drafts by remember(tick) { mutableStateOf<List<AppKnowledgeDraft>>(emptyList()) }
     LaunchedEffect(tick) {
@@ -1398,22 +1398,27 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    // IMP-032: SQLite on IO, never Main (approve/move/deny
+                    // all touch SQLite; tick re-reads on IO via LaunchedEffect).
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.approvePending(meta.scope, meta.id)
-                            tick++
+                            scope.launch(Dispatchers.IO) {
+                                runtime.storeDb().approvePending(meta.scope, meta.id)
+                                tick++
+                            }
                         }) { Text("Keep in session") }
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            // Move to global then approve the NEW id
-                            // (moveRecord renames on collision).
-                            val rec = db.readRecord(meta.scope, meta.id)
-                            val newId = if (rec != null) {
-                                db.moveRecord(meta.scope, meta.id, RecordScope.Global, rec.folder) ?: meta.id
-                            } else meta.id
-                            db.approvePending(RecordScope.Global, newId)
-                            tick++
+                            scope.launch(Dispatchers.IO) {
+                                val db = runtime.storeDb()
+                                // Move to global then approve the NEW id
+                                // (moveRecord renames on collision).
+                                val rec = db.readRecord(meta.scope, meta.id)
+                                val newId = if (rec != null) {
+                                    db.moveRecord(meta.scope, meta.id, RecordScope.Global, rec.folder) ?: meta.id
+                                } else meta.id
+                                db.approvePending(RecordScope.Global, newId)
+                                tick++
+                            }
                         }) { Text("Move to Global") }
                         // Inline scope menu (no picker dialog): "Move…" opens
                         // the session list in place; picking one moves AND
@@ -1428,23 +1433,27 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                                     currentScope = meta.scope,
                                     currentFolder = meta.folder,
                                     onMove = { dest, destFolder ->
-                                        val db = runtime.storeDb()
-                                        val rec = db.readRecord(meta.scope, meta.id)
-                                        val newId = if (rec != null) {
-                                            db.moveRecord(meta.scope, meta.id, dest, destFolder) ?: meta.id
-                                        } else meta.id
-                                        db.approvePending(dest, newId)
-                                        tick++
+                                        scope.launch(Dispatchers.IO) {
+                                            val db = runtime.storeDb()
+                                            val rec = db.readRecord(meta.scope, meta.id)
+                                            val newId = if (rec != null) {
+                                                db.moveRecord(meta.scope, meta.id, dest, destFolder) ?: meta.id
+                                            } else meta.id
+                                            db.approvePending(dest, newId)
+                                            tick++
+                                        }
                                     },
                                     onDismiss = { moveMenuFor = null },
                                 )
                             }
                         }
                         TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
-                            db.denyPending(meta.scope, meta.id)
-                            tick++
+                            scope.launch(Dispatchers.IO) {
+                                val db = runtime.storeDb()
+                                db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
+                                db.denyPending(meta.scope, meta.id)
+                                tick++
+                            }
                         }) { Text("Deny", color = colors.bad) }
                     }
                 }
@@ -1777,6 +1786,9 @@ private fun ScopedRecordsSection(
 ) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
+    // IMP-032: every SQLite write below runs on IO; reads already do via
+    // LaunchedEffect above. refresh() only flips ticks (Main-safe state).
+    val ioScope = rememberCoroutineScope()
     var expanded by remember(scopeFilter, folderFilter) { mutableStateOf(scopeFilter != null || folderFilter.isNotBlank()) }
     val scope = scopeFilter ?: RecordScope.Global
     var localTick by remember { mutableStateOf(0) }
@@ -1816,16 +1828,18 @@ private fun ScopedRecordsSection(
     @Composable
     fun menuForPasteToSessionItems() {
         val cut = MemoryClipboard.cut ?: return
-        val d = db()
         fun paste(dest: RecordScope) {
             val c = MemoryClipboard.cut ?: return
-            when (c) {
-                is MemoryClipboard.Cut.Record -> d.moveRecord(c.from, c.id, dest, "")
-                is MemoryClipboard.Cut.FolderCut -> d.moveFolder(c.from, c.folder, dest, "")
+            ioScope.launch(Dispatchers.IO) {
+                val d = db()
+                when (c) {
+                    is MemoryClipboard.Cut.Record -> d.moveRecord(c.from, c.id, dest, "")
+                    is MemoryClipboard.Cut.FolderCut -> d.moveFolder(c.from, c.folder, dest, "")
+                }
+                MemoryClipboard.cut = null
+                menuFor = null
+                refresh()
             }
-            MemoryClipboard.cut = null
-            menuFor = null
-            refresh()
         }
         DropdownMenuItem(
             text = { Text("Paste to Global") },
@@ -1877,13 +1891,15 @@ private fun ScopedRecordsSection(
                             menuFor = null
                             val cut = MemoryClipboard.cut
                             if (cut != null) {
-                                val d = db()
-                                when (cut) {
-                                    is MemoryClipboard.Cut.Record -> d.moveRecord(cut.from, cut.id, scope, folderFilter)
-                                    is MemoryClipboard.Cut.FolderCut -> d.moveFolder(cut.from, cut.folder, scope, folderFilter)
+                                ioScope.launch(Dispatchers.IO) {
+                                    val d = db()
+                                    when (cut) {
+                                        is MemoryClipboard.Cut.Record -> d.moveRecord(cut.from, cut.id, scope, folderFilter)
+                                        is MemoryClipboard.Cut.FolderCut -> d.moveFolder(cut.from, cut.folder, scope, folderFilter)
+                                    }
+                                    MemoryClipboard.cut = null
+                                    refresh()
                                 }
-                                MemoryClipboard.cut = null
-                                refresh()
                             }
                         })
                         // Inline paste-to-session (checklist #46): the
@@ -1975,8 +1991,10 @@ private fun ScopedRecordsSection(
                             DropdownMenu(expanded = menuFor == rec.id, onDismissRequest = { menuFor = null }) {
                                 DropdownMenuItem(text = { Text(if (rec.pinned) "Unpin" else "Pin") }, onClick = {
                                     menuFor = null
-                                    db().setPinned(scope, rec.id, !rec.pinned)
-                                    refresh()
+                                    ioScope.launch(Dispatchers.IO) {
+                                        db().setPinned(scope, rec.id, !rec.pinned)
+                                        refresh()
+                                    }
                                 })
                                 DropdownMenuItem(text = { Text("Edit") }, onClick = { menuFor = null; editingRecord = rec })
                                 DropdownMenuItem(text = { Text("Move") }, onClick = {
@@ -2009,8 +2027,10 @@ private fun ScopedRecordsSection(
                 val clean = name.trim().trim('/')
                 val parent = folderFilter.trim().trim('/')
                 val full = if (parent.isBlank()) clean else "$parent/$clean"
-                if (full.isNotBlank()) db().createFolder(scope, full)
-                refresh()
+                if (full.isNotBlank()) ioScope.launch(Dispatchers.IO) {
+                    db().createFolder(scope, full)
+                    refresh()
+                }
             }
         }
     }
@@ -2020,11 +2040,13 @@ private fun ScopedRecordsSection(
             initialSubject = "user", initialPredicate = "", initialObj = "",
         ) { subject, predicate, obj ->
             creatingRecord = false
-            db().put(scope, MemoryRecord(
-                id = "", subject = subject, predicate = predicate, obj = obj,
-                folder = folderFilter, sourceType = "manual", body = "$subject $predicate $obj",
-            ))
-            refresh()
+            ioScope.launch(Dispatchers.IO) {
+                db().put(scope, MemoryRecord(
+                    id = "", subject = subject, predicate = predicate, obj = obj,
+                    folder = folderFilter, sourceType = "manual", body = "$subject $predicate $obj",
+                ))
+                refresh()
+            }
         }
     }
     renamingFolder?.let { path ->
@@ -2033,8 +2055,10 @@ private fun ScopedRecordsSection(
             if (name.isNotBlank()) {
                 val parent = path.substringBeforeLast('/', "")
                 val target = if (parent.isBlank()) name.trim('/') else "$parent/${name.trim('/')}"
-                db().renameFolder(scope, path, target)
-                refresh()
+                ioScope.launch(Dispatchers.IO) {
+                    db().renameFolder(scope, path, target)
+                    refresh()
+                }
             }
         }
     }
@@ -2046,8 +2070,10 @@ private fun ScopedRecordsSection(
             confirmButton = {
                 TextButton(onClick = {
                     deletingFolder = null
-                    db().deleteFolder(scope, path)
-                    refresh()
+                    ioScope.launch(Dispatchers.IO) {
+                        db().deleteFolder(scope, path)
+                        refresh()
+                    }
                 }) { Text("Delete", color = colors.bad) }
             },
             dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("Cancel") } },
@@ -2061,8 +2087,10 @@ private fun ScopedRecordsSection(
             confirmButton = {
                 TextButton(onClick = {
                     deletingRecord = null
-                    db().deleteRecord(scope, rec.id)
-                    refresh()
+                    ioScope.launch(Dispatchers.IO) {
+                        db().deleteRecord(scope, rec.id)
+                        refresh()
+                    }
                 }) { Text("Delete", color = colors.bad) }
             },
             dismissButton = { TextButton(onClick = { deletingRecord = null }) { Text("Cancel") } },
@@ -2074,11 +2102,13 @@ private fun ScopedRecordsSection(
             initialSubject = rec.subject, initialPredicate = rec.predicate, initialObj = rec.obj,
         ) { subject, predicate, obj ->
             editingRecord = null
-            val full = db().readRecord(scope, rec.id)
-            if (full != null) {
-                db().put(scope, full.copy(subject = subject, predicate = predicate, obj = obj, body = "$subject $predicate $obj"))
+            ioScope.launch(Dispatchers.IO) {
+                val full = db().readRecord(scope, rec.id)
+                if (full != null) {
+                    db().put(scope, full.copy(subject = subject, predicate = predicate, obj = obj, body = "$subject $predicate $obj"))
+                }
+                refresh()
             }
-            refresh()
         }
     }
 }

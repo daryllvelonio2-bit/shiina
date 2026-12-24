@@ -149,10 +149,6 @@ class MemoryStoreDb(
                     db.update(CREATE_TRASH)
                     db.update(CREATE_IDENTITY)
                     db.update(CREATE_FOLDERS)
-                    // IMP-032: composite indexes for the hot (scope, ...) lookups.
-                    // IF NOT EXISTS makes this a no-op after first create on
-                    // both JDBC and Android SQLite.
-                    db.update(CREATE_RECORDS_INDEXES)
                     val v = db.queryOne("SELECT value FROM meta WHERE key = 'schema'")?.get("value") as? String
                     if (v == null) {
                         db.update("INSERT INTO meta(key, value) VALUES('schema', '2')")
@@ -161,6 +157,14 @@ class MemoryStoreDb(
                     } else if (v == "1") {
                         migrateV1toV2Table(db)
                     }
+                    // IMP-032: composite indexes for the hot (scope, ...) lookups,
+                    // created after the v1->v2 migration (which drops the old
+                    // table and its indexes). One statement per update() call:
+                    // Android's compileStatement only executes a single
+                    // statement, unlike JDBC. IF NOT EXISTS makes this a no-op
+                    // after first create on both JDBC and Android SQLite.
+                    db.update(CREATE_RECORDS_INDEX_SCOPE_ACTIVE_PENDING)
+                    db.update(CREATE_RECORDS_INDEX_SCOPE_SUBJECT_PREDICATE)
                     if (v != null && v != "1" && v != "2") problems += "unsupported schema $v"
                 }
                 try {
@@ -187,17 +191,22 @@ class MemoryStoreDb(
     )?.toMeta()
 
     /**
-     * IMP-035: refresh [index] for [keys] in place (IMF-035 incremental path):
-     * re-reads only those (scope, id) rows, preserving the updated_at DESC
-     * order without a full-table reload. Callers holding [lock] use this;
-     * others use [reloadIndex]. Keyed by (scope, id): the same id can live
-     * in several scopes at once (records PK is (scope, id)).
+     * IMP-032/035: refresh [index] for [keys] in place: re-reads only those
+     * (scope, id) rows, preserving the updated_at DESC order without a
+     * full-table reload. A key whose row is gone (hard-deleted) is dropped
+     * from the RAM index instead of kept stale — the old implementation
+     * mapped without filtering, so deleted rows survived until a later
+     * full reload. Callers holding [lock] use this; [reloadIndex] is only
+     * for open() and clearAll(). Keyed by (scope, id): the same id can
+     * live in several scopes at once (records PK is (scope, id)).
      */
     private fun refreshIndexFor(keys: Collection<Pair<String, String>>) {
         if (keys.isEmpty()) return
-        val fresh = keys.mapNotNull { (scope, id) -> metaRow(scope, id) }.associateBy { it.scope to it.id }
-        index = (index.map { fresh[it.scope to it.id] ?: it } + fresh.values.filter { f -> index.none { it.scope == f.scope && it.id == f.id } })
-            .sortedByDescending { it.updatedAt }
+        val keySet = keys.toSet()
+        val freshRows = keys.mapNotNull { (scope, id) -> metaRow(scope, id) }
+            .distinctBy { it.scope to it.id }
+        val kept = index.filter { (it.scope to it.id) !in keySet }
+        index = (kept + freshRows).sortedByDescending { it.updatedAt }
     }
 
     private fun refreshIndexFor(scope: RecordScope, id: String) = refreshIndexFor(listOf(scope.wire to id))
@@ -326,51 +335,54 @@ class MemoryStoreDb(
      * Returns the new id.
      */
     fun moveRecord(from: RecordScope, id: String, to: RecordScope, folder: String): String? {
-        val rec = readRecord(from, id) ?: return null
-        val targetFolder = folder.trim().trim('/')
-        val newId = uniqueIdAt(to, rec.id)
+        // Read + id allocation + update + index refresh under one lock hold:
+        // the old shape read unlocked, then reloaded the whole index inside
+        // a separate synchronized block (and raced a concurrent write).
         synchronized(lock) {
+            val rec = db.queryOne("SELECT * FROM records WHERE scope = ? AND id = ?", listOf(from.wire, id))?.toRecord()
+                ?: return null
+            val targetFolder = folder.trim().trim('/')
+            val newId = uniqueIdAtLocked(to, rec.id)
             db.transaction {
                 db.update(
                     "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE scope = ? AND id = ?",
                     listOf(to.wire, targetFolder, newId, clock(), from.wire, rec.id),
                 )
             }
+            // Same id in the target scope string is a different PK row, so
+            // refresh both keys (old row is gone, new row is fresh).
+            refreshIndexFor(listOf(from.wire to rec.id, to.wire to newId))
+            return newId
         }
-        reloadIndex()
-        return newId
     }
 
     fun moveFolder(from: RecordScope, fromFolder: String, to: RecordScope, toFolder: String) {
         val src = fromFolder.trim().trim('/')
         val dst = toFolder.trim().trim('/')
         synchronized(lock) {
+            val keys = mutableListOf<Pair<String, String>>()
             db.transaction {
                 val rows = db.queryAll(
-                    "SELECT id FROM records WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
+                    "SELECT id, folder FROM records WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
                     listOf(from.wire, src, src),
                 )
                 rows.forEach { row ->
                     val rid = row["id"] as String
                     val newId = uniqueIdAtLocked(to, rid)
-                    val r = db.queryOne(
-                        "SELECT folder FROM records WHERE scope = ? AND id = ?",
-                        listOf(from.wire, rid),
-                    )
-                    val sub = (r?.get("folder") as? String).orEmpty().removePrefix(src).removePrefix("/")
+                    val cur = (row["folder"] as? String).orEmpty()
+                    val sub = cur.removePrefix(src).removePrefix("/")
                     val nf = if (sub.isEmpty()) dst else "$dst/$sub"
                     db.update(
                         "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE scope = ? AND id = ?",
                         listOf(to.wire, nf, newId, clock(), from.wire, rid),
                     )
+                    keys += (from.wire to rid)
+                    keys += (to.wire to newId)
                 }
             }
+            refreshIndexFor(keys)
         }
-        reloadIndex()
     }
-
-    private fun uniqueIdAt(scope: RecordScope, base: String): String =
-        synchronized(lock) { uniqueIdAtLocked(scope, base) }
 
     private fun uniqueIdAtLocked(scope: RecordScope, base: String): String {
         if (db.queryOne("SELECT 1 AS x FROM records WHERE scope = ? AND id = ?", listOf(scope.wire, base)) == null) return base
@@ -400,6 +412,7 @@ class MemoryStoreDb(
         val dst = toFolder.trim().trim('/')
         if (src.isBlank() || dst.isBlank() || src == dst) return
         synchronized(lock) {
+            val keys = mutableListOf<Pair<String, String>>()
             db.transaction {
                 val rows = db.queryAll(
                     "SELECT id, folder FROM records WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
@@ -414,6 +427,7 @@ class MemoryStoreDb(
                         "UPDATE records SET folder = ?, updated_at = ? WHERE scope = ? AND id = ?",
                         listOf(nf, clock(), scope.wire, rid),
                     )
+                    keys += (scope.wire to rid)
                 }
                 // Keep explicit (possibly empty) folders in step.
                 val folderRows = db.queryAll(
@@ -434,8 +448,8 @@ class MemoryStoreDb(
                     listOf(scope.wire, dst),
                 )
             }
+            refreshIndexFor(keys)
         }
-        reloadIndex()
     }
 
     /** Folder delete: soft-delete every record under folder (cascade). */
@@ -443,6 +457,12 @@ class MemoryStoreDb(
         val f = folder.trim().trim('/')
         if (f.isBlank()) return // root delete would wipe the scope (IMP-152)
         synchronized(lock) {
+            // Capture the affected ids before the bulk update so only those
+            // rows are re-read into the RAM index (IMP-032: no full reload).
+            val keys = db.queryAll(
+                "SELECT id FROM records WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
+                listOf(scope.wire, f, f),
+            ).map { scope.wire to (it["id"] as String) }
             db.transaction {
                 db.update(
                     "UPDATE records SET is_active = 0, updated_at = ? WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
@@ -453,14 +473,18 @@ class MemoryStoreDb(
                     listOf(scope.wire, f, f),
                 )
             }
+            refreshIndexFor(keys)
         }
-        reloadIndex()
     }
 
     /** Session deleted: its scope goes to trash (30-day recovery), not hard-purge. */
     fun trashSession(conversationId: String): Boolean = synchronized(lock) {
         val scope = "session:$conversationId"
         val now = clock()
+        val keys = db.queryAll(
+            "SELECT id FROM records WHERE scope = ?",
+            listOf(scope),
+        ).map { scope to (it["id"] as String) }
         val n = db.update(
             "INSERT INTO trash(scope, deleted_at) VALUES(?, ?) ON CONFLICT(scope) DO UPDATE SET deleted_at = excluded.deleted_at",
             listOf(scope, now),
@@ -469,7 +493,7 @@ class MemoryStoreDb(
             "UPDATE records SET is_active = 0, updated_at = ? WHERE scope = ?",
             listOf(now, scope),
         )
-        reloadIndex()
+        refreshIndexFor(keys)
         n > 0 || m > 0
     }
 
@@ -477,28 +501,37 @@ class MemoryStoreDb(
     fun restoreSession(conversationId: String) {
         val scope = "session:$conversationId"
         synchronized(lock) {
+            val keys = db.queryAll(
+                "SELECT id FROM records WHERE scope = ?",
+                listOf(scope),
+            ).map { scope to (it["id"] as String) }
             db.transaction {
                 db.update("UPDATE records SET is_active = 1 WHERE scope = ?", listOf(scope))
                 db.update("DELETE FROM trash WHERE scope = ?", listOf(scope))
             }
+            refreshIndexFor(keys)
         }
-        reloadIndex()
     }
 
     /** Purge trashed scopes older than [maxAgeMs]. Called at startup. */
     fun purgeTrash(maxAgeMs: Long = 30L * 24 * 3600 * 1000) {
         val cutoff = clock() - maxAgeMs
         synchronized(lock) {
+            val scopeRows = db.queryAll("SELECT scope FROM trash WHERE deleted_at < ?", listOf(cutoff))
+            val scopes = scopeRows.map { it["scope"] as String }
+            val keys = scopes.flatMap { scope ->
+                db.queryAll("SELECT id FROM records WHERE scope = ?", listOf(scope))
+                    .map { scope to (it["id"] as String) }
+            }
             db.transaction {
-                val rows = db.queryAll("SELECT scope FROM trash WHERE deleted_at < ?", listOf(cutoff))
-                rows.forEach { row ->
-                    val scope = row["scope"] as String
+                scopes.forEach { scope ->
                     db.update("DELETE FROM records WHERE scope = ?", listOf(scope))
                     db.update("DELETE FROM trash WHERE scope = ?", listOf(scope))
                 }
             }
+            // Rows are gone from disk; refreshIndexFor drops those keys.
+            refreshIndexFor(keys)
         }
-        reloadIndex()
     }
 
     // ---- reads (metadata index; bodies on demand) ----
@@ -660,6 +693,12 @@ class MemoryStoreDb(
             val row = db.queryOne("SELECT * FROM records WHERE scope = ? AND id = ? AND pending = 1", listOf(scope.wire, id)) ?: return
             val subject = row["subject"] as String
             val predicate = row["predicate"] as String
+            // Capture superseded incumbents before the bulk update so only
+            // those rows (plus the approved row) are re-read (IMP-032).
+            val superseded = db.queryAll(
+                "SELECT id FROM records WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0 AND id != ?",
+                listOf(scope.wire, subject, predicate, id),
+            ).map { scope.wire to (it["id"] as String) }
             db.transaction {
                 db.update(
                     "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0 AND id != ?",
@@ -670,16 +709,17 @@ class MemoryStoreDb(
                     listOf(clock(), scope.wire, id),
                 )
             }
+            refreshIndexFor(listOf(scope.wire to id) + superseded)
         }
-        reloadIndex()
     }
 
     /** Inbox deny: pending row hard-deleted (the proposal never existed). Scoped like [approvePending]. */
     fun denyPending(scope: RecordScope, id: String) {
         synchronized(lock) {
             db.update("DELETE FROM records WHERE scope = ? AND id = ? AND pending = 1", listOf(scope.wire, id))
+            // Row is gone from disk; refreshIndexFor drops this key (IMP-032).
+            refreshIndexFor(scope, id)
         }
-        reloadIndex()
     }
 
     // ---- identity (L0) ----
@@ -760,8 +800,11 @@ class MemoryStoreDb(
                     "INSERT INTO meta(key, value) VALUES('migrated_from_blob', 'cleared') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 )
             }
+            // Every row is gone: the RAM index is empty by construction, no
+            // full-table re-read needed (IMP-032; reloadIndex's O(table)
+            // scan here would only re-confirm the delete).
+            index = emptyList()
         }
-        reloadIndex()
     }
 
     fun close() { db.close() }
@@ -889,10 +932,17 @@ private const val CREATE_RECORDS_V2 = """
         PRIMARY KEY (scope, id)
     )"""
 
-/** IMP-032: indexes for the hot store lookups (scope listing, subject lookup, supersede scan). */
-private const val CREATE_RECORDS_INDEXES = """
-    CREATE INDEX IF NOT EXISTS idx_records_scope_active_pending ON records(scope, is_active, pending);
-    CREATE INDEX IF NOT EXISTS idx_records_scope_subject_predicate ON records(scope, subject, predicate)"""
+/**
+ * IMP-032: indexes for the hot store lookups (scope listing, subject
+ * lookup, supersede scan). Separate constants, one statement each:
+ * Android's `compileStatement` executes a single statement, so a
+ * `;`-joined pair would silently create only the first index there.
+ */
+private const val CREATE_RECORDS_INDEX_SCOPE_ACTIVE_PENDING =
+    "CREATE INDEX IF NOT EXISTS idx_records_scope_active_pending ON records(scope, is_active, pending)"
+
+private const val CREATE_RECORDS_INDEX_SCOPE_SUBJECT_PREDICATE =
+    "CREATE INDEX IF NOT EXISTS idx_records_scope_subject_predicate ON records(scope, subject, predicate)"
 
 /**
  * v1 → v2: rebuild `records` with a composite (scope, id) primary key so the

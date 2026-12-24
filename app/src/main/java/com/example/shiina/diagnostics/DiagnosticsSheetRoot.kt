@@ -76,9 +76,11 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
     }
     // IMP-028: stored counts may complete the log file load inline
     // (ensureLoadedLocked) — read them off Main with the other sheet data.
-    val (diagStored, screenStored) by produceState(initialValue = 0 to 0, tick) {
+    val storedCounts by produceState(initialValue = 0 to 0, tick) {
         value = withContext(Dispatchers.IO) { DiagnosticsFacts.counts() }
     }
+    val diagStored = storedCounts.first
+    val screenStored = storedCounts.second
     var confirmClear by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     // IMP-195: bundle assembly (self-check run + zip write + FileProvider)

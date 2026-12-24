@@ -219,8 +219,8 @@
   - **Improvement:** Unify into one `MessagingKeepAliveService` (or assign distinct notification IDs) and override `onTimeout()` to pause runtimes gracefully instead of crashing.  
   - **Test (`IMP-030`):** Enable Telegram and Slack simultaneously, then disable Telegram. **Expected:** Single combined notification updates cleanly and Slack stays connected. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
-- [ ] **IMP-031** — **Stop `ProactiveRuntime.lockedFlow()` 2s infinite polling leak**  
-  - **Where:** `notifications/ProactiveRuntime.kt:396-408,421-433`  
+- [x] **IMP-031** — **Stop `ProactiveRuntime.lockedFlow()` 2s infinite polling leak**
+  - **Where:** `notifications/ProactiveRuntime.kt:374-410,432-521,494-506`
   - **Problem:** `lockedFlow()` runs an uncancelled `while (true) { delay(2_000L) }` loop on the process scope even after turning off **Read notifications**.  
   - **Improvement:** Drive `lockedState` strictly from the existing `SCREEN_OFF`/`SCREEN_ON`/`USER_PRESENT` `BroadcastReceiver` and cancel watcher jobs in `end()`.  
   - **Test (`IMP-031`):** Enable then disable **Read notifications** and profile background wakeups. **Expected:** Zero 2s periodic wakeups remain. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
@@ -1184,7 +1184,7 @@
   - **Test (`IMP-193`):** Open **Model groups**, tap **Test latency**. **Expected:** Displays real TTFT ms per member and flags any failing key. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 
 - [ ] **IMP-194** — **Proactive Notification Digest Summary (Morning/Evening Briefing)**  
-  - **Where:** `notifications/ProactiveRuntime.kt`, `tasks/PlanScheduler.kt`  
+  - **Where:** `notifications/ProactiveRuntime.kt`, `tasks/PlanScheduler.kt`
   - **Expansion:** Group low-priority recorded notifications into a scheduled Morning/Evening digest card in Chat instead of waking the user per message.  
   - **Test (`IMP-194`):** Enable Proactive Digest for 8:00 AM, accumulate 10 notifications, and trigger digest. **Expected:** Delivers one grouped summary card with source links. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
 

@@ -376,13 +376,16 @@ class ProactiveRuntime(
         connected.value = true
         // IMP-031: a (re)connect can land while the keyguard flipped with
         // no broadcast seen (e.g. rebind after lock) — refresh before the
-        // lock decision so lockedState never lags the decision.
-        lockedState.value = readLocked()
+        // lock decision so lockedState never lags the decision. One read
+        // drives both the published state and the branch below, so the
+        // two can never disagree.
+        val lockedNow = readLocked()
+        lockedState.value = lockedNow
         if (watching == null) {
             unbind()
             return@launch
         }
-        if (readLocked()) {
+        if (lockedNow) {
             noteLocked()
             unbind()
         } else {
@@ -401,8 +404,10 @@ class ProactiveRuntime(
         if (watching == null) return@launch
         // IMP-031: a post while the keyguard flipped mid-watch (no
         // broadcast processed yet) must not leave lockedState stale.
-        lockedState.value = readLocked()
-        if (readLocked()) {
+        // One read drives both the published state and the branch.
+        val lockedNow = readLocked()
+        lockedState.value = lockedNow
+        if (lockedNow) {
             noteLocked()
             return@launch
         }
@@ -434,15 +439,19 @@ class ProactiveRuntime(
         val r = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 scope.launch {
+                    // IMP-031: a broadcast queued just before end() can land
+                    // here after `watching` was cancelled — drop it so off
+                    // stays off. Otherwise the broadcast IS the lock
+                    // transition: set the screenOn latch from this intent
+                    // alone (SCREEN_OFF -> off; SCREEN_ON/USER_PRESENT ->
+                    // on), then one readLocked() refreshes lockedState and
+                    // drives the branch, so triage.watch re-evaluates at
+                    // once (no 2s poll needed to notice).
+                    if (watching == null) return@launch
                     screenOn = intent.action != Intent.ACTION_SCREEN_OFF
-                    if (intent.action == Intent.ACTION_SCREEN_ON || intent.action == Intent.ACTION_USER_PRESENT) {
-                        screenOn = true
-                    }
-                    // IMP-031: the broadcast IS the lock transition — refresh
-                    // lockedState here so triage.watch re-evaluates at once
-                    // (no 2s poll needed to notice).
-                    lockedState.value = readLocked()
-                    if (readLocked()) {
+                    val lockedNow = readLocked()
+                    lockedState.value = lockedNow
+                    if (lockedNow) {
                         triage.poke() // locked: runner cancels in-flight, batch stays pending
                         noteLocked()
                         unbind()
@@ -482,7 +491,9 @@ class ProactiveRuntime(
                 }
             }
             launch { triage.watch(lockedFlow(), ::readLocked) }
-            if (readLocked()) {
+            // IMP-031: branch on the just-seeded lockedState, not a second
+            // readLocked() that could disagree with what watch collected.
+            if (lockedState.value) {
                 noteLocked()
                 unbind()
             } else {
@@ -492,15 +503,20 @@ class ProactiveRuntime(
     }
 
     private fun end() {
+        // IMP-031: cancel every watcher job begin() started. `watching` is
+        // the parent job; cancelling it cancels its children (the
+        // allowed.state collector and triage.watch, whose own collectors
+        // and timers die with it), and `reconnecting` is a separate
+        // process-scope job. There is no poll job to cancel: the old
+        // uncancelled 2s loop is gone, so nothing here can leak wakeups
+        // after off. lockedState simply stops being refreshed until a
+        // later begin() re-seeds it from a fresh readLocked().
         reconnecting?.cancel()
         reconnecting = null
         watching?.cancel()
         watching = null
         receiver?.let { runCatching { app.unregisterReceiver(it) } }
         receiver = null
-        // IMP-031: lockedState holds the last readLocked() value; the old
-        // 2s poll job is gone, so nothing here can leak wakeups after off.
-        // A later begin() re-seeds it from a fresh readLocked().
     }
 
     private val lockedState = MutableStateFlow(true)
@@ -514,7 +530,8 @@ class ProactiveRuntime(
         // TriageRunner ALSO re-reads readLocked() before every send, so a
         // stale value can only delay a batch, never send while locked.
         // A fresh begin() (re-enable) re-seeds via begin()'s lockedState
-        // write; end() needs no poll job to cancel because there is none.
+        // write; end() cancels the watching/reconnecting jobs and needs
+        // no poll job to cancel because there is none.
         return lockedState
     }
 
