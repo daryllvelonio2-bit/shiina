@@ -544,7 +544,7 @@ fun MoreMenuSheet(
                 onDismiss()
             }
             if (onShowReader != null && url.isNotBlank()) {
-                SheetRow("Reader view", ShiinaIcons.Book) { onShowReader() }
+                SheetRow(stringResource(R.string.reader_view_title), ShiinaIcons.Book) { onShowReader() }
             }
             SheetRow("Downloads", ShiinaIcons.Download) { onShowLibrary(LibraryTab.Downloads) }
             if (onAskPage != null) {
@@ -1240,6 +1240,14 @@ fun ReaderView(
     onExit: () -> Unit,
 ) {
     val colors = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
+    // IMP-170: resource strings captured here — stringResource is illegal
+    // inside LaunchedEffect/scope.launch/semantics lambdas below.
+    val openPageFirstText = stringResource(R.string.reader_open_page_first)
+    val readErrorText = stringResource(R.string.reader_read_error)
+    val loadMoreErrorText = stringResource(R.string.reader_load_more_error)
+    val smallerDesc = stringResource(R.string.reader_smaller)
+    val largerDesc = stringResource(R.string.reader_larger)
     val url by tab.url.collectAsState()
     val title by tab.title.collectAsState()
     var loading by remember(tab.id, url) { mutableStateOf(true) }
@@ -1269,7 +1277,7 @@ fun ReaderView(
     LaunchedEffect(tab.id, url, reloadTick) {
         if (url.isBlank()) {
             loading = false
-            error = "Open a page first, then choose Reader view."
+            error = openPageFirstText
             return@LaunchedEffect
         }
         loading = true
@@ -1288,7 +1296,7 @@ fun ReaderView(
             blockNextOffset = page.blockNextOffset
             if (page.netError != null) error = page.netError
         }.onFailure { throwable ->
-            error = throwable.message ?: stringResource(R.string.reader_read_error)
+            error = throwable.message ?: readErrorText
         }
         loading = false
     }
@@ -1302,16 +1310,16 @@ fun ReaderView(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onExit, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    ShiinaIcons.ChevronLeft, contentDescription = "Exit reader mode",
+                    ShiinaIcons.ChevronLeft, contentDescription = stringResource(R.string.reader_exit_description),
                     tint = colors.ink, modifier = Modifier.size(21.dp),
                 )
             }
             Spacer(Modifier.width(4.dp))
-            Text("Reader view", style = ShiinaType.BodyStrong, color = colors.ink2)
+            Text(stringResource(R.string.reader_view_title), style = ShiinaType.BodyStrong, color = colors.ink2)
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            title.ifBlank { "Reader" },
+            title.ifBlank { stringResource(R.string.reader_title_fallback) },
             style = ShiinaType.Title,
             color = colors.ink,
             maxLines = 2,
@@ -1333,7 +1341,7 @@ fun ReaderView(
                         "A\u2212",
                         color = if (fontStep > 0) colors.accent else colors.ink3,
                         style = ShiinaType.BodyStrong,
-                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.reader_smaller) },
+                        modifier = Modifier.semantics { contentDescription = smallerDesc },
                     )
                 }
                 TextButton(
@@ -1344,7 +1352,7 @@ fun ReaderView(
                         "A+",
                         color = if (fontStep < 2) colors.accent else colors.ink3,
                         style = ShiinaType.BodyStrong,
-                        modifier = Modifier.semantics { contentDescription = stringResource(R.string.reader_larger) },
+                        modifier = Modifier.semantics { contentDescription = largerDesc },
                     )
                 }
                 TextButton(onClick = { onSerifChange(true) }) {
@@ -1445,7 +1453,7 @@ fun ReaderView(
                                         }
                                     }.onFailure {
                                         withContext(Dispatchers.Main) {
-                                            error = it.message ?: stringResource(R.string.reader_load_more_error)
+                                            error = it.message ?: loadMoreErrorText
                                             loadingMore = false
                                         }
                                     }

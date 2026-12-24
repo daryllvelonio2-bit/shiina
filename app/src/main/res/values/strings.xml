@@ -78,4 +78,21 @@
     <!-- P235/P179: assistant + QS-tile labels referenced from the manifest. -->
     <string name="assistant_label">Shiina assistant</string>
     <string name="capsule_tile_label">Shiina capsule</string>
+    <string name="reader_view_title">Reader view</string>
+    <string name="reader_title_fallback">Reader</string>
+    <string name="reader_exit">Back to page</string>
+    <string name="reader_exit_description">Exit reader mode</string>
+    <string name="reader_open_page_first">Open a page first, then choose Reader view.</string>
+    <string name="reader_reading">Reading this page\u2026</string>
+    <string name="reader_read_error">Reader could not read this page.</string>
+    <string name="reader_load_more_error">Could not load more of this page.</string>
+    <string name="reader_try_again">Try again</string>
+    <string name="reader_no_article">No readable article text was found on this page.</string>
+    <string name="reader_no_article_hint">Try a page with a clear article, or keep reading the live page.</string>
+    <string name="reader_loading_more">Loading\u2026</string>
+    <string name="reader_continue">Continue reading</string>
+    <string name="reader_serif">Serif</string>
+    <string name="reader_sans">Sans serif</string>
+    <string name="reader_smaller">Smaller text</string>
+    <string name="reader_larger">Larger text</string>
 </resources>
