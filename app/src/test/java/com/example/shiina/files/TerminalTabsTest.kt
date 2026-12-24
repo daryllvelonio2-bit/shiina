@@ -59,7 +59,8 @@ class TerminalTabsTest {
     fun tabLabelsShortenLongWorkspaces() {
         assertEquals("Project alpha", TerminalTabs.tabLabel("p:alpha"))
         assertEquals("short", TerminalTabs.tabLabel("short"))
-        assertTrue(TerminalTabs.tabLabel("a-conversation-id-that-is-long").length <= 16)
+        assertEquals("Chat", TerminalTabs.tabLabel("a-conversation-id-that-is-long"))
+        assertEquals("Chat", TerminalTabs.tabLabel("0df28bef-c8ee-4a1b-9c2d-0123456789ab"))
     }
 
     @Test

@@ -436,7 +436,6 @@ fun SettingsHome(
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
             // IMP-163: the guided readiness wizard/score screen.
             SettingsHomeRow("Readiness", icon = ShiinaIcons.Shield) { onPlaceholder("Readiness") },
-            SettingsHomeRow("Search all settings", "Every settings page, searchable", icon = ShiinaIcons.Search) { onPlaceholder("SettingsShell") },
             SettingsHomeRow("MCP servers", McpServers.countLabel(mcpCount), icon = ShiinaIcons.Link) { onPlaceholder(Feature.MCP) },
             SettingsHomeRow(
                 "Skills", SkillsRegistry.reviewLabel(skillPending),

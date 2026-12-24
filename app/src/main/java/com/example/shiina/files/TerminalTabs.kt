@@ -181,11 +181,14 @@ object TerminalTabs {
     fun shellArgv(apkArgs: List<String>): List<String> =
         listOf("/bin/sh", "-c", "exec apk \"$@\"", "sh") + apkArgs
 
+    private val CONVERSATION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
     /** Short tab label for a workspace wire (conversation ids are long). */
     fun tabLabel(workspace: String): String = when {
         workspace.startsWith("p:") -> "Project ${workspace.removePrefix("p:").take(14)}"
+        CONVERSATION_ID.matches(workspace) -> "Chat"
         workspace.length <= 18 -> workspace
-        else -> workspace.take(15) + "…"
+        else -> "Chat"
     }
 
     /**

@@ -1031,7 +1031,6 @@ fun DrawerNavList(
                     tint = c.ink3, modifier = Modifier.padding(start = 4.dp).size(16.dp),
                 )
                 Spacer(Modifier.weight(1f))
-                Text("Long-press to reorder", style = ShiinaType.Caption, color = c.ink3)
             }
             if (expanded) {
                 moreKeys.forEach { key -> DRAWER_NAV_BY_KEY[key]?.let { navRowWithReorder(it, moreKeys) } }

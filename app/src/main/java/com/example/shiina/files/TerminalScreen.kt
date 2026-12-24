@@ -335,7 +335,7 @@ private fun TerminalTabBar(
         }
         if (!TerminalTabs.canAdd(tabs.size)) {
             Text(
-                "Up to ${TerminalTabs.MAX_TABS} terminal tabs at once.",
+                "Up to ${TerminalTabs.MAX_TABS} tabs",
                 style = ShiinaType.Caption, color = c.ink3,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
