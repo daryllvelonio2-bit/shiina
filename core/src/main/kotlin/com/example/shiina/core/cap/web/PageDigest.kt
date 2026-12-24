@@ -198,6 +198,66 @@ object PageDigest {
             listOf(ReaderBlock(dialogs, folded = true, kind = "dialog")) + out
     }
 
+    /**
+     * IMP-170: this read's slice of the reader blocks, mirroring how
+     * [PageRead.segment] slices the rendered [render] text: the same
+     * [maxChars] UTF-16 budget from [offset], never splitting a block's
+     * lines. Blocks fully inside the budget window are taken; a block
+     * straddling the window end is deferred whole to the next slice
+     * ([next] is its start), except the first block at [offset], which
+     * is always taken whole so an over-budget block still progresses.
+     * Chaining slices by [next] therefore never repeats or drops a
+     * block. The
+     * returned offset is block-aligned, NOT the text offset: producers
+     * must chain block reads by it (see PageText blockNextOffset), or
+     * a text cut landing mid-block would show that block twice.
+     * Lengths count the newline [render] joins lines with, including
+     * the `<<dialog>>` / `<<end of dialog>>` marker lines, so block
+     * positions track the rendered text positions.
+     */
+    fun readerSegment(
+        d: Digest,
+        unfold: Boolean,
+        maxChars: Int,
+        offset: Int,
+    ): Pair<List<ReaderBlock>, Int?> {
+        val budget = maxChars.coerceAtLeast(1)
+        val start = offset.coerceAtLeast(0)
+        val end = start + budget
+        val blocks = readerBlocks(d, unfold)
+        fun blockLen(b: ReaderBlock, index: Int): Int {
+            var len = b.lines.sumOf { it.length + 1 }
+            // The leading dialog block stands for the marker lines
+            // render() adds around each dialog (see render).
+            if (index == 0 && b.kind == "dialog" && d.dialogs.isNotEmpty()) {
+                len += d.dialogs.size * ("<<dialog>>".length + 1 + "<<end of dialog>>".length + 1)
+            }
+            return len
+        }
+        var pos = 0
+        val out = ArrayList<ReaderBlock>()
+        var next: Int? = null
+        for ((index, b) in blocks.withIndex()) {
+            val len = blockLen(b, index)
+            if (next == null) {
+                when {
+                    pos + len <= start -> Unit // entirely before this slice
+                    pos < start -> { // straddles offset (e.g. text-offset chain): take whole
+                        out += b
+                        if (pos + len > end) next = pos + len
+                    }
+                    pos == start || pos + len <= end -> { // at offset (progress) or fully inside
+                        out += b
+                        if (pos + len > end) next = pos + len
+                    }
+                    else -> next = pos // straddles the window end: defer whole
+                }
+            }
+            pos += len
+        }
+        return out to next
+    }
+
     // ---------- Parsing ----------
 
     fun parse(o: JsonObject): Digest {

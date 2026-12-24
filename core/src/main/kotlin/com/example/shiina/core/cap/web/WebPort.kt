@@ -46,8 +46,12 @@ data class ReaderBlock(
 /**
  * One stretch of full-page text; [links] and [images] are (text or description, address); [nextOffset] is the next stretch's start, null when finished.
  * [quality] is the read-quality signal (present when read by [PageRead]); [netError] is the browser error code when opening the URL in a background tab failed.
- * IMP-170: [blocks] carries the structured PageDigest parts for the
- * reader overlay; empty for non-reader reads (rendered text is unchanged).
+ * IMP-170: [blocks] carries this read's slice of the structured
+ * PageDigest parts for the reader overlay (see PageDigest.readerSegment:
+ * same budget as [text] but chained by [blockNextOffset], which is
+ * block-aligned and may differ from [nextOffset] when a text cut lands
+ * mid-block, so appending slices never repeats a block); empty for
+ * non-reader reads (rendered text is unchanged).
  */
 data class PageText(
     val url: String,
@@ -60,6 +64,8 @@ data class PageText(
     val quality: ReadQuality? = null,
     val netError: String? = null,
     val blocks: List<ReaderBlock> = emptyList(),
+    /** IMP-170: next reader-block slice start (block-aligned); null when blocks are exhausted. */
+    val blockNextOffset: Int? = null,
 )
 
 /** [file] is the sandbox path /workspace/downloads/<name>; [status] is done|failed|running. */
