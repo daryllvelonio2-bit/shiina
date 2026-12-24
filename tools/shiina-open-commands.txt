@@ -141,6 +141,7 @@ open_proactive-diagnostics-producer-notifications-log
 open_proactivediag
 open_providers
 open_read-notifications
+open_readiness
 open_realtime-voice
 open_recommendations
 open_recommendations-saved-tasks-checklists-recommended-tasks
