@@ -204,6 +204,17 @@
                 android:value="Runs user-requested background tasks (chat/agent runs) so they continue while Shiina is in the background, with a visible notification per task." />
         </service>
 
+        <!-- IMP-019: first-run sandbox unpack FGS so a 10-30s rootfs
+             extraction survives backgrounding, with live progress. -->
+        <service
+            android:name=".files.sandbox.RuntimeInstallService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Installs the bundled Linux sandbox runtime on first run so it completes even if Shiina is sent to the background, with a visible progress notification." />
+        </service>
+
         <!-- Browser media foreground service: started only while a built-in
              browser page is playing audible media, so playback continues
              after Shiina is backgrounded. See BrowserMediaKeeper. -->

@@ -118,7 +118,8 @@ import kotlin.math.roundToInt
  *   KeyEvents).
  *
  * Threading: WebView is main-thread-only. Every WebView touch runs via
- * [onMain]. Downloads run on the OkHttp dispatcher off the main thread.
+ * [onMain]. Downloads run on a bounded coroutine scope
+ * ([downloadScope]: IO.limitedParallelism(3)) off the main thread.
  */
 class WebPortImpl(private val store: BrowserStore) :
     com.example.shiina.core.cap.web.WebPort {
@@ -741,8 +742,19 @@ class WebPortImpl(private val store: BrowserStore) :
         startDownload(rec, userAgent)
     }
 
+    // IMP-020: bounded download pool. Dispatchers.IO.limitedParallelism(3)
+    // caps concurrent transfers; a SupervisorJob keeps one failed
+    // download from cancelling the rest. (see trackerScope pattern above)
+    private val downloadScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3),
+    )
+
     private fun startDownload(rec: DownloadRecord, userAgent: String?) {
-        Thread {
+        downloadScope.launch {
+            // IMP-020: queued behind the bound, a download cancelled
+            // before it starts must not run (its status is already
+            // "cancelled"/terminal by the time the pool reaches it).
+            if (rec.status != "running") return@launch
             val file = File(rec.path)
             val resumeFrom = if (file.isFile) file.length() else 0L
             val req = Request.Builder().url(rec.url)
@@ -755,25 +767,25 @@ class WebPortImpl(private val store: BrowserStore) :
                 val refusal = com.example.shiina.core.cap.web.DownloadAddressPolicy.refusal(rec.url)
                 if (refusal != null) {
                     store.updateDownload(rec.id, status = "failed", error = refusal)
-                    return@Thread
+                    return@launch
                 }
                 call.execute().use { resp: Response ->
                     if (call.isCanceled()) {
                         store.updateDownload(rec.id, bytes = file.length(), status = "cancelled", error = "cancelled")
-                        return@Thread
+                        return@launch
                     }
                     if (!resp.isSuccessful && resp.code != 416) {
                         store.updateDownload(rec.id, status = "failed", error = "HTTP ${resp.code}")
-                        return@Thread
+                        return@launch
                     }
                     if (resp.code == 416) {
                         // Range already satisfied: the partial file is complete.
                         store.updateDownload(rec.id, bytes = file.length(), status = "done", error = "")
-                        return@Thread
+                        return@launch
                     }
                     val body = resp.body ?: run {
                         store.updateDownload(rec.id, status = "failed", error = "empty response body")
-                        return@Thread
+                        return@launch
                     }
                     // IMP-171 progress bar: expected total from
                     // Content-Length (fresh) or Content-Range's total
@@ -825,10 +837,7 @@ class WebPortImpl(private val store: BrowserStore) :
             } finally {
                 activeDownloads.remove(rec.id)
             }
-        }.also { t ->
-            t.name = "shiina-download-${rec.id}"
-            t.isDaemon = true
-        }.start()
+        }
     }
 
     override suspend fun upload(ref: String, snapshotId: String, paths: List<String>): ActionResult {
