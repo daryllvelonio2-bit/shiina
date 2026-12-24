@@ -169,5 +169,10 @@ and are superseded where they conflict with those sources.
   CI unless there is no independent work left. Poll or read the job result
   later; if CI fails, fix and push again in the background. Install the APK on
   the device when the run succeeds and a device is connected.
+- **Finish every to-do task before testing.** Implement all pending items in
+  the to-do list/TODO state first; only once all implementation items are
+  done and CI is green, run the full test pass (unit + device/a11y/E2E as
+  applicable). Do not stop at a partial batch or switch to tests while
+  implementation work remains.
 - APK: `app/build/outputs/apk/debug/app-debug.apk` locally;
   `shiina-debug-apk` artifact in CI.
