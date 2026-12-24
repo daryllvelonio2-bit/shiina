@@ -87,7 +87,7 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
             key == null -> "No API key saved for ${provider.name}"
             else -> runCatching {
                 withContext(Dispatchers.IO) {
-                    ProviderAllowanceClient(com.example.shiina.core.net.NetProxy.shared.base().newBuilder().build()).query(source, key)
+                    ProviderAllowanceClient(com.example.shiina.core.net.NetProxy.shared.client()).query(source, key)
                 }
             }.fold(
                 { allowanceLabel(it) },

@@ -1,6 +1,7 @@
 package com.example.shiina.core.model
 
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -213,7 +214,8 @@ class OpenAiVideosModel(
         return try {
             withContext(Dispatchers.IO) {
                 http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw ModelError.Server(resp.code, resp.body?.string()?.take(200))
+                    // IMP-014: error body capped at 64 KB; never an unbounded body.string() before take(200).
+                    if (!resp.isSuccessful) throw ModelError.Server(resp.code, resp.body.readBoundedErrorString().take(200))
                     val body = resp.body ?: throw VideoModelError.BadResponse("empty video content")
                     val out = ByteArrayOutputStream()
                     body.byteStream().use { input ->

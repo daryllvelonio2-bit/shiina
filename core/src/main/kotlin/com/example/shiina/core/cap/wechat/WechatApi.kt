@@ -3,6 +3,8 @@ package com.example.shiina.core.cap.wechat
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -265,7 +267,8 @@ class WechatApi(
         awaitWechatResponse(http, request) { decode(it, serializer) }
 
     private fun <T> decode(response: Response, serializer: kotlinx.serialization.DeserializationStrategy<T>): T {
-        val text = response.body?.string().orEmpty()
+        // IMP-014: capped reads — success JSON at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+        val text = if (response.isSuccessful) response.body.readBoundedString().orEmpty() else response.body.readBoundedErrorString()
         if (!response.isSuccessful) throw WechatHttpException(response.code)
         if (text.isBlank()) throw IOException("WeChat returned an empty response")
         val result = json.decodeFromString(serializer, text)

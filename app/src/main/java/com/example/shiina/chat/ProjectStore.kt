@@ -9,13 +9,16 @@ import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.settings.DEFAULT_KEY_ALIAS
 import com.example.shiina.settings.KeyCipher
 import com.example.shiina.settings.KeystoreKeyCipher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shiina's project store: the drawer projects — id, name, env vars,
@@ -28,10 +31,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Conversation membership is stored here, not on the conversation record:
  * removing a project moves its conversations back to ungrouped (they are
  * never deleted), and deleting a conversation removes its id from every
- * project. Writes are synchronous and atomic (temp file + rename), the
- * same rule as `ConversationStore` — an async write would be lost when
- * the process dies.
+ * project. Writes are atomic (temp file + rename) on the single-thread
+ * IO writer (IMP-013) — sealing + fsync never run on the caller thread;
+ * only the synchronous [persistNow] flush (backup/restore, on IO) writes
+ * inline, the same rule as `ConversationStore`.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProjectStore private constructor(context: Context) {
     private val app = context.applicationContext
     private val file = File(File(app.filesDir, DIR), FILE)
@@ -47,9 +52,14 @@ class ProjectStore private constructor(context: Context) {
     private val projects = LinkedHashMap<String, ProjectRecord>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
-    // IMP-013: single-threaded IO writer for sealed writes (see ConversationStore).
-    private val ioWriter = Executors.newSingleThreadExecutor { r -> Thread(r, "project-store-writer").apply { isDaemon = true } }
-    private val persistScheduled = AtomicBoolean(false)
+    // IMP-013: dedicated single-threaded IO writer
+    // (Dispatchers.IO.limitedParallelism(1)) — see ConversationStore.
+    // Keystore AES sealing + fsync run only on this writer, never on the
+    // caller (Main drawer rename/create); rapid mutations coalesce into
+    // one trailing write and superseded snapshots are dropped by the
+    // [generation] guard under [writeLock].
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val persistPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Called on the main thread after every change that alters what the drawer lists. */
     fun observe(listener: () -> Unit) { listeners += listener }
@@ -162,24 +172,58 @@ class ProjectStore private constructor(context: Context) {
         main.post { for (listener in listeners) runCatching { listener() } }
     }
 
+    /**
+     * IMP-013: schedule at most one writer on the single-thread IO scope.
+     * Rapid mutations while it runs only re-set [persistPending]; the
+     * running writer loops and writes the newest snapshot (sealed on the
+     * writer thread), so a burst costs one extra fsync, not one per
+     * mutation. The flag is cleared before each write so a mutation
+     * during the write re-arms the loop.
+     */
     private fun persistAsync() {
-        if (!persistScheduled.compareAndSet(false, true)) return
-        ioWriter.execute {
-            persistScheduled.set(false)
-            persistNow()
+        val first = persistPending.compareAndSet(false, true)
+        if (!first) return
+        ioScope.launch {
+            while (persistPending.getAndSet(false)) {
+                val snapshot = synchronized(lock) {
+                    ensureLoaded()
+                    generation++
+                    projects.values.toList() to generation
+                }
+                val (snap, gen) = snapshot
+                persistSealed(snap, gen)
+            }
         }
     }
 
-    /** Writes the whole file now. Failures are swallowed: the in-memory copy stays authoritative for this process. */
+    /**
+     * Writes the whole file now, synchronously on the caller (the
+     * backup/restore flush on IO; turn mutations go through
+     * [persistAsync]). Failures are swallowed: the in-memory copy stays
+     * authoritative for this process.
+     */
     fun persistNow() {
         val snapshot = synchronized(lock) {
             ensureLoaded()
             generation++
-            projects.values.toList()
+            projects.values.toList() to generation
         }
-        val sealed = encodeSealed(snapshot, KeystoreKeyCipher(DEFAULT_KEY_ALIAS)) ?: return
-        // IMP-133: serialized temp write + rename (shared .tmp race guard).
+        val (snap, gen) = snapshot
+        persistSealed(snap, gen)
+    }
+
+    /**
+     * IMP-133 + IMP-013: seal, then the temp write + fsync rename run
+     * under [writeLock] so racing persists never share the .tmp file;
+     * re-check [generation] inside the lock so a snapshot superseded by
+     * a newer persist is dropped instead of overwriting the newest
+     * bytes. Sealing happens before the lock (it is the long Keystore
+     * step, on the writer thread for async writes).
+     */
+    private fun persistSealed(snap: List<ProjectRecord>, gen: Long) {
+        val sealed = encodeSealed(snap, KeystoreKeyCipher(DEFAULT_KEY_ALIAS)) ?: return
         synchronized(writeLock) {
+            if (gen < generation) return
             runCatching {
                 file.parentFile?.mkdirs()
                 AtomicFiles.write(file, sealed.toByteArray(Charsets.UTF_8), durable = true, temp = tmp)

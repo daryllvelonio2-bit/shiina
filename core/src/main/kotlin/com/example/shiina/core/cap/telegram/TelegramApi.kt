@@ -3,6 +3,8 @@ package com.example.shiina.core.cap.telegram
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
@@ -424,7 +426,9 @@ class TelegramApi(
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
-                    val raw = res.body?.string().orEmpty()
+                    // IMP-014: capped reads — success JSON is bounded at 4 MB (over-cap returns empty, which callers parse-fail
+                    // into their existing error path), error bodies at 64 KB; never an unbounded body.string().
+                    val raw = if (res.isSuccessful) res.body.readBoundedString().orEmpty() else res.body.readBoundedErrorString()
                     if (!res.isSuccessful) {
                         val parsed = runCatching {
                             json.decodeFromString(

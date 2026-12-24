@@ -1,6 +1,8 @@
 package com.example.shiina.core.model
 
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -311,7 +313,8 @@ class LocalLlmTransport(
     private suspend fun get(url: String): Pair<Int, String>? = runCatching {
         val request = Request.Builder().url(url).get().build()
         http.newCall(request).execute().use { resp ->
-            resp.code to (resp.body?.string().orEmpty())
+            // IMP-014: capped reads — success at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+            resp.code to (if (resp.code in 200..299) resp.body.readBoundedString().orEmpty() else resp.body.readBoundedErrorString())
         }
     }.getOrNull()
 
@@ -323,7 +326,8 @@ class LocalLlmTransport(
         val media = "application/json; charset=utf-8".toMediaType()
         val request = configure(Request.Builder().url(url).post(jsonBody.toRequestBody(media))).build()
         http.newCall(request).execute().use { resp ->
-            resp.code to (resp.body?.string().orEmpty())
+            // IMP-014: capped reads — success at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+            resp.code to (if (resp.code in 200..299) resp.body.readBoundedString().orEmpty() else resp.body.readBoundedErrorString())
         }
     }.getOrNull()
 

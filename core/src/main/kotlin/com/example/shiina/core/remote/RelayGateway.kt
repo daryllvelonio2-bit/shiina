@@ -1,5 +1,6 @@
 package com.example.shiina.core.remote
 
+import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.net.awaitBody
 import com.example.shiina.core.net.str
 import kotlinx.coroutines.CancellationException
@@ -76,8 +77,9 @@ class RelayGateway(val url: HttpUrl, private val http: OkHttpClient) {
             return u
         }
 
+        // IMP-014: derived from the shared base client so this shares one Dispatcher/ConnectionPool instead of leaking its own.
         private val cachedHttp: OkHttpClient by lazy {
-            OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            NetProxy.shared.base().newBuilder().followRedirects(false).followSslRedirects(false)
                 .callTimeout(java.time.Duration.ofSeconds(20)).build()
         }
 

@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.net.readBoundedErrorString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -46,7 +47,8 @@ class OpenAiSpeechModel(
         return withKeyRotationOnFailure(::resolveKey, keyLedger) { key ->
             executeCancellable(speechRequest(request, format, key = key)) { response ->
                 if (!response.isSuccessful) {
-                    throw ModelHttp.openAiError(response.code, response.header("retry-after"), response.body?.string().orEmpty(), model)
+                    // IMP-014: error body capped at 64 KB; never an unbounded body.string().
+                    throw ModelHttp.openAiError(response.code, response.header("retry-after"), response.body.readBoundedErrorString(), model)
                 }
                 response.readBufferedAudio(format)
             }

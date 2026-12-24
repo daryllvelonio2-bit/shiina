@@ -3,6 +3,8 @@ package com.example.shiina.core.cap.discord
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -424,7 +426,8 @@ class DiscordApi(
     private fun executeJson(req: Request): String {
         try {
             http.newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
+                // IMP-014: capped reads — success JSON at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+                val raw = if (res.isSuccessful) res.body.readBoundedString().orEmpty() else res.body.readBoundedErrorString()
                 if (res.code == 401 || res.code == 403) {
                     if (res.code == 401) throw DiscordAuthException("Discord bot token rejected (401)")
                 }

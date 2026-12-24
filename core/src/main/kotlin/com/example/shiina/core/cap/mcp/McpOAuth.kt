@@ -2,6 +2,8 @@ package com.example.shiina.core.cap.mcp
 
 import com.example.shiina.core.model.oauth.Pkce
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -291,7 +293,8 @@ class McpOAuth(
     )
 
     private suspend fun executeRaw(request: Request): OAuthHttp = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { OAuthHttp(it.code, it.body?.string().orEmpty(), it.headers) }
+        // IMP-014: capped reads — success JSON at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+        client.newCall(request).execute().use { OAuthHttp(it.code, if (it.isSuccessful) it.body.readBoundedString().orEmpty() else it.body.readBoundedErrorString(), it.headers) }
     }
 
     private data class OAuthHttp(val code: Int, val body: String, val headers: okhttp3.Headers)

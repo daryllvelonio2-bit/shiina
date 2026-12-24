@@ -3,6 +3,8 @@ package com.example.shiina.core.cap.slack
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
 import com.example.shiina.core.ShiinaJson
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -321,7 +323,8 @@ class SlackApi(
                         return@use
                     }
                     if (res.code == 401) throw SlackAuthException("invalid_auth", "Slack HTTP 401")
-                    val raw = res.body?.string().orEmpty()
+                    // IMP-014: capped reads — success JSON at 4 MB, error bodies at 64 KB; never an unbounded body.string().
+                    val raw = if (res.isSuccessful) res.body.readBoundedString().orEmpty() else res.body.readBoundedErrorString()
                     if (!res.isSuccessful) throw IOException("Slack HTTP ${res.code}: ${raw.take(200)}")
                     val obj = json.parseToJsonElement(raw) as? JsonObject
                         ?: throw IOException("Invalid Slack JSON response")

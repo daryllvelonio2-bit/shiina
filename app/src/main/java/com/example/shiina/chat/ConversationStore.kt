@@ -14,11 +14,14 @@ import com.example.shiina.core.chat.ConversationIndex
 import com.example.shiina.core.chat.ConversationRecord
 import com.example.shiina.core.learn.memory.MemoryNote
 import com.example.shiina.core.workspace.AtomicFiles
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shiina's conversation store: every conversation the drawer lists — id, title,
@@ -29,9 +32,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [ConversationCodec] file format, [ChatTitles] naming/times); this class owns
  * the file, the lock, the change notifications and the process-wide instance
  * the drawer and the chat state share, so both read the same loaded index.
- * Writes are atomic (temp file + rename) and happen on IO; reads hit memory.
+ * Writes are atomic (temp file + rename) and happen on the single-thread
+ * IO writer (IMP-013); reads hit memory.
  * Nothing is seeded here — a fresh install has no conversations at all.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConversationStore private constructor(context: Context) {
     private val app = context.applicationContext
     private val file = File(File(app.filesDir, DIR), FILE)
@@ -42,10 +47,9 @@ class ConversationStore private constructor(context: Context) {
     // IMP-133: serialize the .tmp write + atomic rename so two concurrent
     // persistNow() calls cannot interleave on the shared temp file (the
     // snapshot under [lock] alone left the write itself racy). [generation]
-    // is bumped under [lock] on every mutation; a persist whose snapshot
-    // generation is no longer the latest still writes (it holds the newest
-    // snapshot it took) — the lock guarantees writes land whole and in
-    // snapshot order acquisition, never torn.
+    // is bumped under [lock] on every persist; under [writeLock] a snapshot
+    // whose generation is no longer the latest is dropped instead of
+    // overwriting the newest bytes (IMP-013 stale-write guard).
     private val writeLock = Any()
     private var generation = 0L
     private var loaded = false
@@ -57,10 +61,17 @@ class ConversationStore private constructor(context: Context) {
     private var cachedList: List<ConversationRecord>? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
-    // IMP-013: single-threaded IO writer; rapid mutations coalesce into one
-    // trailing write instead of serializing fsync on the caller thread.
-    private val ioWriter = Executors.newSingleThreadExecutor { r -> Thread(r, "conversation-store-writer").apply { isDaemon = true } }
-    private val persistScheduled = AtomicBoolean(false)
+    // IMP-013: dedicated single-threaded IO writer
+    // (Dispatchers.IO.limitedParallelism(1)). persistAsync() never encodes,
+    // fsyncs, or (for projects) seals on the caller's thread — rename/pin/
+    // switch on Main only flips [persistPending] and launches at most one
+    // writer. If mutations land while a write is in flight the writer loops
+    // and writes the newest snapshot instead of queueing one fsync per
+    // mutation (coalescing); a snapshot already superseded by a newer
+    // persistNow() never overwrites it ([generation] guard under
+    // [writeLock]).
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val persistPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Called on the main thread after every change that alters what the drawer lists. */
     fun observe(listener: () -> Unit) { listeners += listener }
@@ -186,7 +197,7 @@ class ConversationStore private constructor(context: Context) {
             true
         }
         if (changed) {
-            persistNow()
+            persistAsync()
             notifyChanged()
         }
         return changed
@@ -213,7 +224,7 @@ class ConversationStore private constructor(context: Context) {
             true
         }
         if (changed) {
-            persistNow()
+            persistAsync()
             notifyChanged()
         }
         return changed
@@ -254,11 +265,13 @@ class ConversationStore private constructor(context: Context) {
             result
         }
         if (changed) {
-            // Synchronous write: the callers are already off the storage
-            // thread, and an async write would be lost when the process dies
-            // (the exact bug the relaunch check caught — Vivo kills the
-            // process on force-stop before the IO scope drains).
-            persistNow()
+            // IMP-013: never fsync on the caller (Main on rename/pin/switch).
+            // The single-thread writer coalesces rapid mutations: a burst
+            // while a write is in flight collapses into one trailing write
+            // of the newest snapshot. Async loss on abrupt process death
+            // matches the already-async create/rememberOpened paths; the
+            // backup/restore flush stays synchronous via persistNow().
+            persistAsync()
             notifyChanged()
         }
         return changed
@@ -269,16 +282,31 @@ class ConversationStore private constructor(context: Context) {
         main.post { for (listener in listeners) runCatching { listener() } }
     }
 
-    /** Writes the whole index now. Failures are swallowed: the in-memory copy stays authoritative for this process. */
+    /**
+     * Writes the whole index now, synchronously on the caller. The backup/
+     * restore flush calls this on IO; turn mutations go through
+     * [persistAsync] and never reach here on the Main thread. Failures are
+     * swallowed: the in-memory copy stays authoritative for this process.
+     */
     fun persistNow() {
         val snapshot = synchronized(lock) {
             generation++
             ConversationFile(lastOpenedId = lastOpenedId, conversations = index.all()) to generation
         }
         val (fileSnapshot, gen) = snapshot
-        // IMP-133: the temp write + rename run under [writeLock] so racing
-        // persists never share the .tmp file.
+        persistSnapshot(fileSnapshot, gen)
+    }
+
+    /**
+     * IMP-133 + IMP-013: the encode + temp write + fsync rename run under
+     * [writeLock] so racing persists never share the .tmp file, and a
+     * snapshot superseded by a newer [generation] is dropped instead of
+     * overwriting the newest bytes (a writer snapshot taken before a
+     * backup/restore [persistNow] must not land after it).
+     */
+    private fun persistSnapshot(fileSnapshot: ConversationFile, gen: Long) {
         synchronized(writeLock) {
+            if (gen < generation) return
             runCatching {
                 file.parentFile?.mkdirs()
                 AtomicFiles.write(file, ConversationCodec.encode(fileSnapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
@@ -286,11 +314,25 @@ class ConversationStore private constructor(context: Context) {
         }
     }
 
+    /**
+     * IMP-013: schedule at most one writer on the single-thread IO scope.
+     * Rapid mutations while it runs only re-set [persistPending]; the
+     * running writer loops and writes the newest snapshot, so a burst
+     * costs one extra fsync, not one per mutation. The flag is cleared
+     * before each write so a mutation during the write re-arms the loop.
+     */
     private fun persistAsync() {
-        if (!persistScheduled.compareAndSet(false, true)) return
-        ioWriter.execute {
-            persistScheduled.set(false)
-            persistNow()
+        val first = persistPending.compareAndSet(false, true)
+        if (!first) return
+        ioScope.launch {
+            while (persistPending.getAndSet(false)) {
+                val snapshot = synchronized(lock) {
+                    generation++
+                    ConversationFile(lastOpenedId = lastOpenedId, conversations = index.all()) to generation
+                }
+                val (fileSnapshot, gen) = snapshot
+                persistSnapshot(fileSnapshot, gen)
+            }
         }
     }
 
