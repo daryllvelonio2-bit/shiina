@@ -102,17 +102,10 @@ fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
             Spacer(Modifier.width(12.dp))
             Text("Connect the AI you already use", style = ShiinaType.BodyStrong, color = c.ink)
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "AIs like Claude Code, claude.ai, Manus and Today can hand tasks to Shiina on this phone, " +
-                "follow the progress and get the results. First turn on remote connection: with your own free " +
-                "Tailscale account, they can reach Shiina from anywhere.",
-            style = ShiinaType.Body, color = c.ink2,
-        )
-        Spacer(Modifier.height(16.dp))
+
         when {
             holder.tailscale == null -> Text(
-                "Self-hosted gateway: this build has no built-in Tailscale program, so the remote path is the gateway.",
+                "Self-hosted gateway only.",
                 style = ShiinaType.Caption, color = c.ink3,
             )
             holder.remoteMode != RemoteHostHolder.TAILSCALE_MODE -> ShiinaButton(
@@ -168,7 +161,7 @@ fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
 
     GroupLabel("Add a new AI")
     val url = remoteMcp ?: localMcp
-    GroupCard(note = "Fill these into the AI's MCP settings. The token is recorded only when you copy it.") {
+    GroupCard {
         if (url == null) {
             ListRow(
                 title = "No address yet",
@@ -189,7 +182,7 @@ fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
             })
         }
     }
-    GroupCard(note = "The AI opens the address, signs in with this code and comes back authorized.") {
+    GroupCard {
         if (remoteMcp == null) {
             ListRow(
                 title = "Authorization code",
@@ -213,7 +206,7 @@ fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
             )
         }
     }
-    GroupCard(note = "For AIs you talk to in a chat window.") {
+    GroupCard {
         ValueRow(
             title = "Connection instructions",
             value = "Address, token, and the rule to keep the token in a private file",
@@ -224,7 +217,7 @@ fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
     }
 
     GroupLabel("Connected AIs")
-    GroupCard(note = "Removing an AI revokes its access on this phone; it has to connect again.") {
+    GroupCard {
         val ais = connectedAis(oauthClients, tokenClients)
         if (ais.isEmpty()) {
             ListRow("No AI has connected yet", first = true, chevron = false)

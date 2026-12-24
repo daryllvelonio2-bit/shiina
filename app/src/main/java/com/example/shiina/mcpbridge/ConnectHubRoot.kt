@@ -159,9 +159,7 @@ fun ConnectHubRoot(
                 Column(Modifier.weight(1f)) {
                     Text("Connect a computer / other AI", style = ShiinaType.Body, color = c.ink)
                     Text(
-                        "On starts the local server so a computer or another AI can connect; " +
-                            "Off stops it. Starting refuses honestly (shown below) while no " +
-                            "companion token exists yet.",
+                        "Local server for other devices and AIs.",
                         style = ShiinaType.Caption, color = c.ink3,
                     )
                 }
