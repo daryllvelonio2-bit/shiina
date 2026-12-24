@@ -450,6 +450,9 @@ fun SavedTasksRoot(
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<SavedTask?>(null) }
     var filling by remember { mutableStateOf<SavedTask?>(null) }
+    // IMP-103: why the fill dialog is open. Row tap → fill the draft only;
+    // Run → fill then execute. Tracked here so confirm can branch honestly.
+    var fillForRun by remember { mutableStateOf(false) }
     var editMode by remember { mutableStateOf(false) }
 
     fun refresh() { tick++ }
@@ -493,7 +496,12 @@ fun SavedTasksRoot(
                             Column(
                                 Modifier.weight(1f).clickable {
                                     when {
-                                        fields.isNotEmpty() -> filling = task
+                                        fields.isNotEmpty() -> {
+                                            // IMP-103: plain tap = Fill (draft
+                                            // only), never a silent run.
+                                            fillForRun = false
+                                            filling = task
+                                        }
                                         else -> onFillDraft(task.instructions)
                                     }
                                 },
@@ -551,8 +559,15 @@ fun SavedTasksRoot(
                                 }
                                 if (onRunTask != null) {
                                     TextButton(onClick = {
-                                        if (fields.isNotEmpty()) filling = task
-                                        else onRunTask(task)
+                                        if (fields.isNotEmpty()) {
+                                            // IMP-103: Run on a blanked task
+                                            // opens the fill dialog in
+                                            // fill-for-run mode, so confirming
+                                            // executes (it previously only
+                                            // filled the draft).
+                                            fillForRun = true
+                                            filling = task
+                                        } else onRunTask(task)
                                     }) {
                                         Icon(ShiinaIcons.Chats, contentDescription = null, tint = c.accent)
                                         Text("Run", color = c.accent)
