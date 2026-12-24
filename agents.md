@@ -168,11 +168,14 @@ and are superseded where they conflict with those sources.
   `gh run watch <id> --exit-status --interval 30`) and immediately continue
   implementing the next to-do. Never poll, sleep, or block on CI. CI is
   background work only; do other tasks while it runs.
-- **Keep implementing to-dos with subagents; do not stop.** Spawn at most
+- **Keep implementing to-dos with subagents; never stop or idle.** Spawn at most
   2 subagents at a time on disjoint to-do items/files; when either finishes,
-  spawn the next one. Read CI results later only when needed; if a background
-  run fails, fix and push again without waiting. Install the APK on the device
-  when the run succeeds and a device is connected.
+  spawn the next one. While subagents work, do your own task in parallel — do
+  not wait for them, do not end progress, and do not sit idle. If no
+  independent task is left, audit, fix a defect, or advance the next to-do
+  yourself. Read CI results later only when needed; if a background run fails,
+  fix and push again without waiting. Install the APK on the device when the
+  run succeeds and a device is connected.
 - **Finish every to-do task before testing.** Implement all pending items in
   the to-do list/TODO state first; only once all implementation items are
   done and CI is green, run the full test pass (unit + device/a11y/E2E as
