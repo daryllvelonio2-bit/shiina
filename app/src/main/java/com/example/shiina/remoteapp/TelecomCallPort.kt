@@ -12,6 +12,7 @@ import com.example.shiina.calls.DialBlocker
 import com.example.shiina.calls.DialEvaluation
 import com.example.shiina.calls.evaluateDial
 import com.example.shiina.calls.realSimList
+import com.example.shiina.calls.toCoreTemplates
 import com.example.shiina.core.calls.PhoneCallPort
 import com.example.shiina.core.calls.PhoneCallTask
 import com.example.shiina.core.calls.PhoneCallTemplate

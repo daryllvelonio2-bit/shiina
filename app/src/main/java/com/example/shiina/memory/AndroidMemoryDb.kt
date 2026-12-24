@@ -62,9 +62,9 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
         // rawQuery(String[]) cannot express NULL, so the old bindArgs
         // turned nulls into empty strings on the read path.
         db.rawQueryWithFactory({ _, driver, table, query ->
-            bindQuery(driver, bind)
+            bindParams(query, bind)
             SQLiteCursor(driver, table, query)
-        }, sql, null, null).use { rs ->
+        }, sql, null, "", null).use { rs ->
             while (rs.moveToNext()) {
                 val row = HashMap<String, Any?>()
                 for (i in 0 until rs.columnCount) {
@@ -88,18 +88,7 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
     override fun update(sql: String, bind: List<Any?>): Int {
         val stmt = db.compileStatement(sql)
         try {
-            bind.forEachIndexed { idx, v ->
-                when (v) {
-                    null -> stmt.bindNull(idx + 1)
-                    is Boolean -> stmt.bindLong(idx + 1, if (v) 1L else 0L)
-                    is Int -> stmt.bindLong(idx + 1, v.toLong())
-                    is Long -> stmt.bindLong(idx + 1, v)
-                    is Double -> stmt.bindDouble(idx + 1, v.toDouble())
-                    is Float -> stmt.bindDouble(idx + 1, v.toDouble())
-                    is ByteArray -> stmt.bindBlob(idx + 1, v)
-                    else -> stmt.bindString(idx + 1, v.toString())
-                }
-            }
+            bindParams(stmt, bind)
             return stmt.executeUpdateDelete()
         } finally { stmt.close() }
     }
@@ -109,8 +98,9 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
     }
 }
 
-/** IMP-151: typed bind for query args; null -> SQL NULL ([SQLiteProgram.bindNull]), matching [update]'s stmt.bindNull. */
-private fun bindQuery(program: SQLiteProgram, bind: List<Any?>) {
+/** IMP-151: one typed binder for query and update args (null -> SQL NULL), so
+ *  both paths dispatch identically. Visible for the Robolectric bind test. */
+internal fun bindParams(program: SQLiteProgram, bind: List<Any?>) {
     bind.forEachIndexed { idx, v ->
         val at = idx + 1
         when (v) {

@@ -13,7 +13,7 @@ import kotlin.coroutines.CoroutineContext
  * exactly once, and [close] may be called repeatedly.
  */
 class ResourceScope {
-    private class Entry(val context: CoroutineContext, val release: () -> Unit)
+    private class Entry(val context: CoroutineContext, val release: suspend () -> Unit)
 
     private val lock = Any()
     private val entries = ArrayList<Entry>()
@@ -43,7 +43,7 @@ class ResourceScope {
      * Run exactly once, in [close], under [NonCancellable]; a callback
      * registered after close runs immediately.
      */
-    fun onClose(release: () -> Unit) {
+    fun onClose(release: suspend () -> Unit) {
         val owned = synchronized(lock) { if (!closed) entries += Entry(kotlin.coroutines.EmptyCoroutineContext) { release() }; !closed }
         if (!owned) release()
     }

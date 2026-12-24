@@ -106,6 +106,17 @@ class VirtualScreenPort(
     private val host: VirtualDisplayHost = VirtualDisplayHost.of(context),
 ) : ScreenPort by fallback {
 
+    /**
+     * IMP-135: parallel-child isolation. The virtual display is
+     * process-wide (one host, one display), so parallel children — which
+     * SpawnAgent strips of the phone verbs — get an isolated port whose
+     * [screen] is always null: every call delegates to the a11y fallback
+     * and the shared display is never touched. Set by the child host
+     * before the port is handed to tools.
+     */
+    @Volatile
+    var isolated: Boolean = false
+
     private val appContext = context.applicationContext
 
     private val seq = AtomicLong(0)
@@ -132,7 +143,7 @@ class VirtualScreenPort(
         )
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
-    private suspend fun screen(): Int? = host.ensureDisplay()
+    private suspend fun screen(): Int? = if (isolated) null else host.ensureDisplay()
 
     // ------------------------------------------------------------- app reads
 
@@ -146,7 +157,7 @@ class VirtualScreenPort(
      * app alive by polling.
      */
     private suspend fun virtualTop(): String? =
-        if (host.displayId.value > 0) host.peekTopPackage() else null
+        if (!isolated && host.displayId.value > 0) host.peekTopPackage() else null
 
     /** True when [pkg] is the app currently open on Shiina's screen. */
     private suspend fun virtualOpen(pkg: String?): Boolean =

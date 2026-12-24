@@ -207,6 +207,17 @@ class MemorySaver(private val model: ChatModel) {
         const val MAX_INVENTORY_CARDS = 200
         const val MAX_INVENTORY_CHARS = 18_000
 
+        /**
+         * IMP-137: the saver tail for one finished run. [said] and [goal]
+         * are the user's own words ("user"); [answer] is the assistant's
+         * reply ("assistant"). The goal is the user's instruction, never
+         * the assistant's reply, and is skipped when already in [said].
+         */
+        fun buildRunTail(said: List<String>, goal: String, answer: String): List<Pair<String, String>> =
+            said.map { "user" to it } +
+                goal.takeIf { it.isNotBlank() && it !in said }?.let { listOf("user" to it) }.orEmpty() +
+                answer.takeIf { it.isNotBlank() }?.let { listOf("assistant" to it) }.orEmpty()
+
         const val SYSTEM_PROMPT = """You are Shiina's long-term memory keeper. You read a finished slice of a conversation and file what a future session should be able to recall. You never talk to the user: you emit JSON and nothing else.
 
 MEMORY PRINCIPLES

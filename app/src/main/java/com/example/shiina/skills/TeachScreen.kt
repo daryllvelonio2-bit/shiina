@@ -901,7 +901,7 @@ fun TeachCaptureSection(
                             val trimmed = i.trim()
                             // IMP-101: give immediate feedback for a note the
                             // core gate would refuse at save time.
-                            noteWarning = if (trimmed.isNotEmpty() && SensitiveFilter.classify(trimmed) != null) {
+                            noteWarning = if (trimmed.isNotEmpty() && SensitiveFilter.hit(trimmed) != null) {
                                 "That note looks like a secret or personal detail — it won't be saved with the skill."
                             } else null
                             annotations = if (trimmed.isEmpty()) annotations - step.id else annotations + (step.id to trimmed)
