@@ -25,6 +25,7 @@ import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.task.ChatRunSpec
+import com.example.shiina.task.PendingChatRuns
 import com.example.shiina.task.TaskHostPort
 import com.example.shiina.task.TaskService
 import com.example.shiina.voice.SherpaModelCache
