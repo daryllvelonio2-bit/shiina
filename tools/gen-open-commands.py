@@ -40,6 +40,10 @@ def commands():
         plain["open_" + slug(route)] = None
     plain["open_mini-app"] = None
     plain["open_miniapp"] = None
+    # KnowledgeRoot mounts via Feature.GUIDE; alias to the Guide feature
+    # (mirrors UiCommands plain + commands maps).
+    plain["open_knowledge"] = None
+    plain["open_feature_knowledge"] = None
     for feature in features:
         plain.setdefault("open_" + slug(feature), None)
     for page in pages:

@@ -100,11 +100,11 @@ open_folder-access
 open_freedownload
 open_getting-started-tour
 open_guide
-open_knowledge
 open_home
 open_howitwent
 open_image-model
 open_installed-apps-access-blocked-accessibility
+open_knowledge
 open_language
 open_licenses
 open_mcp-servers
@@ -240,6 +240,7 @@ open_telegram-channel-messaging-bot
 open_terminal
 open_theme-language-accent-animations-appearance
 open_token-usage
+open_tour
 open_update
 open_vendordetail
 open_vendorform
