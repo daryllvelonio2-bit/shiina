@@ -462,7 +462,6 @@ private fun PersonaPage(context: Context, state: SettingsState, onBack: () -> Un
             val normalized = savePersona(context, state, name, text)
             name = normalized
         }, large = false)
-        FooterNote("Saved on this device; used as Shiina's identity in new chats.")
     }
 }
 

@@ -137,7 +137,7 @@ fun LanguageSection(
     val c = LocalShiinaColors.current
     val choices = remember { languageChoices() }
     Text(
-        "Picking a language switches Shiina's resources when the activity recreates (Filipino, Arabic and Persian ship subsets today; other languages fall back to English per-string until their folders land) and sets the locale used for speech and dates.",
+        "Applies on restart. Untranslated strings stay in English.",
         style = ShiinaType.Caption, color = c.ink3,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )

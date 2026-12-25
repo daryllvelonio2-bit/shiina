@@ -78,10 +78,10 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
 
     PlainPage(title = "Developer options", onBack = onBack) {
         GroupLabel("Logging & runs")
-        GroupCard(note = "Live: ChatLoopRunner reads diag/dev-options.json once per run. Verbose log mirrors every run event into DiagLog; record-history gates the run-record write.") {
+        GroupCard {
             ListRow(
                 title = "Verbose loop log",
-                subtitle = "Mirrors every chat-loop event into DiagLog (live).",
+                subtitle = "Log every loop event.",
                 first = true, chevron = false,
                 trailing = {
                     ShiinaSwitch(
@@ -92,7 +92,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             )
             ListRow(
                 title = "Record run history",
-                subtitle = "ChatLoopRunner writes each finished run to RunRecordStore when on (live).",
+                subtitle = "Save each finished run.",
                 chevron = false,
                 trailing = {
                     ShiinaSwitch(
@@ -104,7 +104,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             // CHAT-DEBUG: debug/ChatDebugRecorder switch; remove with the debug/ cleanup.
             ListRow(
                 title = "Record chat debug transcript",
-                subtitle = "Writes diag/chat-debug/<chat>.jsonl: your messages, desk + working-agent replies incl. thinking, tools and results (off by default).",
+                subtitle = "Messages, replies, thinking, tools and results (off by default).",
                 chevron = false,
                 trailing = {
                     ShiinaSwitch(
@@ -116,7 +116,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             // CHAT-DEBUG: opens debug/ChatDebugViewerRoot in-app; remove with cleanup.
             ListRow(
                 title = "View live chat debug",
-                subtitle = "Open the transcript in-app — your messages, desk + worker thinking/tools/results, updating live while the chat loop runs.",
+                subtitle = "Open the live transcript.",
                 onClick = { showChatDebug = true },
             )
         }

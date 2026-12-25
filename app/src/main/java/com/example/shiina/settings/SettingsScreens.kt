@@ -1725,9 +1725,9 @@ fun AppearancePage(
                     Spacer(Modifier.height(ShiinaSpacing.md))
                     Text(
                         when {
-                            customPreview == null -> "Pick an image to use it on every screen. The overlay is chosen automatically from image brightness."
-                            customEffectiveDark -> "Overlay: dark, with light text — chosen automatically from your image brightness. Shown on every screen."
-                            else -> "Overlay: light, with dark text — chosen automatically from your image brightness. Shown on every screen."
+                            customPreview == null -> "Pick an image to use it on every screen."
+                            customEffectiveDark -> "Dark overlay (auto)."
+                            else -> "Light overlay (auto)."
                         },
                         style = ShiinaType.Caption, color = c.ink3,
                     )
@@ -1928,15 +1928,13 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             com.example.shiina.ui.components.ShiinaLogo(size = 72.dp, radius = 20.dp)
             Spacer(Modifier.height(ShiinaSpacing.lg))
             Text("Shiina", style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), color = c.ink)
-            Spacer(Modifier.height(ShiinaSpacing.xs))
-            Text("Your personal assistant on your phone, getting things done for you", style = ShiinaType.Caption, color = c.ink3)
             Spacer(Modifier.height(ShiinaSpacing.md))
             Text("Version ${AppFacts.versionLabel(versionInfo)} · Build $build", style = ShiinaType.Hint, color = c.ink3)
         }
         GroupCard {
             ListRow(
                 "Check for updates", icon = ShiinaIcons.Info, first = true,
-                subtitle = "Checks this project's releases and can install the APK here", chevron = true,
+                subtitle = "Install the latest release here.", chevron = true,
             ) { onPlaceholder(Feature.UPDATE) }
             ListRow("Device", subtitle = AppFacts.deviceLabel(AppFacts.deviceFacts()), chevron = false)
             ListRow("Android", subtitle = AppFacts.osLabel(AppFacts.osFacts()), chevron = false)
@@ -1962,8 +1960,6 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             ListRow("Guide", icon = ShiinaIcons.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = ShiinaSpacing.xl)) {
-            Text("Shiina has no servers of its own; what you send goes only to the model provider you set up", style = ShiinaType.Hint, color = c.ink3)
-            Spacer(Modifier.height(ShiinaSpacing.md))
             Text("Released under Apache-2.0 license", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onLicenses() }.padding(ShiinaSpacing.sm))
             Text("Shiina by xyn · © 2026", style = ShiinaType.Hint, color = c.ink3)
         }
@@ -2087,6 +2083,5 @@ fun LicensesPage(onBack: () -> Unit) {
                 }
             }
         }
-        FooterNote("Shiina itself is released under Apache-2.0. Licenses apply to their respective libraries; open a library's own page for its full text.")
     }
 }

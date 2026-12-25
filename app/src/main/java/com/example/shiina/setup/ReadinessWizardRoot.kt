@@ -315,8 +315,7 @@ fun ReadinessWizardRoot(
             style = ShiinaType.Title, color = c.ink, modifier = Modifier.padding(vertical = 4.dp),
         )
         Text(
-            "Tap a row to fix it — Android opens the exact page, or Shiina asks in-app. " +
-                "Come back and the row ticks itself. Everything here is read live on this device.",
+            "Tap a row to fix it. Changes apply when you return.",
             style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = 4.dp),
         )
         fixSteps.firstOrNull()?.let { step ->

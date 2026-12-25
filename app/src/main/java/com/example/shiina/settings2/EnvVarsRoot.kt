@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.settings.KeyCipher
 import com.example.shiina.settings.KeystoreKeyCipher
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.LabeledField
@@ -238,10 +237,6 @@ fun EnvVarsRoot(onBack: () -> Unit) {
             Text(savedNote!!, style = ShiinaType.Caption, color = c.ok, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
         ShiinaButton("Save variable", { add() }, enabled = newName.isNotBlank(), large = false)
-        FooterNote(
-            "Stored sealed at filesDir/settings/env.json (AndroidKeyStore via SecretEnvelope). " +
-                "Plugin scripts read these at run time; they do not change model calls."
-        )
     }
 
     val target = pendingDelete

@@ -29,7 +29,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -116,7 +115,7 @@ fun McpServersRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 title = if (creating) "Close new server" else "+ Add MCP server",
-                subtitle = "Streamable HTTP or legacy SSE endpoint. Header values are sealed on this phone.",
+                subtitle = "Header values stay on this phone.",
                 icon = com.example.shiina.ui.theme.ShiinaIcons.Plus,
                 first = true, chevron = false,
                 onClick = { creating = !creating; editing = null },
@@ -144,7 +143,7 @@ fun McpServersRoot(onBack: () -> Unit) {
                     modifier = Modifier.padding(16.dp),
                 )
                 list.isEmpty() -> Text(
-                    "No MCP servers yet. Add one above — it stays unsaved until you press Save.",
+                    "No MCP servers yet.",
                     style = ShiinaType.Body, color = c.ink3,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -234,19 +233,11 @@ fun McpServersRoot(onBack: () -> Unit) {
         GroupLabel("Presets")
         GroupCard {
             Text(
-                "No preset catalog is bundled in this build. " +
-                    "Add a server by endpoint above; stdio presets need a local process runner that is not wired in the app yet.",
+                "No presets in this build.",
                 style = ShiinaType.Body, color = c.ink3,
                 modifier = Modifier.padding(16.dp),
             )
         }
-
-        FooterNote(
-            "Probe runs the real core handshake (initialize + tools/list) against the endpoint " +
-                "with your sealed headers. Enabled servers connect at run start (McpConnections → " +
-                "ChatLoopRunner mcpServers); a server that cannot connect is skipped for that run " +
-                "and named in the run's failure note, never silently retried mid-task.",
-        )
     }
 
     val target = pendingDelete

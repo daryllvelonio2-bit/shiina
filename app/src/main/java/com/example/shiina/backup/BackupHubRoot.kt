@@ -295,7 +295,7 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
     GroupCard {
         ListRow(
             title = if (busy) "Working…" else "Export backup",
-            subtitle = "Zip of conversations, projects, tasks, notifications and sealed memory. Pick where it goes.",
+            subtitle = "Conversations, projects, tasks and sealed memory. Choose where to save it.",
             first = true, chevron = false, enabled = !busy,
             onClick = {
                 if (!busy) {
@@ -308,7 +308,7 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
         )
         ListRow(
             title = "Share backup",
-            subtitle = "Same zip, written to cache and shared via the system chooser (FileProvider).",
+            subtitle = "Share the backup .zip.",
             chevron = false, enabled = !busy,
             onClick = {
                 if (!busy) {
@@ -337,7 +337,7 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
         )
         ListRow(
             title = "Import backup",
-            subtitle = "Pick a Shiina .zip. Nothing is overwritten until you confirm; sha256 is verified first.",
+            subtitle = "Nothing is overwritten until you confirm.",
             chevron = false, enabled = !busy,
             onClick = {
                 if (!busy) {
@@ -540,13 +540,13 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
     GroupCard {
         ListRow(
             title = if (busy) "Working…" else "Export encrypted backup",
-            subtitle = "Same portable zip, wrapped with your passphrase (PBKDF2 + AES-GCM). Pick where the .shiinabak goes.",
+            subtitle = "Encrypted with your passphrase. Choose where to save it.",
             first = true, chevron = false, enabled = !busy,
             onClick = { if (!busy) askExportPass = true },
         )
         ListRow(
             title = "Import encrypted backup",
-            subtitle = "Pick a .shiinabak, enter its passphrase, confirm the restore. A wrong passphrase changes nothing.",
+            subtitle = "Enter its passphrase to restore. A wrong passphrase changes nothing.",
             chevron = false, enabled = !busy,
             onClick = {
                 if (!busy) {
@@ -562,7 +562,7 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
             Column(Modifier.weight(1f)) {
                 Text("Scheduled auto-backup", style = ShiinaType.Body, color = colors.ink)
                 Text(
-                    "Produces an encrypted backup on this phone at the chosen interval (saved under Backups on this phone). The passphrase is sealed on-device and only used when the app opens after it is due.",
+                    "Encrypted backup on this phone at the chosen interval.",
                     style = ShiinaType.Caption, color = colors.ink3,
                 )
                 if (schedule.lastFileName != null || schedule.lastRunAtMs > 0) {
@@ -608,7 +608,7 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
         }
         BackupPasswordField("Auto-backup passphrase (sealed on this device)", schedulePass) { schedulePass = it }
         Text(
-            "Leave blank to keep the stored one. Setting a new one replaces it.",
+            "Leave blank to keep the stored one.",
             style = ShiinaType.Caption, color = colors.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
@@ -808,7 +808,7 @@ fun LocalBackupsSection() {
     GroupLabel("On this phone")
     GroupCard {
         if (backups.isEmpty()) {
-            ListRow("No backups yet", subtitle = "Create one below; it stores conversations, settings and sealed memory on this device.", chevron = false, first = true)
+            ListRow("No backups yet", subtitle = "Create one below.", chevron = false, first = true)
         } else {
             backups.forEachIndexed { idx, b ->
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(b.createdAtMs))
