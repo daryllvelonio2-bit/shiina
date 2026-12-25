@@ -73,9 +73,9 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
             ListRow(
                 "Sandbox runtime",
                 subtitle = if (sandboxPortPresent) {
-                    "App sandbox port present (files/SandboxPortImpl, constructed by ShiinaApp for chat)."
+                    "Present in this build."
                 } else {
-                    "Not included in this build: com.example.shiina.files.SandboxPortImpl is absent, so scripts do not run yet."
+                    "Not included in this build, so scripts do not run yet."
                 },
                 value = if (sandboxPortPresent) "Present" else "Not included",
                 first = true, chevron = false,

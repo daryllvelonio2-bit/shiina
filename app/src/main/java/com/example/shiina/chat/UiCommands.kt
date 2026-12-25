@@ -79,6 +79,10 @@ object UiCommands {
         Feature.all.forEach { key ->
             putIfAbsent("open_${slug(key)}", Target.RouteTarget(Route.Feature, key))
         }
+        // KnowledgeRoot mounts via Feature.GUIDE; "knowledge" is the name
+        // agents reach for, so alias it to the Guide feature.
+        put("open_knowledge", Target.RouteTarget(Route.Feature, Feature.GUIDE))
+        put("open_feature_knowledge", Target.RouteTarget(Route.Feature, Feature.GUIDE))
         SETTINGS_DESTINATION_INDEX.forEach { entry ->
             val target = if (entry.mounted) {
                 routeTarget(entry.hostTarget)

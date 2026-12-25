@@ -115,7 +115,6 @@ fun McpServersRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 title = if (creating) "Close new server" else "+ Add MCP server",
-                subtitle = "Header values stay on this phone.",
                 icon = com.example.shiina.ui.theme.ShiinaIcons.Plus,
                 first = true, chevron = false,
                 onClick = { creating = !creating; editing = null },

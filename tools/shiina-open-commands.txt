@@ -61,6 +61,7 @@ open_feature_folder-access
 open_feature_getting-started-tour
 open_feature_guide
 open_feature_image-model
+open_feature_knowledge
 open_feature_language
 open_feature_mcp-servers
 open_feature_memory
@@ -99,6 +100,7 @@ open_folder-access
 open_freedownload
 open_getting-started-tour
 open_guide
+open_knowledge
 open_home
 open_howitwent
 open_image-model

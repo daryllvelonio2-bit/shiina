@@ -137,8 +137,7 @@ fun DeviceDirectoriesRoot(
             val loaded = state
             ListRow(
                 title = "Grant a folder",
-                subtitle = "Pick a whole folder. Shiina can read files inside it; " +
-                    "remove access below at any time.",
+                subtitle = "Shiina can read files inside it.",
                 icon = ShiinaIcons.FolderPlus,
                 value = loaded?.granted?.size?.let { if (it == 1) "1 granted" else "$it granted" },
                 first = true,

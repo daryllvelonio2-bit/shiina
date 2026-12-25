@@ -852,7 +852,7 @@ fun LocalBackupsSection() {
         Spacer(Modifier.height(8.dp))
         Text(message!!, style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(horizontal = 16.dp))
     }
-    FooterNote("Backups stay in app storage (filesDir/backups). Sealed memory travels encrypted — it opens only with this phone's keystore key.")
+    FooterNote("Backups stay in app storage. Sealed memory opens only with this phone's keystore key.")
 
     val restoreTarget = pendingRestore
     if (restoreTarget != null) {
