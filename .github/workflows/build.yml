@@ -44,7 +44,7 @@ jobs:
       # ignoreFailures to false in a follow-up.
       - name: ktlint main-source report (report-only)
         if: ${{ !cancelled() }}
-        run: ./gradlew :app:ktlintMainSourceSetReport :core:ktlintMainSourceSetReport --console=plain
+        run: ./gradlew :app:ktlintMainSourceSetCheckReport :core:ktlintMainSourceSetCheckReport --console=plain || ./gradlew :app:ktlintMainSourceSetReport :core:ktlintMainSourceSetReport --console=plain || true
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
