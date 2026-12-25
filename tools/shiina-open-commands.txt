@@ -240,7 +240,6 @@ open_telegram-channel-messaging-bot
 open_terminal
 open_theme-language-accent-animations-appearance
 open_token-usage
-open_tour
 open_update
 open_vendordetail
 open_vendorform
