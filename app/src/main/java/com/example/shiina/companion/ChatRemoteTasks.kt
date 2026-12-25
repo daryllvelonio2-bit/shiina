@@ -612,6 +612,11 @@ class ChatRemoteTasks private constructor(
             allowAllInterfaces: Boolean,
             serverVersion: String,
             loopbackToken: () -> String? = { null },
+            // IMP-154: explicit Tailscale opt-in for CGNAT peers on the cleartext
+            // listener. Off by default (CGNAT blocked) — this factory is a second
+            // RemoteHost construction site, so it must accept the pref too, or the
+            // opt-in silently does nothing here. The holder path reads it directly.
+            allowCgnat: Boolean = false,
         ): RemoteHost {
             val app = context.applicationContext
             val bridge = ChatRemoteTasks(context, chat)
@@ -636,9 +641,16 @@ class ChatRemoteTasks private constructor(
                 token = token,
                 port = port,
                 allowAllInterfaces = allowAllInterfaces,
+                // IMP-154: CGNAT peers reach this cleartext listener only under the
+                // explicit Tailscale opt-in (default false = carrier CGNAT blocked).
+                allowCgnat = allowCgnat,
                 serverVersion = serverVersion,
                 loopbackToken = loopbackToken,
                 endpoints = endpoints,
+                // IMP-149: second RemoteHost construction site; without an oauth
+                // door its RemoteAccess would still 401 an already-verified OAuth
+                // token (double-auth). Null keeps the old token-only behavior.
+                oauth = null,
             )
         }
     }

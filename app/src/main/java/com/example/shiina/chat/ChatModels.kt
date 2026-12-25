@@ -1376,7 +1376,10 @@ class ChatState(
         if (editingOrigin >= 0 && editingId != null) stampEditedOrigin(editingId)
         // One attachment prep at a time (see attachmentPrepInFlight): the
         // draft/tray stay untouched, so the user can simply send again.
-        if (atts.isNotEmpty() && attachmentPrepInFlight) return
+        if (atts.isNotEmpty() && attachmentPrepInFlight) {
+            clearArmedBranchOrigin()
+            return
+        }
         val isAttachmentSend = atts.isNotEmpty()
         // Snapshot picker metadata on the main thread (AttachmentMeta is
         // main-confined); the background prep below reads these pairs on IO.
@@ -1503,7 +1506,11 @@ class ChatState(
                 refreshBusy()
                 return
             }
-            startGuestTurn(text, convId, pendingAtMs = userMsgAtMs, altOriginTurnIndex = altOriginTurnIndex)
+            startGuestTurn(
+                text, convId, pendingAtMs = userMsgAtMs,
+                altOriginTurnIndex = altOriginTurnIndex,
+                altPendingTurnIndex = if (altOriginTurnIndex >= 0) store.turns(convId).lastIndex else -1,
+            )
             return
         }
         // Attachments bypass the desk (Shiina sendFiles): straight to a task.
@@ -1956,11 +1963,16 @@ class ChatState(
             // conversation's scope, tagged auto-parked. It recalls like
             // any active memory and is listed in Memory → Auto-saved,
             // where the user can move it to Global/Session, keep it
-            // (untag), or deny it.
+            // (untag), or deny it. IMP-103: gated by the Memory page's
+            // auto-save switch — when OFF the timeout denies instead of
+            // parking (read fresh each time, so a flip applies at once).
             rememberPark = { detail, quote ->
                 if (report) null else kotlinx.coroutines.runBlocking {
                     runInterruptible(Dispatchers.IO) {
                         runCatching {
+                            if (!com.example.shiina.memory.MemoryAutoSavePrefs.enabled(appContext)) {
+                                return@runCatching null
+                            }
                             val db = MemoryRuntime.of(appContext).storeDb()
                             val obj = detail.trim().take(240)
                             val scopes = listOf(
@@ -2813,7 +2825,7 @@ class ChatState(
         // in send() already; this covers the steer-fallback enqueueDesk
         // paths, which run the same guest turn instead of the brain.
         if (isGuestConversation(conversationId)) {
-            startGuestTurn(text, conversationId, pendingAtMs, altOriginTurnIndex)
+            startGuestTurn(text, conversationId, pendingAtMs, altOriginTurnIndex, altPendingTurnIndex = if (altOriginTurnIndex >= 0 && pendingAtMs != null) store.turns(conversationId).lastIndex else -1)
             return
         }
         val startedAt = System.currentTimeMillis()
@@ -3472,6 +3484,7 @@ class ChatState(
                 com.example.shiina.core.run.Attendance.Present
             else com.example.shiina.core.run.Attendance.Unattended,
             altOriginTurnIndex = altOriginTurnIndex,
+            altPendingTurnIndex = altPendingTurnIndex,
         )
         tasksById[session.taskId] = session
         // IMP-188: guest turns never resume a checkpoint (they carry no
@@ -3779,12 +3792,17 @@ class ChatState(
                     is RunProgress.WaitingForApp -> "Waiting for ${p.app}"
                     null -> null
                 }
+                // IMP-105: a live sub-status (spawn_agent batch drain, model
+                // retry countdown, model switch) outranks the outer label so
+                // the card never freezes on the tool name; streamed preview
+                // still wins below (it is the model's own words).
+                val subText = s.subStatus?.text?.takeIf { it.isNotBlank() }
                 val said = (s.narration ?: s.reason)?.takeIf { it.isNotBlank() }
                 val preview = s.preview
                 // ChatReduce: waiting for the model when there is no progress,
-                // no tool and nothing said yet.
-                session.thinkingNow = preview == null && s.tool == null && said == null && progressText == null
-                val label = progressText ?: said
+                // no tool and nothing said yet. A sub-status is progress too.
+                session.thinkingNow = preview == null && s.tool == null && said == null && progressText == null && subText == null
+                val label = subText ?: progressText ?: said
                 if (label != null) session.liveLabel = label
                 val shownPreview = preview?.trim().takeUnless { it.isNullOrEmpty() }
                 if (shownPreview != null) {
@@ -3985,10 +4003,13 @@ class ChatState(
                 items += ChatItem.Msg(bubble)
                 session.resultMsgId = bubble.id
             }
+            // IMP-153: carry the session's generated media onto the stored
+            // report turn (like resultReport) so a photo/audio/video from a
+            // failed run stays downloadable after a chat switch.
             persist(
                 Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                     atMs = System.currentTimeMillis(), deskTasks = listOf(session.taskId),
-                    outcomeSystemType = "failed"),
+                    outcomeSystemType = "failed", audios = session.audios, photos = session.photos, videos = session.videos),
                 session.conversationId,
             )
             recordAltFromSession(session, session.conversationId)

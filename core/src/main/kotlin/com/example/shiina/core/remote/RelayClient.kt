@@ -116,7 +116,7 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
             if (f == null || !Regex("[A-Za-z0-9_-]{16,64}").matches(f.id)) { reject(webSocket); return }
             if (f.type == "cancel") { synchronized(jobs) { jobs[f.id]?.cancel() }; return }
             val body = runCatching { Base64.getDecoder().decode(f.body) }.getOrNull()
-            if (f.type != "request" || f.method !in setOf("GET", "POST", "DELETE") || !relayPath(f.path) || f.status != 0 ||
+            if (f.type != "request" || f.method !in REQUEST_METHODS || !relayPath(f.path) || f.status != 0 ||
                 f.query.length > 8192 || f.query.any { it == '#' || it == '\r' || it == '\n' } || !CLIENT.matches(f.client) ||
                 body == null || body.size > MAX_BODY || !validHeaders(f.headers)) { reject(webSocket); return }
             synchronized(jobs) {

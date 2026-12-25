@@ -130,6 +130,49 @@ class ChatRemoteTasksPureTest {
     }
 
     @Test
+    fun recordTurnPathsIncludesMediaOfFailedAndCancelledReports() {
+        // IMP-153 (remainder): noticeReport / finishTaskFailed now persist
+        // the session's generated media onto the failed report turn, so a
+        // photo/audio/video from a run that ended failed/cancelled stays
+        // downloadable after a chat switch (no live session needed).
+        val failed = listOf(
+            turn(
+                userText = "draw a cat",
+                outcome = "",
+                remoteTaskId = "rec-1",
+                deskTasks = listOf("task-1"),
+            ),
+            turn(
+                outcome = "Not finished\nmodel down",
+                status = DeskTurn.REPORT_STATUS,
+                deskTasks = listOf("task-1"),
+                outcomeSystemType = "failed",
+                photos = listOf(photoA),
+                audios = listOf(audioA),
+                videos = listOf(videoA),
+            ),
+        )
+        assertEquals(
+            listOf(photoA.path, audioA.path, videoA.path),
+            ChatRemoteTasks.Pure.recordTurnPaths("rec-1", "task-1", failed),
+        )
+
+        val cancelled = listOf(
+            turn(
+                outcome = "Cancelled",
+                status = DeskTurn.REPORT_STATUS,
+                deskTasks = listOf("task-1"),
+                outcomeSystemType = "cancelled",
+                photos = listOf(photoB),
+            ),
+        )
+        assertEquals(
+            listOf(photoB.path),
+            ChatRemoteTasks.Pure.recordTurnPaths("rec-1", "task-1", cancelled),
+        )
+    }
+
+    @Test
     fun newOutPathsReportsNewAndSizeChangedOnly() {
         val before = mapOf(
             "/workspace/out/images/old.jpg" to 100L,
