@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.protobuf)
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ktlint)
     // Shiina core: sandbox path contract tests live in testFixtures.
     // No testFixtures sources are copied in this change (core/src/test* is
     // owned by another task); the plugin is kept so that source set can be
@@ -13,6 +14,21 @@ plugins {
 
 kotlin {
     jvmToolchain(17)
+}
+
+ktlint {
+    // P474: report-only on adoption (2026-12-25). The tree predates the gate;
+    // failures are tracked in ci/ktlint-baseline.xml and flipped to hard
+    // failures in a follow-up once the baseline drains. Version pinned in
+    // the catalog (libs.versions ktlint) and editorconfig in ../.editorconfig.
+    ignoreFailures.set(true)
+    android.set(false)
+    version.set(libs.versions.ktlint.get())
+    baseline.set(rootProject.file("ci/ktlint-baseline.xml"))
+    filter {
+        exclude("**/build/**")
+        exclude("**/src/main/proto/**")
+    }
 }
 
 // Shiina core (run/trace code uses io.opentelemetry.proto.*

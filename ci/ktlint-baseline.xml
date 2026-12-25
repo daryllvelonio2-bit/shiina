@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  P474 ktlint baseline (report-only adoption, 2026-12-25). Seeded empty:
+  the ktlint report tasks run with ignoreFailures=true, so CI stays green
+  while findings accrue here. Flip ignoreFailures to false in
+  app/build.gradle.kts and core/build.gradle.kts once this file is seeded
+  from the first CI report (generate with ./gradlew ktlintMainSourceSetReport
+  using the baseline writer, or hand-transcribe). Do not hand-edit findings.
+-->
+<report>
+</report>

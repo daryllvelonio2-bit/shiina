@@ -202,9 +202,17 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## Housekeeping
 
-- [ ] `docs/shiina-parity-todo.md` still contains mid-flight sync
+- [x] `docs/shiina-parity-todo.md` still contains mid-flight sync
       annotations that contradict final lines (e.g. P62 "[x] ...
       blocked" within one line). Optional cleanup pass mapping each
-      line to its close-out note.
-- [ ] Lint/format: no ktlint/detekt is configured. Consider adding
+      line to its close-out note. [done 2026-12-25 (P473): top sync-note
+      records actual counts (275 [x], 2 unchecked P4/P240) and marks
+      contradicting bracket notes superseded; per-line history kept]
+- [x] Lint/format: no ktlint/detekt is configured. Consider adding
       ktlint to CI (new dependency — approved plan per agents.md §0).
+      [done 2026-12-25 (P474): org.jlleitschuh.gradle:ktlint-gradle 12.1.2
+      + ktlint 1.5.0 in the catalog, report-only
+      (ignoreFailures=true, seeded-empty ci/ktlint-baseline.xml,
+      .editorconfig with max-line-length off and wildcard-imports
+      disabled), CI `ktlint-reports` artifact; flip to hard failures
+      once the baseline drains]

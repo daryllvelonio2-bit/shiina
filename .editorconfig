@@ -1,0 +1,20 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = false
+trim_trailing_whitespace = false
+
+[*.{kt,kts}]
+# ktlint 1.5 layout: line length is enforced by the layout rule against the
+# editorconfig value; the tree uses long lines throughout (344k lines), so
+# the gate is report-only (P474) and the max-length rule stays off rather
+# than minting a thousand-line baseline on day one.
+max_line_length = off
+ij_kotlin_code_style_defaults = KOTLIN_OFFICIAL
+ktlint_code_style = intellij_idea
+# 12 files carry intentional wildcard imports (kotlinx.serialization.json.*
+# in protocol files, com.example.shiina.core.tool.* in capability files).
+# Disabling the rule here keeps the gate about real drift; the files stay.
+ktlint_standard_no-wildcard-imports = disabled

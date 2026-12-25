@@ -3,6 +3,22 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ktlint)
+}
+
+ktlint {
+    // P474: report-only on adoption (2026-12-25). The tree predates the gate;
+    // failures are tracked in ci/ktlint-baseline.xml and flipped to hard
+    // failures in a follow-up once the baseline drains. Version pinned in
+    // the catalog (libs.versions ktlint) and editorconfig in ../.editorconfig.
+    ignoreFailures.set(true)
+    android.set(false)
+    version.set(libs.versions.ktlint.get())
+    baseline.set(rootProject.file("ci/ktlint-baseline.xml"))
+    filter {
+        exclude("**/build/**")
+        exclude("**/src/main/proto/**")
+    }
 }
 
 val gitHash: String = runCatching {

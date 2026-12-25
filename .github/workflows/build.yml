@@ -38,6 +38,21 @@ jobs:
         run: python3 tools/models/refresh-catalog.py --check
       - name: Open-command list is current
         run: python3 tools/gen-open-commands.py --check
+      # P474 ktlint (report-only): main-source findings are written to the
+      # HTML reports and never fail the build (ignoreFailures=true in
+      # app/core build files). Drain ci/ktlint-baseline.xml, then flip
+      # ignoreFailures to false in a follow-up.
+      - name: ktlint main-source report (report-only)
+        if: ${{ !cancelled() }}
+        run: ./gradlew :app:ktlintMainSourceSetReport :core:ktlintMainSourceSetReport --console=plain
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ktlint-reports
+          path: |
+            app/build/reports/ktlint/
+            core/build/reports/ktlint/
+          if-no-files-found: ignore
       - name: Install Android SDK 36
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"
