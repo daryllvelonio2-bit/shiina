@@ -28,10 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.shiina.R
 import com.example.shiina.core.learn.skills.ImportCandidate
+import com.example.shiina.core.learn.skills.ImportCandidateNotes
 import com.example.shiina.core.learn.skills.SkillMeta
 import com.example.shiina.core.learn.skills.SkillOrigin
+import com.example.shiina.core.learn.skills.SkillTree
 import com.example.shiina.files.TreeBrowser
 import com.example.shiina.files.rememberOpenDocumentTreeLauncher
 import com.example.shiina.ui.components.FooterNote
@@ -87,6 +91,7 @@ fun SkillImportRoot(
     var savedNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var picks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var showDetails by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
     fun fail(msg: String) {
         busy = false
@@ -99,7 +104,7 @@ fun SkillImportRoot(
             error = "The skill catalog is still loading; try again in a moment."
             return
         }
-        busy = true; error = null; savedNames = emptyList(); picks = emptySet(); expanded = null; loaded = null
+        busy = true; error = null; savedNames = emptyList(); picks = emptySet(); expanded = null; showDetails = emptyMap(); loaded = null
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { block() }
@@ -216,7 +221,27 @@ fun SkillImportRoot(
 
         loaded?.let { l ->
             val f = flow
+            val sensitive = ImportCandidateNotes.hasSensitive(l.candidates)
             Spacer(Modifier.height(12.dp))
+            if (sensitive) {
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.badSoft)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Column {
+                        Text(
+                            stringResource(R.string.skill_import_sensitive_banner),
+                            style = ShiinaType.Caption, color = colors.bad,
+                        )
+                        Text(
+                            stringResource(R.string.skill_import_sensitive_body),
+                            style = ShiinaType.Hint, color = colors.bad,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             GroupLabel("Found ${l.candidates.size} skill(s) · ${l.origin.label()}")
             GroupCard {
                 if (l.candidates.isEmpty()) {
@@ -233,7 +258,7 @@ fun SkillImportRoot(
                         ) { expanded = if (isOpen) null else key }
                         if (c.blocked != null) {
                             Text(
-                                "Cannot import: ${blockedText(c.blocked!!)}",
+                                "Cannot import: ${blockedCopy(c.blocked!!)}",
                                 style = ShiinaType.Caption, color = colors.bad,
                                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
                             )
@@ -246,6 +271,60 @@ fun SkillImportRoot(
                                     picks = if (picked) picks - key else picks + key
                                 }.padding(start = 16.dp, bottom = 8.dp, top = 2.dp),
                             )
+                        }
+                        if (c.warnings.isNotEmpty() || c.fixes.isNotEmpty()) {
+                            val isSensitive = ImportCandidateNotes.isSensitive(c.warnings)
+                            val tone = if (isSensitive) colors.bad else colors.warn
+                            val toneSoft = if (isSensitive) colors.badSoft else colors.warnSoft
+                            if (c.warnings.isNotEmpty()) {
+                                Row(
+                                    Modifier.padding(start = 16.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    c.warnings.forEach { code ->
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(50)).background(toneSoft)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(warningLabel(code), style = ShiinaType.Caption, color = tone)
+                                        }
+                                    }
+                                }
+                            }
+                            val detailsOpen = showDetails[key] == true
+                            Text(
+                                if (detailsOpen) stringResource(R.string.skill_import_hide_details)
+                                else stringResource(R.string.skill_import_details),
+                                style = ShiinaType.Caption, color = tone,
+                                modifier = Modifier.clickable {
+                                    showDetails = showDetails + (key to !detailsOpen)
+                                }.padding(start = 16.dp, bottom = 8.dp, top = 2.dp),
+                            )
+                            if (detailsOpen) {
+                                Column(Modifier.padding(start = 16.dp, bottom = 8.dp)) {
+                                    c.warnings.forEach { code ->
+                                        Text(
+                                            "• ${warningDetail(code)}",
+                                            style = ShiinaType.Hint, color = tone,
+                                            modifier = Modifier.padding(bottom = 2.dp),
+                                        )
+                                    }
+                                    if (c.fixes.isNotEmpty()) {
+                                        Text(
+                                            stringResource(R.string.skill_import_fixes_note),
+                                            style = ShiinaType.Caption, color = colors.ink2,
+                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                        )
+                                        c.fixes.forEach { code ->
+                                            Text(
+                                                "• ${fixLabel(code)}",
+                                                style = ShiinaType.Hint, color = colors.ink3,
+                                                modifier = Modifier.padding(bottom = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (isOpen) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -304,10 +383,60 @@ private fun candidateSubtitle(c: ImportCandidate): String = buildString {
     if (c.mcp.isNotEmpty()) append(" · needs MCP: ${c.mcp.joinToString()}")
 }
 
-private fun blockedText(code: String): String = when (code) {
-    "too_large" -> "the skill is too large."
-    "empty" -> "there is no usable skill text in it."
-    else -> code.replace('_', ' ') + "."
+/**
+ * IMP-100: warning/fix/blocked copy for one candidate. Sized by
+ * [ImportCandidateNotes]; the `@StringRes` copy lives in `strings.xml`,
+ * falling back to the `:core` notes so an unknown/future code still
+ * reads plainly.
+ */
+@Composable
+private fun warningLabel(code: String): String = when (code) {
+    "sensitive" -> stringResource(R.string.skill_import_warning_secrets)
+    "description_long" -> stringResource(R.string.skill_import_warning_long_desc)
+    "body_long" -> stringResource(R.string.skill_import_warning_long_body)
+    "needs_mcp" -> stringResource(R.string.skill_import_warning_needs_mcp)
+    else -> ImportCandidateNotes.warningLabel(code)
+}
+
+@Composable
+private fun warningDetail(code: String): String = when (code) {
+    "sensitive" -> stringResource(R.string.skill_import_warning_secrets_detail)
+    "description_long" -> stringResource(R.string.skill_import_warning_long_desc_detail)
+    "body_long" -> stringResource(R.string.skill_import_warning_long_body_detail)
+    "needs_mcp" -> stringResource(R.string.skill_import_warning_needs_mcp_detail)
+    else -> ImportCandidateNotes.warningDetail(code)
+}
+
+@Composable
+private fun fixLabel(code: String): String = when (code) {
+    "line_endings" -> stringResource(R.string.skill_import_fix_line_endings)
+    "skill_file_renamed" -> stringResource(R.string.skill_import_fix_skill_file_renamed)
+    "name_from_path" -> stringResource(R.string.skill_import_fix_name_from_path)
+    "name_normalized" -> stringResource(R.string.skill_import_fix_name_normalized)
+    "name_deduplicated" -> stringResource(R.string.skill_import_fix_name_deduplicated)
+    "no_header" -> stringResource(R.string.skill_import_fix_no_header)
+    "yaml_lenient" -> stringResource(R.string.skill_import_fix_yaml_lenient)
+    "field_alias" -> stringResource(R.string.skill_import_fix_field_alias)
+    "description_from_body" -> stringResource(R.string.skill_import_fix_description_from_body)
+    "when_to_use_joined" -> stringResource(R.string.skill_import_fix_when_to_use_joined)
+    "codex_metadata" -> stringResource(R.string.skill_import_fix_codex_metadata)
+    "cursor_rule" -> stringResource(R.string.skill_import_fix_cursor_rule)
+    "claude_command" -> stringResource(R.string.skill_import_fix_claude_command)
+    "claude_agent" -> stringResource(R.string.skill_import_fix_claude_agent)
+    "readme_main" -> stringResource(R.string.skill_import_fix_readme_main)
+    "single_markdown" -> stringResource(R.string.skill_import_fix_single_markdown)
+    else -> ImportCandidateNotes.fixLabel(code)
+}
+
+@Composable
+private fun blockedCopy(code: String): String = when (code) {
+    "too_many_files" -> stringResource(R.string.skill_import_blocked_too_many_files, SkillTree.MAX_FILES)
+    "too_large" -> stringResource(
+        R.string.skill_import_blocked_too_large,
+        (SkillTree.MAX_BYTES / (1024L * 1024L)).toInt(),
+    )
+    "empty" -> stringResource(R.string.skill_import_blocked_empty)
+    else -> ImportCandidateNotes.blockedCopy(code, SkillTree.MAX_FILES, SkillTree.MAX_BYTES)
 }
 
 /** Reading-view body: the parsed body when the header parsed cleanly, else the full markdown. */

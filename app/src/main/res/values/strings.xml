@@ -78,6 +78,40 @@
     <!-- P235/P179: assistant + QS-tile labels referenced from the manifest. -->
     <string name="assistant_label">Shiina assistant</string>
     <string name="capsule_tile_label">Shiina capsule</string>
+    <!-- IMP-100: skill import warnings/fixes/blocked copy (stringResource callers in skills/SkillImportScreen.kt). -->
+    <string name="skill_import_sensitive_banner">Sensitive content found</string>
+    <string name="skill_import_sensitive_body">One or more skills below contain what looks like a secret — an API key, password or similar. Check them before adding; adding saves them as-is.</string>
+    <string name="skill_import_details">Details</string>
+    <string name="skill_import_hide_details">Hide details</string>
+    <string name="skill_import_fixes_note">What Shiina changed while importing</string>
+    <string name="skill_import_warning_secrets">Sensitive content</string>
+    <string name="skill_import_warning_secrets_detail">This skill contains what looks like a secret — an API key, password or similar. Check it before adding; adding saves it as-is.</string>
+    <string name="skill_import_warning_long_desc">Long description</string>
+    <string name="skill_import_warning_long_desc_detail">The description is very long and may be trimmed when shown.</string>
+    <string name="skill_import_warning_long_body">Long body</string>
+    <string name="skill_import_warning_long_body_detail">The skill body is very long (over 500 lines).</string>
+    <string name="skill_import_warning_needs_mcp">Needs MCP</string>
+    <string name="skill_import_warning_needs_mcp_detail">This skill needs an MCP server configured before it can fully run.</string>
+    <string name="skill_import_fix_line_endings">Line endings were normalised to Unix style.</string>
+    <string name="skill_import_fix_skill_file_renamed">The main file was renamed to SKILL.md.</string>
+    <string name="skill_import_fix_name_from_path">The name was taken from the folder or file name.</string>
+    <string name="skill_import_fix_name_normalized">The name was normalised (lowercase, hyphens only).</string>
+    <string name="skill_import_fix_name_deduplicated">The name clashed with another skill in this import and was numbered.</string>
+    <string name="skill_import_fix_no_header">No header was found; one was added from the text.</string>
+    <string name="skill_import_fix_yaml_lenient">The header had minor format quirks that were read leniently.</string>
+    <string name="skill_import_fix_field_alias">A field alias (e.g. summary/title) was mapped to the standard field name.</string>
+    <string name="skill_import_fix_description_from_body">No description was found; one was taken from the first paragraph.</string>
+    <string name="skill_import_fix_when_to_use_joined">The when-to-use text was joined into a single line.</string>
+    <string name="skill_import_fix_codex_metadata">Extra display/MCP metadata from agents/openai.yaml was applied.</string>
+    <string name="skill_import_fix_cursor_rule">Adapted from a Cursor rule file.</string>
+    <string name="skill_import_fix_claude_command">Adapted from a Claude command file.</string>
+    <string name="skill_import_fix_claude_agent">Adapted from a Claude agent file.</string>
+    <string name="skill_import_fix_readme_main">Adapted from the repository README.</string>
+    <string name="skill_import_fix_single_markdown">Adapted from a single markdown file.</string>
+    <string name="skill_import_blocked_too_many_files">This skill has too many files (limit %1$d, including SKILL.md). Remove some attachments and try again.</string>
+    <string name="skill_import_blocked_too_large">This skill is too large (limit %1$d MB). Remove large attachments and try again.</string>
+    <string name="skill_import_blocked_empty">There is no usable skill text in it.</string>
+    <!-- IMP-170: browser reader mode copy (stringResource callers in browser/BrowserStart.kt). -->
     <string name="reader_view_title">Reader view</string>
     <string name="reader_title_fallback">Reader</string>
     <string name="reader_exit">Back to page</string>

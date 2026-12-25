@@ -289,3 +289,74 @@ object SkillDiscovery {
     fun normalizeName(raw: String): String =
         raw.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(64).trim('-')
 }
+
+/**
+ * IMP-100: plain-language copy for the import warnings/fixes/blocked codes
+ * [SkillDiscovery] records on an [ImportCandidate], plus the sensitive
+ * check the import screen surfaces. Pure/JVM: the UI maps these results
+ * onto `stringResource`/`stringResource`-formatted copy; the raw codes
+ * stay in `:core` ([warnings]/[fixes]/[blocked] values above).
+ */
+object ImportCandidateNotes {
+
+    /** The warning code carried for leaked secrets/passwords (see [com.example.shiina.core.learn.memory.SensitiveFilter]). */
+    const val WARNING_SENSITIVE = "sensitive"
+
+    /** Whether [warnings] contains the sensitive-content code. */
+    fun isSensitive(warnings: List<String>): Boolean = WARNING_SENSITIVE in warnings
+
+    /** Whether any candidate in [candidates] carries the sensitive-content code. */
+    fun hasSensitive(candidates: List<ImportCandidate>): Boolean =
+        candidates.any { isSensitive(it.warnings) }
+
+    /** Short badge shown on the candidate row, e.g. `Sensitive`. Unknown codes fall back to a readable form of the code itself. */
+    fun warningLabel(code: String): String = when (code) {
+        "sensitive" -> "Sensitive content"
+        "description_long" -> "Long description"
+        "body_long" -> "Long body"
+        "needs_mcp" -> "Needs MCP"
+        else -> code.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+    }
+
+    /** One-line explanation shown under the badge. Unknown codes fall back to the readable code, so a future core code still reads plainly. */
+    fun warningDetail(code: String): String = when (code) {
+        "sensitive" -> "This skill contains what looks like a secret — an API key, password or similar. Check it before adding; adding saves it as-is."
+        "description_long" -> "The description is very long and may be trimmed when shown."
+        "body_long" -> "The skill body is very long (over 500 lines)."
+        "needs_mcp" -> "This skill needs an MCP server configured before it can fully run."
+        else -> code.replace('_', ' ')
+    }
+
+    /** One-line fix note for the codes [SkillDiscovery] records in [ImportCandidate.fixes]. Unknown codes fall back to the readable code. */
+    fun fixLabel(code: String): String = when (code) {
+        "line_endings" -> "Line endings were normalised to Unix style."
+        "skill_file_renamed" -> "The main file was renamed to SKILL.md."
+        "name_from_path" -> "The name was taken from the folder or file name."
+        "name_normalized" -> "The name was normalised (lowercase, hyphens only)."
+        "name_deduplicated" -> "The name clashed with another skill in this import and was numbered."
+        "no_header" -> "No header was found; one was added from the text."
+        "yaml_lenient" -> "The header had minor format quirks that were read leniently."
+        "field_alias" -> "A field alias (e.g. summary/title) was mapped to the standard field name."
+        "description_from_body" -> "No description was found; one was taken from the first paragraph."
+        "when_to_use_joined" -> "The when-to-use text was joined into a single line."
+        "codex_metadata" -> "Extra display/MCP metadata from agents/openai.yaml was applied."
+        "cursor_rule" -> "Adapted from a Cursor rule file."
+        "claude_command" -> "Adapted from a Claude command file."
+        "claude_agent" -> "Adapted from a Claude agent file."
+        "readme_main" -> "Adapted from the repository README."
+        "single_markdown" -> "Adapted from a single markdown file."
+        else -> code.replace('_', ' ')
+    }
+
+    /**
+     * Plain-English reason a candidate cannot be imported ([ImportCandidate.blocked]),
+     * including the numeric limit for `too_many_files`/`too_large` so the user knows
+     * what to trim. Unknown codes fall back to the readable code.
+     */
+    fun blockedCopy(code: String, maxFiles: Int, maxBytes: Long): String = when (code) {
+        "too_many_files" -> "This skill has too many files (limit $maxFiles, including SKILL.md). Remove some attachments and try again."
+        "too_large" -> "This skill is too large (limit ${maxBytes / (1024L * 1024L)} MB). Remove large attachments and try again."
+        "empty" -> "There is no usable skill text in it."
+        else -> code.replace('_', ' ')
+    }
+}
