@@ -1,6 +1,7 @@
 package com.example.shiina.core.agent
 
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.model.NetworkFailureKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,7 +15,23 @@ class ModelErrorReasonTest {
         val failure = StopRules.modelFailed(ModelError.RateLimited(null))
         assertEquals(FailKind.Model, failure.kind)
         assertEquals(FailureCode.ModelRateLimited, failure.code)
-        assertEquals(FailureCode.Network, StopRules.modelFailed(ModelError.Network()).code)
+        assertEquals(
+            FailureCode.Network(NetworkFailureKind.Other),
+            StopRules.modelFailed(ModelError.Network()).code,
+        )
+        // IMP-104: each transport subtype keeps its own failure code and actionable text.
+        assertEquals(FailureCode.Network(NetworkFailureKind.Dns), StopRules.modelFailed(ModelError.Network(java.net.UnknownHostException("api.example.com"))).code)
+        val timeout = StopRules.modelFailed(ModelError.Network(java.net.SocketTimeoutException("timeout"))).reason
+        val tls = StopRules.modelFailed(ModelError.Network(javax.net.ssl.SSLHandshakeException("handshake failed"))).reason
+        val refused = StopRules.modelFailed(ModelError.Network(java.net.ConnectException("Connection refused"))).reason
+        val dns = StopRules.modelFailed(ModelError.Network(java.net.UnknownHostException("api.example.com"))).reason
+        assertTrue(timeout.startsWith("The model service did not respond in time"))
+        assertTrue(tls.startsWith("The secure connection (TLS)"))
+        assertTrue(refused.startsWith("The model service refused the connection"))
+        assertTrue(dns.startsWith("Could not find the model service's address"))
+        assertTrue(java.util.Set.of(timeout, tls, refused, dns).size == 4)
+        // A wrapped cause is still classified through the chain.
+        assertEquals(NetworkFailureKind.Refused, ModelError.Network(java.io.IOException("wrapper", java.net.ConnectException("refused"))).kind)
     }
 
     /** Model not found: when the model name is known, say which one, where to change it and what a model name roughly looks like; fall back to the general wording when it is unknown. */

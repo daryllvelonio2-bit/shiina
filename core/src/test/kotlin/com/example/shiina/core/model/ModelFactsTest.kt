@@ -1,7 +1,10 @@
 package com.example.shiina.core.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModelFactsTest {
@@ -46,5 +49,29 @@ class ModelFactsTest {
         assertEquals(null, ModelFacts.toolsOf(custom, "bigcode/starcoder2-15b"))
         assertEquals(true, ModelFacts.visionOf("https://api.deepseek.com", "deepseek-flash"))
         assertEquals(true, ModelFacts.toolsOf("https://api.deepseek.com", "deepseek-flash"))
+    }
+
+    /** IMP-104: a refreshed catalog installs atomically, consensus reads it through the id index, and invalid payloads keep the active facts. */
+    @Test fun installedCatalogReplacesBundledFactsAndConsensusUsesNewIndex() {
+        val json = """{"providers":{
+            "https://api.deepseek.com":{"alpha-model":{"c":123,"v":true,"t":true,"r":false,"o":456}},
+            "https://api.openai.com/v1":{"alpha-model":{"v":true}}
+        }}"""
+        try {
+            assertTrue(ModelFacts.installCatalog(json))
+            assertTrue(ModelFacts.usingInstalledCatalog)
+            assertEquals(456, ModelFacts.outputTokens("https://api.deepseek.com", "alpha-model"))
+            assertEquals(true, ModelFacts.visionOfId("alpha-model"))
+            assertEquals(true, ModelFacts.toolsOf("https://api.deepseek.com", "alpha-model"))
+            assertNull(ModelFacts.visionOfId("deepseek-flash"))
+            assertFalse(ModelFacts.installCatalog("not json"))
+            assertFalse(ModelFacts.installCatalog("""{"providers":{}}"""))
+            assertTrue(ModelFacts.usingInstalledCatalog)
+            assertEquals(true, ModelFacts.visionOf("https://api.openai.com/v1", "alpha-model"))
+        } finally {
+            ModelFacts.clearInstalledCatalog()
+        }
+        assertFalse(ModelFacts.usingInstalledCatalog)
+        assertEquals(1_048_576, ModelFacts.fill("https://api.deepseek.com", ListedModel("deepseek-flash")).contextTokens)
     }
 }

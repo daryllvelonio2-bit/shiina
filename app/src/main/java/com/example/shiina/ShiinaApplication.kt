@@ -136,6 +136,19 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             }
             NetProxy.shared.installSocksAuth()
         }
+        // IMP-104: refresh model facts live from the repo-hosted catalog.json at most once per day; the
+        // last good copy is cached, with the bundled catalog.json as the offline fallback.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                com.example.shiina.core.model.ModelFactsCatalogRefresh(
+                    http = NetProxy.shared.client(),
+                    cacheFile = java.io.File(applicationContext.filesDir, "models/catalog.json"),
+                ).let { refresh ->
+                    val url = BuildConfig.REPO_URL + "/raw/main/core/src/main/resources/models/catalog.json"
+                    if (!refresh.loadCached()) refresh.refresh(url)
+                }
+            }
+        }
         // P24/P31: register the TaskService host port once at process
         // start, before any start intent or notification action can
         // arrive (the system instantiates the Service with no
@@ -179,13 +192,24 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                 override fun createRunner(
                     context: Context,
                     conversationId: String,
-                ): com.example.shiina.chat.ChatLoopRunner {
+                ): com.example.shiina.chat.ChatLoopRunner? {
                     // Goal-match the claim when the service snapshot knows
                     // the run being begun (chat specs queue FIFO per
                     // conversation; a scheduled run for the same
                     // conversation must not steal a chat spec).
                     val goal = TaskService.liveSnapshot()?.runForConversation(conversationId)?.goal
                     val spec = claimChatRun(conversationId, goal)
+                    // IMP-134: a spec whose runToken was withdrawn (the
+                    // watchdog's grace expired and the direct runner owns
+                    // the goal) must never be claimed or built here — a
+                    // late begin after a >3s cold start would otherwise run
+                    // the same goal a second time. Returning null makes
+                    // TaskRunControl.begin refuse, and the service aborts
+                    // the registration instead of double-running it.
+                    if (spec != null && PendingChatRuns.isWithdrawnToken(spec)) {
+                        claimedSpec = null
+                        return null
+                    }
                     claimedSpec = spec
                     val runner = if (spec != null) {
                         // The identical spec ChatState's direct runner used:
@@ -202,6 +226,8 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             guestMemberId = spec.guestMemberId,
                             attendance = spec.attendance,
                             channelPeer = spec.channelPeer,
+                            // IMP-182: publish asks (with buttons) to the origin channel.
+                            channelInteraction = spec.channelInteraction,
                             channelUnlock = spec.channelUnlock,
                             onTaskUnlocked = spec.onTaskUnlocked,
                             goalImageFiles = spec.goalImageFiles,

@@ -1,6 +1,7 @@
 package com.example.shiina.core.agent
 
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.model.NetworkFailureKind
 import com.example.shiina.core.net.ProxyFailure
 import com.example.shiina.core.safety.guard.GuardCode
 
@@ -41,7 +42,8 @@ sealed interface FailureCode {
     data class ReasoningEffortRejected(val detail: String) : FailureCode
     data class ServiceTierRejected(val detail: String) : FailureCode
     data object ModelRateLimited : FailureCode
-    data object Network : FailureCode
+    /** IMP-104: transport failure with the observed subtype (DNS, timeout, TLS, refused, other). */
+    data class Network(val kind: NetworkFailureKind = NetworkFailureKind.Other) : FailureCode
     data object ProxyUnreachable : FailureCode
     data object ProxyAuthFailed : FailureCode
     /** [detail] is redacted with web content removed; null when there is no quotable wording. */
@@ -81,7 +83,7 @@ sealed interface FailureCode {
             is ModelError.ReasoningEffortRejected -> ReasoningEffortRejected(quoted(e.detail))
             is ModelError.ServiceTierRejected -> ServiceTierRejected(if (e.detail.isBlank()) "" else quoted(e.detail))
             is ModelError.RateLimited -> ModelRateLimited
-            is ModelError.Network -> Network
+            is ModelError.Network -> Network(e.kind)
             is ModelError.Proxy -> when (e.failure) {
                 ProxyFailure.Unreachable -> ProxyUnreachable
                 ProxyFailure.AuthFailed -> ProxyAuthFailed
@@ -162,7 +164,18 @@ object FailureTexts {
                 (if (code.detail.isEmpty()) "" else "Server reply: ${code.detail}. ") +
                 "Go to Settings > Models > Providers, open that model, and set response speed to the default or another available level."
         FailureCode.ModelRateLimited -> "The model service is rate-limiting; requests are still too frequent after retries. Try again later, or check the account's call-rate limits."
-        FailureCode.Network -> "Could not connect to the model service; still unreachable after retries. Check the network and Base URL."
+        is FailureCode.Network -> when (code.kind) {
+            NetworkFailureKind.Dns ->
+                "Could not find the model service's address (DNS lookup failed); still unreachable after retries. Check the network or Wi-Fi and the Base URL in Settings > Models."
+            NetworkFailureKind.Timeout ->
+                "The model service did not respond in time; still timing out after retries. Check the network, then try again later or shorten the task."
+            NetworkFailureKind.Tls ->
+                "The secure connection (TLS) to the model service failed after retries. Check the Base URL in Settings > Models, and the device clock, certificate, or captive-portal Wi-Fi."
+            NetworkFailureKind.Refused ->
+                "The model service refused the connection after retries. Check the Base URL and port in Settings > Models, or whether a proxy or firewall is blocking it."
+            NetworkFailureKind.Other ->
+                "Could not connect to the model service; still unreachable after retries. Check the network and Base URL."
+        }
         FailureCode.ProxyUnreachable ->
             "Could not reach the network proxy, or the proxy did not forward this request; still unreachable after retries. Check that the proxy is on and that the address and port in Settings > Network proxy are correct; clear them if no proxy is needed."
         FailureCode.ProxyAuthFailed -> "The network proxy rejected the account or password (HTTP 407). In Settings > Network proxy, check the username and password in the proxy address."

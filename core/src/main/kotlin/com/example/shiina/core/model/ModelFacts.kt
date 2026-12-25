@@ -12,29 +12,74 @@ import kotlinx.serialization.json.jsonPrimitive
  * Only fills fields the provider's own model list did not give: context, vision, tool calling, thinking; fields the listing gave are used as listed.
  * The reply limit ([outputTokens]) is usually absent from listings and is looked up by provider address and model name when a model is built.
  * Unrecognized addresses or models are returned as-is.
+ *
+ * IMP-104: a refreshed `catalog.json` (same `{"providers": ...}` shape) can replace the bundled snapshot with
+ * [installCatalog] (see [ModelFactsCatalogRefresh] for the cached remote fetch), and cross-provider lookups use a
+ * prebuilt id index instead of scanning every provider/model on each call.
  */
 object ModelFacts {
     private data class Fact(val context: Int?, val vision: Boolean?, val tools: Boolean?, val reasoning: Boolean?, val output: Int?)
 
-    private val byProvider: Map<String, Map<String, Fact>> by lazy {
-        val text = ModelFacts::class.java.getResourceAsStream("/models/catalog.json")?.use { it.readBytes().decodeToString() }
-            ?: return@lazy emptyMap()
-        val providers = Json.parseToJsonElement(text).jsonObject["providers"]?.jsonObject ?: return@lazy emptyMap()
-        providers.mapKeys { normalize(it.key) }.mapValues { (_, models) ->
-            models.jsonObject.mapValues { (_, f) ->
-                val o = f as JsonObject
-                Fact(o["c"]?.jsonPrimitive?.intOrNull, o["v"]?.jsonPrimitive?.booleanOrNull,
-                    o["t"]?.jsonPrimitive?.booleanOrNull, o["r"]?.jsonPrimitive?.booleanOrNull,
-                    o["o"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 })
+    private class Snapshot(val byProvider: Map<String, Map<String, Fact>>) {
+        /** Lowercase model id -> every provider's fact for that exact id (O(1) consensus lookup). */
+        val byId: Map<String, List<Fact>> = linkedMapOf<String, MutableList<Fact>>().also { index ->
+            for (models in byProvider.values) {
+                for ((id, fact) in models) index.getOrPut(id.lowercase()) { mutableListOf() }.add(fact)
             }
         }
     }
 
+    @Volatile private var installed: Snapshot? = null
+
+    private val bundled: Snapshot by lazy {
+        val text = ModelFacts::class.java.getResourceAsStream("/models/catalog.json")?.use { it.readBytes().decodeToString() }
+        Snapshot(text?.let(::parseProviders).orEmpty())
+    }
+
+    private fun current(): Snapshot = installed ?: bundled
+
+    private val providers: Map<String, Map<String, Fact>> get() = current().byProvider
+
+    private fun parseProviders(text: String): Map<String, Map<String, Fact>>? = try {
+        val providers = Json.parseToJsonElement(text).jsonObject["providers"]?.jsonObject ?: return null
+        providers.mapKeys { normalize(it.key) }.mapValues { (_, models) ->
+            models.jsonObject.mapNotNull { (id, f) ->
+                val o = f as? JsonObject ?: return@mapNotNull null
+                id to Fact(
+                    o["c"]?.jsonPrimitive?.intOrNull, o["v"]?.jsonPrimitive?.booleanOrNull,
+                    o["t"]?.jsonPrimitive?.booleanOrNull, o["r"]?.jsonPrimitive?.booleanOrNull,
+                    o["o"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 },
+                )
+            }.toMap()
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun normalize(url: String) = url.trim().trimEnd('/').lowercase()
+
+    /**
+     * Installs a refreshed catalog JSON (the same shape as the bundled catalog). Invalid or empty content returns
+     * false and keeps the current facts. A valid catalog atomically replaces the addresses/models it lists.
+     */
+    fun installCatalog(text: String): Boolean {
+        val parsed = parseProviders(text) ?: return false
+        if (parsed.isEmpty()) return false
+        installed = Snapshot(parsed)
+        return true
+    }
+
+    /** Drops any [installCatalog] refresh so the bundled catalog applies again. */
+    fun clearInstalledCatalog() {
+        installed = null
+    }
+
+    /** Whether facts currently come from an [installCatalog] refresh instead of the bundled catalog. */
+    val usingInstalledCatalog: Boolean get() = installed != null
 
     /** A model name in a provider listing may carry a vendor prefix (openai/gpt-x); try the original name first, then the prefix-stripped one. */
     private fun lookup(baseUrl: String, id: String): Fact? {
-        val models = byProvider[normalize(baseUrl)] ?: return null
+        val models = providers[normalize(baseUrl)] ?: return null
         val key = id.lowercase()
         return models[key] ?: models[key.substringAfterLast('/')]
     }
@@ -68,11 +113,9 @@ object ModelFacts {
 
     /** The one agreed [field] value over all providers listing [id] (exact id, else prefix-stripped); null when none agree. */
     private fun consensus(id: String, field: (Fact) -> Boolean?): Boolean? {
-        fun matching(want: String) =
-            byProvider.values.flatMap { models -> models.entries.filter { it.key.lowercase() == want }.map { it.value } }
+        val index = current().byId
         val key = id.lowercase()
-        var matches = matching(key)
-        if (matches.isEmpty()) matches = matching(key.substringAfterLast('/'))
+        val matches = index[key] ?: index[key.substringAfterLast('/')] ?: emptyList()
         return matches.mapNotNull(field).distinct().singleOrNull()
     }
 
@@ -81,7 +124,7 @@ object ModelFacts {
      * null when the facts have no such address.
      */
     fun listed(baseUrl: String): List<ListedModel>? =
-        byProvider[normalize(baseUrl)]?.map { (id, f) ->
+        providers[normalize(baseUrl)]?.map { (id, f) ->
             ListedModel(id, contextTokens = f.context, vision = f.vision, toolCalls = f.tools, reasoning = f.reasoning)
         }?.takeIf { it.isNotEmpty() }
 
