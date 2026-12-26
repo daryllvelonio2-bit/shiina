@@ -311,7 +311,7 @@ class ChildRunsTest {
             Part.ToolCall("s", "spawn_agent", """{"tasks":[$goals]}"""),
             ActionPass(),
         )
-        assertEquals("true", result.content["ok"].jsonPrimitive.content)
+        assertEquals("true", result.content["ok"]?.jsonPrimitive?.content)
         // at least the initial 0/4 and the final 4/4, monotonic, then cleared
         val texts = seen.filterNotNull()
         assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
