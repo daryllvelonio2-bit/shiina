@@ -58,8 +58,16 @@ class WorkerToolsTest {
 
     private class FakeAsk(var answer: String?) : AskPort {
         val prompts = mutableListOf<Pair<String, List<String>?>>()
+        val timeouts = mutableListOf<Long?>()
         override suspend fun awaitAnswer(prompt: String, options: List<String>?): String? {
             prompts += prompt to options
+            timeouts += null
+            return answer
+        }
+
+        override suspend fun awaitAnswer(prompt: String, options: List<String>?, timeoutMs: Long?): String? {
+            prompts += prompt to options
+            timeouts += timeoutMs
             return answer
         }
     }
@@ -157,6 +165,36 @@ class WorkerToolsTest {
         assertTrue(workers.sent.isEmpty())
     }
 
+    // IMP-160: unnamed-worker prompt is fail-closed too — a refusal or an
+    // unclear answer names no worker and is not the temporary-agent choice.
+    @Test fun unnamedRefusalSendsNothing() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val host = FakeChildHost()
+        val out = runSend(ctx(workers, FakeAsk("不要"), host), "fix it")
+        assertFalse(out.b("ok"))
+        assertEquals("declined", out.s("error"))
+        assertTrue(workers.sent.isEmpty())
+        org.junit.Assert.assertNull(host.spawned)
+    }
+
+    @Test fun unnamedUnclearAnswerSendsNothing() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val host = FakeChildHost()
+        val out = runSend(ctx(workers, FakeAsk("whatever"), host), "fix it")
+        assertFalse(out.b("ok"))
+        assertEquals("no_answer", out.s("error"))
+        assertTrue(workers.sent.isEmpty())
+        org.junit.Assert.assertNull(host.spawned)
+    }
+
+    @Test fun unnamedTemporaryChoiceStillRunsTemporaryAgent() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val host = FakeChildHost()
+        val out = runSend(ctx(workers, FakeAsk(SendWorker.USE_TEMPORARY), host), "fix it")
+        assertEquals("temporary agent", out.s("worker"))
+        assertEquals("fix it", host.spawned!!.goal)
+    }
+
     @Test fun allowedWorkerSkipsTheAsk() {
         val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = true))
         val ask = FakeAsk(null)
@@ -181,11 +219,108 @@ class WorkerToolsTest {
                 put("name", "Shiina app coder")
                 put("description", "Use when coding the Shiina Kotlin app")
             }),
-            ctx(workers, FakeAsk(null)),
+            ctx(workers, FakeAsk(CreateWorker.CREATE_YES)),
         )
         assertTrue(out.b("ok"))
         assertEquals("Shiina app coder", out.s("worker"))
         assertEquals("Use when coding the Shiina Kotlin app", workers.items.single().description)
         Unit
+    }
+
+    // Creation confirmation: explicit create confirms, anything else
+    // (decline, no answer) records nothing.
+    @Test fun createConfirmedWithExplicitYes() = runBlocking {
+        val workers = FakeWorkers()
+        val ask = FakeAsk(CreateWorker.CREATE_YES)
+        val out = CreateWorker.execute(
+            Args(CreateWorker.def, buildJsonObject {
+                put("name", "Coder")
+                put("description", "Use when coding")
+            }),
+            ctx(workers, ask),
+        )
+        assertTrue(out.b("ok"))
+        assertEquals(1, workers.items.size)
+        assertEquals(CreateWorker.CREATE_CHOICES, ask.prompts.single().second)
+        assertEquals(SendWorker.WORKER_CONFIRM_TIMEOUT_MS, ask.timeouts.single())
+        Unit
+    }
+
+    @Test fun createDeclinedRecordsNothing() = runBlocking {
+        val workers = FakeWorkers()
+        val out = CreateWorker.execute(
+            Args(CreateWorker.def, buildJsonObject {
+                put("name", "Coder")
+                put("description", "Use when coding")
+            }),
+            ctx(workers, FakeAsk("Don't create")),
+        )
+        assertFalse(out.b("ok"))
+        assertEquals("declined", out.s("error"))
+        assertTrue(workers.items.isEmpty())
+        Unit
+    }
+
+    @Test fun createUnansweredRecordsNothing() = runBlocking {
+        val workers = FakeWorkers()
+        val out = CreateWorker.execute(
+            Args(CreateWorker.def, buildJsonObject {
+                put("name", "Coder")
+                put("description", "Use when coding")
+            }),
+            ctx(workers, FakeAsk(null)),
+        )
+        assertFalse(out.b("ok"))
+        assertEquals("no_answer", out.s("error"))
+        assertTrue(workers.items.isEmpty())
+        Unit
+    }
+
+    // Timeout plumbing: worker confirmation asks carry the short fuse.
+    @Test fun workerAskUsesShortConfirmTimeout() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val ask = FakeAsk(SendWorker.ALLOW_THIS_TIME)
+        runSend(ctx(workers, ask), "fix it", "coder")
+        assertEquals(listOf(SendWorker.WORKER_CONFIRM_TIMEOUT_MS), ask.timeouts)
+    }
+
+    // Empty registry: the unnamed prompt offers create alongside temporary,
+    // and picking create confirms details then sends to the new worker.
+    @Test fun emptyRegistryOffersCreate() = runBlocking {
+        val workers = FakeWorkers()
+        val ask = FakeAsk(SendWorker.CREATE_WORKER)
+        val out = runSend(ctx(workers, ask), "fix it")
+        // First ask offers create+temporary; second ask (details) gets the
+        // same fake answer, which has no name/description split -> no_answer.
+        assertEquals(listOf(SendWorker.CREATE_WORKER, SendWorker.USE_TEMPORARY), ask.prompts.first().second)
+        assertFalse(out.b("ok"))
+        assertTrue(workers.sent.isEmpty())
+        Unit
+    }
+
+    @Test fun emptyRegistryCreateThenSend() = runBlocking {
+        val workers = FakeWorkers()
+        val ask = object : AskPort {
+            var calls = 0
+            override suspend fun awaitAnswer(prompt: String, options: List<String>?): String? =
+                awaitAnswer(prompt, options, null)
+
+            override suspend fun awaitAnswer(prompt: String, options: List<String>?, timeoutMs: Long?): String? {
+                calls += 1
+                return if (calls == 1) SendWorker.CREATE_WORKER else "Coder — use when coding"
+            }
+        }
+        val out = runSend(ctx(workers, ask), "fix it")
+        assertTrue(out.b("ok"))
+        assertEquals(1, workers.items.size)
+        assertEquals("Coder", workers.items.single().name)
+        assertEquals(listOf(workers.items.single().id to "fix it"), workers.sent)
+        Unit
+    }
+
+    // Spawn concurrency ceiling raised 3 -> 6 (batch children are
+    // phone-isolated; the tighter cap only queued work).
+    @Test fun spawnConcurrencyCeilingIsSix() {
+        assertEquals(6, SpawnAgent.MAX_CONCURRENT)
     }
 }

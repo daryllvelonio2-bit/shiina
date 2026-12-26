@@ -48,8 +48,8 @@ internal object SpawnAgent : AgentTool {
     const val MIN_RESULT_CHARS = 500
     /** How many can be dispatched side by side at once. Split further calls to avoid one round's token budget being spent all at once. */
     const val MAX_BATCH = 20
-    /** IMP-158: at most this many children actually run at once; the rest wait for a permit. */
-    const val MAX_CONCURRENT = 3
+    /** IMP-158: at most this many children actually run at once; the rest wait for a permit. Raised 3->6: batch children are phone-isolated (parallelChild) and model-bound, so the tighter cap only queued work without protecting the shared screen. */
+    const val MAX_CONCURRENT = 6
 
     override val verb = Verb.SpawnAgent
     override val risk = Risk.Write
@@ -79,7 +79,7 @@ internal object SpawnAgent : AgentTool {
             ?: return failure("Give a goal, or dispatch several at once with tasks")
         if (goals.size == 1) return runOne(goals[0], parent, host, format, steps, limit)
         // Multiple: start all at once, wait for all to finish before replying; any one failing does not affect the others, and each result is reported separately
-        // IMP-158: a Semaphore(3) bounds concurrent children — up to MAX_BATCH
+        // IMP-158: a Semaphore(MAX_CONCURRENT) bounds concurrent children — up to MAX_BATCH
         // goals may be queued, but only MAX_CONCURRENT run at once; the rest
         // wait for a permit (released in order as children finish).
         // IMP-105: publish "$done/$total subtasks done" onto the parent's live

@@ -111,8 +111,8 @@ internal class UserExchange(
         activeAsk = null
     }
 
-    /** Wait for the user to answer a follow-up question, at most [inputTimeoutMs]; timeout returns null. The user's answer may be a verification code or similar, and is not recorded. */
-    suspend fun awaitAnswer(prompt: String, options: List<String>?): String? {
+    /** Wait for the user to answer a follow-up question, at most [inputTimeoutMs] (or [timeoutMs] when given); timeout returns null. The user's answer may be a verification code or similar, and is not recorded. */
+    suspend fun awaitAnswer(prompt: String, options: List<String>?, timeoutMs: Long? = null): String? {
         if (provenance.attendance == Attendance.Unattended) return null
         val pending = CompletableDeferred<String?>().also { inputReply = it }
         val ask = ask(Delivery.Ask.Kind.Input, prompt)
@@ -121,7 +121,7 @@ internal class UserExchange(
         emit(RunEvent.State(now(), "waiting_input", detail(prompt)))
         return try {
             if (announce(ask) == DeliveryState.Failed) null
-            else withTimeoutOrNull(inputTimeoutMs) { pending.await() }
+            else withTimeoutOrNull(timeoutMs ?: inputTimeoutMs) { pending.await() }
         } finally {
             inputReply = null
             resolve(ask)

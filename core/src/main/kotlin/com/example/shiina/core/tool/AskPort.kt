@@ -7,4 +7,13 @@ package com.example.shiina.core.tool
  */
 interface AskPort {
     suspend fun awaitAnswer(prompt: String, options: List<String>?): String?
+
+    /**
+     * Like [awaitAnswer] but the wait is capped at [timeoutMs] (when
+     * non-null); expiry returns null (no consent). Default delegates to
+     * [awaitAnswer] ignoring the cap, so existing implementations keep
+     * working; hosts with a real deadline override it.
+     */
+    suspend fun awaitAnswer(prompt: String, options: List<String>?, timeoutMs: Long?): String? =
+        awaitAnswer(prompt, options)
 }

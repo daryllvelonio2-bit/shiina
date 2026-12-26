@@ -169,6 +169,9 @@ class ChatState(
 
         /** P3 gate: no tap within 15 s → park the fact in Auto-saved later. */
         const val MEMORY_SAVE_CHOICE_TIMEOUT_MS = 15_000L
+
+        /** Most recent stored turns seeded into a worker job's model context (stored record itself is never trimmed). */
+        const val MAX_WORKER_SEED_TURNS = 12
     }
 
     val items = mutableStateListOf<ChatItem>()
@@ -4719,7 +4722,8 @@ class ChatState(
     /**
      * Start one worker job now: a direct runner (no TaskService claim —
      * the router already owns the one-live-run rule), seeded with the
-     * worker conversation's WHOLE stored transcript. False when no model
+     * worker conversation's recent stored turns (capped — the full
+     * transcript compounded input cost on every job). False when no model
      * is configured (nothing is persisted; the caller queues/retries).
      */
     private fun startWorkerJob(workerId: String, words: String): Boolean {
@@ -4735,7 +4739,12 @@ class ChatState(
         tasksById[session.taskId] = session
         workerSessions[workerId] = session
         val metered = meteredModel(resolved)
-        val priorTurns = store.turns(workerId)
+        // Cap seeding at the most recent turns: fullHistory renders every
+        // seeded turn whole and unbounded, so an ever-growing worker
+        // transcript re-sent on each job. The stored transcript itself is
+        // untouched (the Workers page still shows it all); only the model
+        // seed is windowed. Older jobs remain in the conversation record.
+        val priorTurns = cappedPriorTurns(store.turns(workerId), MAX_WORKER_SEED_TURNS)
         val r = ChatLoopRunner(
             scope, appContext, sandbox = sandbox, conversationId = workerId,
             onGeneratedAudio = { a -> session.audios = session.audios + a },
@@ -4791,6 +4800,14 @@ class ChatState(
         )
         bumpWorkerRevision()
     }
+
+    /**
+     * Window a worker conversation's stored turns to the most recent
+     * [max] for model seeding (oldest first dropped). The stored record
+     * is never trimmed — this only bounds what each job re-sends.
+     */
+    internal fun cappedPriorTurns(turns: List<Turn>, max: Int): List<Turn> =
+        if (turns.size <= max) turns else turns.takeLast(max.coerceAtLeast(0))
 
     // --- P199 channel task parity: the ChatState side of ChannelTaskRoute ---
     // Channel threads are their own conversations, routed in the background

@@ -293,6 +293,8 @@ class AgentLoop(
     /** Per-call consent for self-tools: reuses the wait-for-user-answer path, waiting within the same tool call instead of splitting into two steps. */
     internal val askPort = object : AskPort {
         override suspend fun awaitAnswer(prompt: String, options: List<String>?) = user.awaitAnswer(prompt, options)
+        override suspend fun awaitAnswer(prompt: String, options: List<String>?, timeoutMs: Long?) =
+            user.awaitAnswer(prompt, options, timeoutMs)
     }
     init { tools.ctx.ask = askPort }
     init { tools.ctx.setSubStatus = { showSubStatus(it) } }
