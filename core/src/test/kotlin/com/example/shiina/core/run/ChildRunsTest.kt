@@ -312,11 +312,10 @@ class ChildRunsTest {
             ActionPass(),
         )
         assertEquals("true", result.content["ok"]?.jsonPrimitive?.content)
-        // initial 0/4, then each finished child except the last (SpawnAgent
-
-[tool argument clipped when replayed: middle omitted]
-
- assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
+        // Initial 0/4, then each finished child except the last
+        // (SpawnAgent publishes only while done < total, then clears).
+        val texts = seen.filterNotNull()
+        assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
         assertEquals("0/4 subtasks done", texts.first())
         assertEquals("3/4 subtasks done", texts.last())
         assertTrue(
