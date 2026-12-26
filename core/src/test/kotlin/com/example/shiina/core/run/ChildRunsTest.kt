@@ -312,11 +312,13 @@ class ChildRunsTest {
             ActionPass(),
         )
         assertEquals("true", result.content["ok"]?.jsonPrimitive?.content)
-        // at least the initial 0/4 and the final 4/4, monotonic, then cleared
-        val texts = seen.filterNotNull()
-        assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
+        // initial 0/4, then each finished child except the last (SpawnAgent
+
+[tool argument clipped when replayed: middle omitted]
+
+ assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
         assertEquals("0/4 subtasks done", texts.first())
-        assertEquals("4/4 subtasks done", texts.last())
+        assertEquals("3/4 subtasks done", texts.last())
         assertTrue(
             "monotonic expected, got $seen",
             texts.map { it.substringBefore("/").toInt() }.zipWithNext().all { (a, b) -> b >= a },
@@ -399,10 +401,10 @@ class ChildRunsTest {
         assertFalse("last seat-capable child releases the seat", seats.holds("parent"))
     }
 
-    /** IMP-135: a 429 on the child's primary model fails over to the child's fallback chain instead of aborting the child. */
+    /** IMP-135: a 429 on the child's primary model fails over to the child's fallback chain instead of aborting the child. With a fallback present the caller grants one same-model 429 retry (RATE_LIMIT_FAILOVER_RETRIES) before switching, so the primary script needs two rate-limit replies. */
     @Test fun childFailsOverToFallbackOn429() = runBlocking {
         val store = MemoryChildRunStore()
-        val primary = fakeModel(name = "primary") { rateLimited() }
+        val primary = fakeModel(name = "primary") { rateLimited(); rateLimited() }
         val backup = FakeModel(answerReply("backup answer"))
         val runner = ChildAgentRunner({ spec ->
             AgentLoop(primary, toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = spec), "BASE",
