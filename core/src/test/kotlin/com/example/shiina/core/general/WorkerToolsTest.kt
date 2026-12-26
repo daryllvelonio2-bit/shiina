@@ -284,17 +284,19 @@ class WorkerToolsTest {
         assertEquals(listOf(SendWorker.WORKER_CONFIRM_TIMEOUT_MS), ask.timeouts)
     }
 
-    // Empty registry: the unnamed prompt offers create alongside temporary,
-    // and picking create confirms details then sends to the new worker.
+    // Empty registry: the unnamed prompt offers create alongside temporary.
+    // Picking create asks for details; a details reply with no separator
+    // still creates (name = the whole reply, default description) and sends.
     @Test fun emptyRegistryOffersCreate() = runBlocking {
         val workers = FakeWorkers()
+        val host = FakeChildHost()
         val ask = FakeAsk(SendWorker.CREATE_WORKER)
-        val out = runSend(ctx(workers, ask), "fix it")
-        // First ask offers create+temporary; second ask (details) gets the
-        // same fake answer, which has no name/description split -> no_answer.
+        val out = runSend(ctx(workers, ask, host), "fix it")
         assertEquals(listOf(SendWorker.CREATE_WORKER, SendWorker.USE_TEMPORARY), ask.prompts.first().second)
-        assertFalse(out.b("ok"))
-        assertTrue(workers.sent.isEmpty())
+        assertTrue(out.b("ok"))
+        assertEquals(1, workers.items.size)
+        assertEquals(listOf(workers.items.single().id to "fix it"), workers.sent)
+        org.junit.Assert.assertNull(host.spawned)
         Unit
     }
 

@@ -1,5 +1,6 @@
 package com.example.shiina.core.run
 
+import com.example.shiina.core.general.SpawnAgent
 import com.example.shiina.core.trigger.Scheduled
 import com.example.shiina.core.agent.AgentLoop
 import com.example.shiina.core.agent.FakeModel
@@ -275,7 +276,7 @@ class ChildRunsTest {
         assertEquals(ChildPhase.Interrupted, store.get("c")?.phase)
     }
 
-    /** IMP-158: SpawnAgent bounds concurrency with Semaphore(3) — never more than 3 children run at once. */
+    /** IMP-158: SpawnAgent bounds concurrency with Semaphore(MAX_CONCURRENT) — never more than MAX_CONCURRENT children run at once. */
     @Test fun spawnAgentCapsConcurrentChildrenAtThree() = runBlocking {
         val running = java.util.concurrent.atomic.AtomicInteger(0)
         val peak = java.util.concurrent.atomic.AtomicInteger(0)
@@ -290,7 +291,37 @@ class ChildRunsTest {
         val goals = (1..10).joinToString(",") { "\"g$it\"" }
         val r = tools.execute(Part.ToolCall("s", "spawn_agent", """{"tasks":[$goals]}"""), ActionPass())
         assertEquals("true", r.content["ok"].toString())
-        assertTrue("peak concurrency ${peak.get()} exceeded 3", peak.get() in 1..3)
+        assertTrue(
+            "peak concurrency ${peak.get()} exceeded ${SpawnAgent.MAX_CONCURRENT}",
+            peak.get() in 1..SpawnAgent.MAX_CONCURRENT,
+        )
+    }
+
+    @Test fun batchPublishesSubStatusProgress() = runBlocking {
+        // IMP-105: each finished child publishes "N/4 subtasks done" through the
+        // tool-context sub-status hook; completion clears it (null).
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val host = ChildRunHost { spec, _ ->
+            ChildResult(RunId("child-" + spec.goal), ChildPhase.Completed, "done " + spec.goal)
+        }
+        val tools = toolDispatcher(FakeScreen(), runSpec = RunSpec(RunId("parent"), "goal", "thread"), childHost = host)
+        val goals = (1..4).joinToString(",") { "\"Check $it\"" }
+        tools.ctx.setSubStatus = { seen += it?.text }
+        val result = tools.execute(
+            Part.ToolCall("s", "spawn_agent", """{"tasks":[$goals]}"""),
+            ActionPass(),
+        )
+        assertEquals("true", result.content["ok"].jsonPrimitive.content)
+        // at least the initial 0/4 and the final 4/4, monotonic, then cleared
+        val texts = seen.filterNotNull()
+        assertTrue("expected progress publishes, got $seen", texts.isNotEmpty())
+        assertEquals("0/4 subtasks done", texts.first())
+        assertEquals("4/4 subtasks done", texts.last())
+        assertTrue(
+            "monotonic expected, got $seen",
+            texts.map { it.substringBefore("/").toInt() }.zipWithNext().all { (a, b) -> b >= a },
+        )
+        assertEquals(null, seen.last()) // cleared in finally
     }
 
     @Test fun batchReportsEachChildStatusAndStartupErrorInTaskOrder() = runBlocking {
@@ -315,5 +346,73 @@ class ChildRunsTest {
         assertEquals("child-b", entries[1].getValue("childRunId").jsonPrimitive.content)
         assertTrue(entries[2].getValue("error").jsonPrimitive.content.contains("child run store unavailable"))
         assertTrue(result.content.getValue("result").jsonPrimitive.content.contains("web page not loaded"))
+    }
+
+    /** IMP-135: a child that took the parent's phone seat (gate under the parent owner) releases it on exit — after its own record — so the seat does not leak. */
+    @Test fun childReleasesParentPhoneSeatOnExit() = runBlocking {
+        val seats = PhoneSeats { 2 }
+        seats.take("parent") {}
+        val store = MemoryChildRunStore()
+        val runner = ChildAgentRunner({ spec ->
+            AgentLoop(FakeModel(answerReply("done")),
+                toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = spec), "BASE", confirmations = null)
+        }, store, phoneSeats = seats)
+        val parent = RunSpec(RunId("parent"), "goal", "thread")
+        val child = RunSpec(RunId("c"), "research", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id)
+        assertEquals(ChildPhase.Completed, runner.spawn(child, null).phase)
+        assertFalse("parent seat must be released when its child exits", seats.holds("parent"))
+    }
+
+    /** IMP-135: a parallel sibling finishing must not release the seat a live sibling still holds; the last seat-capable child releases it. */
+    @Test fun parallelSiblingDoesNotReleaseSeatEarly() = runBlocking {
+        val seats = PhoneSeats { 2 }
+        seats.take("parent") {}
+        val release = CompletableDeferred<Unit>()
+        val store = MemoryChildRunStore()
+        val hanging = object : com.example.shiina.core.model.ChatModel {
+            override val capabilities = com.example.shiina.core.model.Capabilities(true, 1000, false)
+            override suspend fun complete(
+                system: String, messages: List<com.example.shiina.core.model.Message>,
+                tools: List<com.example.shiina.core.model.ToolSpec>,
+            ): ModelReply {
+                release.await()
+                return answerReply("later")
+            }
+        }
+        val runner = ChildAgentRunner({ spec ->
+            val model = if (spec.parallelChild) FakeModel(answerReply("quick")) else hanging
+            AgentLoop(model, toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = spec), "BASE", confirmations = null)
+        }, store, phoneSeats = seats)
+        val parent = RunSpec(RunId("parent"), "goal", "thread")
+        val slow = RunSpec(RunId("slow"), "research", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id)
+        val fast = RunSpec(RunId("fast"), "quick", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id, parallelChild = true)
+        val spawned = async { runner.spawn(slow, null) }
+        // Let the slow child start, then run the parallel one to completion.
+        kotlinx.coroutines.delay(50)
+        assertEquals(ChildPhase.Completed, runner.spawn(fast, null).phase)
+        assertTrue("parallel sibling must not release the live seat", seats.holds("parent"))
+        release.complete(Unit)
+        assertEquals(ChildPhase.Completed, spawned.await().phase)
+        assertFalse("last seat-capable child releases the seat", seats.holds("parent"))
+    }
+
+    /** IMP-135: a 429 on the child's primary model fails over to the child's fallback chain instead of aborting the child. */
+    @Test fun childFailsOverToFallbackOn429() = runBlocking {
+        val store = MemoryChildRunStore()
+        val primary = fakeModel(name = "primary") { rateLimited() }
+        val backup = FakeModel(answerReply("backup answer"))
+        val runner = ChildAgentRunner({ spec ->
+            AgentLoop(primary, toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = spec), "BASE",
+                confirmations = null, modelFallbacks = listOf(backup))
+        }, store)
+        val parent = RunSpec(RunId("p"), "goal", "thread")
+        val child = RunSpec(RunId("c"), "research", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id)
+        val result = runner.spawn(child, null)
+        assertEquals(ChildPhase.Completed, result.phase)
+        assertEquals("backup answer", result.text)
     }
 }
