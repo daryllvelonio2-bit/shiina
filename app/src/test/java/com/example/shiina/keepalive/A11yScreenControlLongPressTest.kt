@@ -31,7 +31,9 @@ class A11yScreenControlLongPressTest {
         var swipes = 0
         var lastHoldMs = -1L
 
-        override fun screenSize(): Pair<Int, Int> = 1000 to 2000
+        // screenSize() is final in AnyAppScreenPort (IMP-026); the long-press
+        // dispatch decision does not depend on it, and the no-service port
+        // fails closed before any coordinate math matters.
 
         override suspend fun tapXY(x: Int, y: Int): ActionResult { taps++; return super.tapXY(x, y) }
         override suspend fun longPressXY(x: Int, y: Int, holdMs: Long): ActionResult {

@@ -44,11 +44,12 @@ class AndroidMemoryBindTest {
                 assertArrayEquals(byteArrayOf(1, 2), rs.getBlob(3))
                 assertEquals("hi", rs.getString(4))
             }
-            // The query path uses the same binder through rawQueryWithFactory.
+            // The query path uses the same binder through rawQueryWithFactory
+            // (mirrors AndroidMemoryDb.queryAll: bind the SQLiteQuery program).
             db.rawQueryWithFactory({ _, driver, table, query ->
-                bindParams(driver, listOf(null))
+                bindParams(query, listOf(null))
                 android.database.sqlite.SQLiteCursor(driver, table, query)
-            }, "SELECT COUNT(*) AS c FROM t WHERE n IS ? ", null, null).use { rs ->
+            }, "SELECT COUNT(*) AS c FROM t WHERE n IS ? ", null, "", null).use { rs ->
                 assertTrue(rs.moveToFirst())
                 assertEquals(1L, rs.getLong(0))
             }
