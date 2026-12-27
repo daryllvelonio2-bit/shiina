@@ -444,6 +444,8 @@ internal class ModelCaller(
                     trace.modelCall(step, using, tools::verb, change, sent.messages) { send() }
                 }
                 return reply.also { r ->
+                    // IMP-105: the retry countdown ends with this reply — clear it so the UI falls back to the outer label.
+                    subStatus?.invoke(null)
                     ModelRetry.succeeded(using)
                     lastOverhead[using] = overhead
                     r.usage?.let { compressor.calibrate(sent.estimate + overhead, it.inputTokens) }

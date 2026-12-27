@@ -429,8 +429,11 @@ class MemoryStoreDbTest {
                     "content='records', content_rowid='rowid')",
             )
             listOf(CREATE_TRIGGER_AI, CREATE_TRIGGER_AD, CREATE_TRIGGER_AU).forEach { sql ->
-                // No ';' outside the trigger body: one statement per call.
-                assertEquals(1, sql.count { it == ';' })
+                // No ';' outside the trigger body: one statement per call. Inside
+                // BEGIN...END several statements are fine (AU deletes then inserts);
+                // a separator outside would make update() run only the first part.
+                val outside = sql.substringBefore("BEGIN") + sql.substringAfterLast("END")
+                assertEquals(0, outside.count { it == ';' })
                 db.update(sql)
             }
             val names = db.queryAll(

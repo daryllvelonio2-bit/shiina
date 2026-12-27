@@ -17,7 +17,8 @@ class SubStatusTest {
         assertEquals("59s", SubStatusText.fmtWait(59_000))
         assertEquals("1m 0s", SubStatusText.fmtWait(60_000))
         assertEquals("1m 5s", SubStatusText.fmtWait(65_000))
-        assertEquals("0s", SubStatusText.fmtWait(0))
+        // 0 wait settles to "now" (SubStatusText doc): never a fake "0s" countdown.
+        assertEquals("now", SubStatusText.fmtWait(0))
         assertEquals("1s", SubStatusText.fmtWait(1))
     }
 
@@ -30,9 +31,9 @@ class SubStatusTest {
     }
 
     @Test fun switchingModelNamesBothSides() {
-        assertEquals("Switching model to backup", SubStatus.SwitchingModel("main", "backup").text)
-        assertEquals("Switching model", SubStatus.SwitchingModel("main", null).text)
-        assertEquals("Switching model", SubStatus.SwitchingModel(null, null).text)
+        assertEquals("Switching to backup…", SubStatus.SwitchingModel("main", "backup").text)
+        assertEquals("Switching model…", SubStatus.SwitchingModel("main", null).text)
+        assertEquals("Switching model…", SubStatus.SwitchingModel(null, null).text)
     }
 
     @Test fun rawIsTrimmedOrEmpty() {
