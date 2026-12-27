@@ -54,10 +54,19 @@ sealed interface SubStatus {
         override val text: String get() = SubStatusText.retrying(attempt, maxAttempts, waitText ?: SubStatusText.fmtWait(waitMs))
     }
 
-    /** Failover: the current model gave up and the next in the chain/group is being asked ("toModel" may be null when unknown). */
-    data class SwitchingModel(val fromModel: String, val toModel: String?) : SubStatus {
+    /** Failover: the current model gave up and the next in the chain/group is being asked ("toModel" / "fromModel" may be null when unknown). */
+    data class SwitchingModel(val fromModel: String?, val toModel: String?) : SubStatus {
         override val text: String
             get() = if (toModel.isNullOrBlank()) "Switching model…" else "Switching to $toModel…"
+    }
+
+    /**
+     * Free-form status text emitted by producers that have no shape of
+     * their own (trimmed on the way in; blank trims to empty, never a fake
+     * label).
+     */
+    data class Raw(val rawText: String) : SubStatus {
+        override val text: String get() = rawText.trim()
     }
 }
 

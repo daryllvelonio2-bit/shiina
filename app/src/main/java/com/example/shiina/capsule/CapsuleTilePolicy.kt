@@ -28,11 +28,8 @@ object CapsuleTilePolicy {
         /** Service actually running: stop it, then clear the persisted wish. */
         STOP,
 
-        /** Wish on but service not running (dead/cold): (re)start it, in the foreground. */
+        /** Service not running (whether the wish is on-dead or off): start it, in the foreground. */
         START,
-
-        /** Wish off and service not running: start it, in the foreground. */
-        TURN_ON,
     }
 
     /**
@@ -72,7 +69,7 @@ object CapsuleTilePolicy {
      */
     fun wishAfter(previousWish: Boolean, action: TapAction, accepted: Boolean): Boolean = when {
         !accepted -> previousWish
-        action == TapAction.START || action == TapAction.TURN_ON -> true
+        action == TapAction.START -> true
         action == TapAction.STOP -> false
         else -> previousWish
     }

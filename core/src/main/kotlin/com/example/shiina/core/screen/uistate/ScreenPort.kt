@@ -168,7 +168,28 @@ data class SystemCommandResult(val exitCode: Int, val output: String)
 /** Verification result of reading an input box back after typing; UNKNOWN when it cannot be read back (password box, unreadable node). */
 enum class Verification(val wire: String) { MATCH("match"), MISMATCH("mismatch"), UNKNOWN("unknown") }
 
+/**
+ * The result of a screen action. Tests and ports read the pure helpers
+ * ([refIsFresh], [resolveRefBounds], [wheelPassedTarget]) on the companion,
+ * so they work without an instance.
+ */
 sealed interface ActionResult {
+    companion object {
+        /** A card/device label is stale unless it was issued during the current snapshot; blank ids never match. */
+        fun refIsFresh(currentSnapshotId: String, snapshotId: String?): Boolean =
+            !snapshotId.isNullOrBlank() && snapshotId == currentSnapshotId
+
+        /** Bounds for [ref] only when [snapshotId] is the current snapshot's; a stale or blank id refuses to act on a reused ref. */
+        fun resolveRefBounds(elements: List<UiElement>, currentSnapshotId: String, ref: String, snapshotId: String?): List<Int>? {
+            if (!refIsFresh(currentSnapshotId, snapshotId)) return null
+            return elements.firstOrNull { it.ref == ref }?.bounds
+        }
+
+        /** True when [value] has passed [target] in the stepping direction ([down] steps increasing). */
+        fun wheelPassedTarget(value: Double, target: Double, down: Boolean): Boolean =
+            if (down) value > target else value < target
+    }
+}
     /**
      * The action was issued. The remaining fields are facts the port verified afterwards; null/false means not verified or not applicable:
      * [changed] whether the UI changed across the action; [appSwitched] the current package when the foreground is no longer the target app;
@@ -204,20 +225,6 @@ sealed interface ActionResult {
 
     /** When a ref has expired, reason is "ref_expired". [hint] is the port's supplementary note (for example what is covering the target), appended verbatim after the error explanation. */
     data class Failed(val reason: String, val hint: String? = null) : ActionResult
-
-    /** A card/device label is stale unless it was issued during the current snapshot; blank ids never match. */
-    fun refIsFresh(currentSnapshotId: String, snapshotId: String?): Boolean =
-        !snapshotId.isNullOrBlank() && snapshotId == currentSnapshotId
-
-    /** Bounds for [ref] only when [snapshotId] is the current snapshot's; a stale or blank id refuses to act on a reused ref. */
-    fun resolveRefBounds(elements: List<UiElement>, currentSnapshotId: String, ref: String, snapshotId: String?): List<Int>? {
-        if (!refIsFresh(currentSnapshotId, snapshotId)) return null
-        return elements.firstOrNull { it.ref == ref }?.bounds
-    }
-
-    /** True when [value] has passed [target] in the stepping direction ([down] steps increasing). */
-    fun wheelPassedTarget(value: Double, target: Double, down: Boolean): Boolean =
-        if (down) value > target else value < target
 }
 
 /** When opening an app, this app is currently in use by another task (the same app can be on only one screen at a time). */

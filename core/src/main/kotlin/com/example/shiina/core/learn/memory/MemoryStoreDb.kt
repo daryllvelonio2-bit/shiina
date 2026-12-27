@@ -1017,19 +1017,19 @@ private const val CREATE_FTS = """
 // so the former ';'-joined CREATE_TRIGGERS only ever created records_ai
 // on-device: UPDATE/DELETE then left stale FTS hits (the 'rebuild' on
 // open only healed them at restart). JDBC tolerated the joined form.
-private const val CREATE_TRIGGER_AI = """
+internal const val CREATE_TRIGGER_AI = """
     CREATE TRIGGER IF NOT EXISTS records_ai AFTER INSERT ON records BEGIN
         INSERT INTO records_fts(rowid, object, body, subject, predicate, tags)
         VALUES (new.rowid, new.object, new.body, new.subject, new.predicate, new.tags);
     END"""
 
-private const val CREATE_TRIGGER_AD = """
+internal const val CREATE_TRIGGER_AD = """
     CREATE TRIGGER IF NOT EXISTS records_ad AFTER DELETE ON records BEGIN
         INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
         VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);
     END"""
 
-private const val CREATE_TRIGGER_AU = """
+internal const val CREATE_TRIGGER_AU = """
     CREATE TRIGGER IF NOT EXISTS records_au AFTER UPDATE ON records BEGIN
         INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
         VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);
