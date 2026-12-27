@@ -96,7 +96,7 @@ object DiagnosticsBundle {
         ZipOutputStream(out).use { zip ->
             // IMP-195: emit in ENTRY_NAMES order so the zip layout is stable
             // regardless of the caller's map construction order.
-            val ordered = ENTRY_NAMES.mapNotNull { name ->
+            val ordered: List<Pair<String, String>> = ENTRY_NAMES.mapNotNull { name ->
                 val body = entries[name]
                 if (body != null) name to body else null
             } +
