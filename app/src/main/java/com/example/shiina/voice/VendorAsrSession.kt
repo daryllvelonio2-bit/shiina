@@ -95,6 +95,11 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
     private var scope: CoroutineScope? = null
     private var record: AudioRecord? = null
     private var job: Job? = null
+    // IMP-147: bumped on every start(); a read loop only closes `audio`
+    // in its finally while its generation is still current. Without this,
+    // a rapid stop()->start() let the old loop's finally close the shared
+    // channel under the new recording (dead chunks, stranded PCM).
+    private var generation = 0L
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO is checked by the caller before start()
     override fun start(): Boolean {
@@ -129,19 +134,22 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
             }
             _level.value = 0f
             record = rec
+            val gen = ++generation
             val runScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             scope = runScope
-            job = runScope.launch { readLoop(rec, runScope) }
+            job = runScope.launch { readLoop(rec, runScope, gen) }
             return true
         }
     }
 
-    private fun readLoop(rec: AudioRecord, scope: CoroutineScope) {
+    private fun readLoop(rec: AudioRecord, scope: CoroutineScope, gen: Long) {
         // IMP-147: sole release owner. `stop()`/`cancel()` only detach +
         // `AudioRecord.stop()` to unblock the read below; the release +
         // channel close happen solely here in `finally`, never under an
         // in-flight native read. (The detached check used to `return`
         // from inside `synchronized`, skipping both — now it breaks.)
+        // The close is generation-guarded: a stop()->start() restart must
+        // not let this (old) loop close the channel the new loop sends on.
         try {
             val buf = ShortArray(CHUNK_SAMPLES)
             while (scope.isActive) {
@@ -167,7 +175,7 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
                 _level.value = 0f
             }
             release(rec)
-            audio.close()
+            synchronized(lock) { if (generation == gen) audio.close() }
         }
     }
 
@@ -586,45 +594,135 @@ internal object VendorAsrRouting {
 }
 
 /**
+ * IMP-177: pure hands-free turn gate for the vendor path — the decision
+ * half of [HandsFreeVendorSession], with no Android, no mic, and no
+ * socket, so the start/end/barge-in policy is JVM-testable.
+ *
+ * One gateway owns one turn at a time. [onSpeechStart] may fire
+ * [onBargeIn] (the host stops TTS) and then opens the turn; [onSpeechEnd]
+ * closes it and returns true when the host should release the vendor
+ * session so the server final settles the turn. A SpeechEnd with no
+ * open turn is ignored (never a spurious release), and a SpeechStart
+ * while a turn is already open just re-fires barge-in — it never opens
+ * a second turn. [reset] (turn settled / session cancelled) rearms the
+ * gate for the next utterance.
+ */
+class HandsFreeGateway(
+    private val handsFreeEnabled: () -> Boolean,
+    private val bargeInEnabled: () -> Boolean,
+    private val isSpeakingOrStreaming: () -> Boolean,
+    private val onBargeIn: () -> Unit,
+) {
+    @Volatile var turnOpen: Boolean = false
+        private set
+
+    /**
+     * Speech started. Returns true when a turn was opened by this call
+     * (the host should (re)start the vendor session); false when a turn
+     * was already open or hands-free is off. Barge-in fires on every
+     * SpeechStart while playback is live, even mid-turn, so the host
+     * hears the interruption immediately.
+     */
+    fun onSpeechStart(): Boolean {
+        if (!handsFreeEnabled()) return false
+        if (bargeInEnabled() && isSpeakingOrStreaming()) onBargeIn()
+        if (turnOpen) return false
+        turnOpen = true
+        return true
+    }
+
+    /**
+     * Speech ended. Returns true when an open turn closed by this call
+     * (the host should release the vendor session for its final);
+     * false when no turn was open.
+     */
+    fun onSpeechEnd(): Boolean {
+        if (!turnOpen) return false
+        turnOpen = false
+        return true
+    }
+
+    /** Rearm after the turn settled (or the session was cancelled). */
+    fun reset() { turnOpen = false }
+}
+
+/**
  * IMP-177: VAD-gated vendor session wrapper. The underlying
- * [VendorAsrSession] still owns capture/upload/final; this wrapper maps
- * [StreamingVadCapture] events onto it: SpeechStart (re)starts upload
- * when idle, SpeechEnd releases so the server final settles the turn.
- * Hold-to-talk hosts keep calling the plain [vendorSttSession] and its
- * start/release directly — this seam is additive only.
+ * [VendorAsrSession] is one-shot (start -> release -> final), so this
+ * wrapper drives it turn by turn from [StreamingVadCapture]-style
+ * [VadEvent]s through the pure [HandsFreeGateway] gate:
+ * SpeechStart opens a turn (starting a fresh session — the voice pack
+ * keeps its cache warm, so a per-utterance vendor session is cheap to
+ * open) and barges in over live TTS; SpeechEnd releases so the server
+ * final settles the turn; the final/error callbacks reset the gate so
+ * the next utterance opens a new turn. [sessionFactory] is invoked per
+ * turn; a cancelled gateway never starts a session.
+ *
+ * Two mic owners: this wrapper owns its own [StreamingVadCapture] and
+ * the vendor recorders it creates here — hosts must not run a separate
+ * routed session alongside it. Hold-to-talk hosts keep calling the
+ * plain [vendorSttSession] and its start/release directly — this seam
+ * is additive only. Kept vendor-only on purpose: the system recognizer
+ * path already endpoints and barges-in via `VoiceInputController`
+ * (`onSpeechStart`), and the pack path endpoints via the same capture.
  */
 class HandsFreeVendorSession(
-    private val session: VendorAsrSession,
+    private val sessionFactory: () -> VendorAsrSession,
     private val vad: StreamingVadCapture,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    handsFreeEnabled: () -> Boolean = { true },
+    bargeInEnabled: () -> Boolean = { true },
+    isSpeakingOrStreaming: () -> Boolean = { false },
+    onBargeIn: () -> Unit = {},
 ) {
+    private val gateway = HandsFreeGateway(handsFreeEnabled, bargeInEnabled, isSpeakingOrStreaming, onBargeIn)
     @Volatile private var running = false
+    @Volatile private var session: VendorAsrSession? = null
 
-    /** Begin hands-free turns. Idempotent. */
+    /** Begin hands-free turns. Idempotent; the VAD capture itself is the host's to start/stop. */
     fun startHandsFree() {
         if (running) return
         running = true
-        session.start()
     }
 
     /** Feed one VAD event (from [StreamingVadCapture]'s callback). */
     fun onVadEvent(event: VadEvent) {
         if (!running) return
         when (event) {
-            is VadEvent.SpeechStart -> Unit // upload already live; barge-in is the host's call (stop TTS)
-            is VadEvent.SpeechEnd -> session.release()
+            is VadEvent.SpeechStart -> if (gateway.onSpeechStart()) {
+                session?.cancel()
+                session = sessionFactory().also { it.start() }
+            }
+            is VadEvent.SpeechEnd -> if (gateway.onSpeechEnd()) session?.release()
             is VadEvent.Level -> Unit
         }
     }
 
+    /**
+     * The settled turn landed (final, error, or host-side cancel):
+     * rearm the gate so the next SpeechStart opens a fresh turn.
+     * Hosts call this from the vendor callbacks they themselves wired.
+     */
+    fun onTurnSettled() {
+        gateway.reset()
+        session = null
+    }
+
+    /** True while a hands-free turn is open (between SpeechStart and its SpeechEnd). */
+    val turnOpen: Boolean get() = gateway.turnOpen
+
     fun stopHandsFree() {
         running = false
-        session.cancel()
+        gateway.reset()
+        session?.cancel()
+        session = null
     }
 
     fun cancel() {
         running = false
-        session.cancel()
+        gateway.reset()
+        session?.cancel()
+        session = null
         vad.stop()
     }
 }

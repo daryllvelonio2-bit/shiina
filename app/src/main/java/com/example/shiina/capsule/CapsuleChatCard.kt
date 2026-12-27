@@ -27,12 +27,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,9 @@ import com.example.shiina.ui.theme.userBubble
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.voice.CapsuleVoiceCallbacks
+import com.example.shiina.voice.ReadAloudHolder
+import com.example.shiina.voice.VoicePrefs
+import com.example.shiina.voice.shouldBargeIn
 
 /**
  * P174 expandable capsule chat card + P175 NeedsYou handoff block.
@@ -115,6 +122,102 @@ fun CapsuleChatCard(
     val holdEnabled = remember(context) { CapsuleShortcutsPrefs.isHoldToTalkEnabled(context) }
     var draft by remember { mutableStateOf("") }
     var answerDraft by remember { mutableStateOf("") }
+
+    // IMP-177 hands-free (Capsule): the same persisted switch Chat/Voice
+    // Call use (VoicePrefs.getHandsFree). On = the capsule's routed
+    // session or VAD capture listens continuously and settled text fills
+    // the draft for editing (never auto-sends); speech over a playing
+    // reply barges in when the barge-in pref is on. Off (or no voice
+    // callbacks) leaves hold-to-talk exactly as before.
+    var handsFree by remember(context) { mutableStateOf(VoicePrefs.getHandsFree(context)) }
+    var handsFreeStatus by remember { mutableStateOf<String?>(null) }
+    val handsFreeCaptureState by voice?.handsFreeCapture?.state?.collectAsState()
+        ?: remember { mutableStateOf(com.example.shiina.voice.StreamingVadCapture.State()) }
+    var handsFreeLastSeq by remember { mutableStateOf(-1) }
+    var handsFreeLastFinal by remember { mutableStateOf("") }
+    val voiceState by voice?.state?.collectAsState()
+        ?: remember { mutableStateOf(com.example.shiina.setup.VoiceUiState()) }
+    val readAloud = remember(context) { ReadAloudHolder.controller(context) }
+    val speaking by readAloud.speaking.collectAsState()
+
+    fun appendHandsFreeDraft(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        draft = if (draft.isBlank()) clean else draft.trimEnd() + " " + clean
+        handsFreeStatus = "Heard: $clean"
+    }
+
+    // Barge-in from the system recognizer's own speech-start (the
+    // non-pack hands-free path has no VAD capture to watch). The gate
+    // reads live playback straight off the controller — never the
+    // `speaking` snapshot captured when this effect was last keyed —
+    // so a reply that started after composition still barges in.
+    DisposableEffect(voice, handsFree) {
+        voice?.controller?.onSpeechStart = {
+            if (shouldBargeIn(
+                    handsFree,
+                    VoicePrefs.getBargeIn(context),
+                    readAloud.speaking.value,
+                    readAloud.isStreaming(),
+                )
+            ) {
+                readAloud.stop()
+                handsFreeStatus = "Interrupted — listening to you."
+            }
+        }
+        onDispose { voice?.controller?.onSpeechStart = null }
+    }
+    // Barge-in from the VAD capture (pack path): speech while TTS plays.
+    LaunchedEffect(handsFree, handsFreeCaptureState.inSpeech, speaking) {
+        if (!handsFree) return@LaunchedEffect
+        if (shouldBargeIn(true, VoicePrefs.getBargeIn(context), speaking, readAloud.isStreaming()) &&
+            handsFreeCaptureState.inSpeech
+        ) {
+            readAloud.stop()
+            handsFreeStatus = "Interrupted — listening to you."
+        }
+    }
+    // Pack path: each endpointed utterance transcribes into the draft.
+    LaunchedEffect(handsFree, handsFreeCaptureState.utteranceSeq) {
+        if (!handsFree) return@LaunchedEffect
+        if (handsFreeCaptureState.utteranceSeq < 0 ||
+            handsFreeCaptureState.utteranceSeq == handsFreeLastSeq
+        ) return@LaunchedEffect
+        handsFreeLastSeq = handsFreeCaptureState.utteranceSeq
+        val pcm = voice?.handsFreeCapture?.utterancePcm ?: return@LaunchedEffect
+        if (pcm.isEmpty()) return@LaunchedEffect
+        val text = withContext(Dispatchers.IO) {
+            runCatching { voice?.transcribeUtterance?.invoke(pcm) }.getOrNull()
+        }?.trim()
+        if (!text.isNullOrBlank()) appendHandsFreeDraft(text)
+    }
+    // System/Vendor path: settled finals land once, then relaunch.
+    LaunchedEffect(handsFree, voiceState.listening, voiceState.finalText) {
+        if (!handsFree || voice == null) return@LaunchedEffect
+        if (voiceState.listening) return@LaunchedEffect
+        val text = voiceState.finalText.trim()
+        if (text.isNotBlank() && text != handsFreeLastFinal) {
+            handsFreeLastFinal = text
+            appendHandsFreeDraft(text)
+        }
+        if (!voice.isDisabled()) voice.startHandsFree()
+    }
+    // Card lifecycle: hands-free owns the mic only while the card is up.
+    DisposableEffect(voice, handsFree) {
+        if (handsFree && voice != null) {
+            if (voice.isDisabled()) {
+                handsFreeStatus = "Voice input is off — pick a speech engine in Speech input to dictate."
+            } else {
+                voice.startHandsFree()
+                handsFreeStatus = if (voice.handsFreeSileroModel != null) {
+                    "Hands-free on (Silero) — speak; pause to end a turn."
+                } else {
+                    "Hands-free on — speak; pause to end a turn."
+                }
+            }
+        }
+        onDispose { if (handsFree) voice?.stopHandsFree() }
+    }
 
     // P180 pinch: composed only when the host owns a real window resize
     // (CapsuleService). Single-finger gestures are untouched by the
@@ -216,10 +319,45 @@ fun CapsuleChatCard(
                     }
                 },
             )
-            if (voice != null && holdEnabled) {
+        if (voice != null && holdEnabled && !handsFree) {
                 CapsuleHoldToTalk(voice = voice, onTranscript = { heard ->
                     if (heard.isNotBlank()) draft = heard
                 })
+                Spacer(Modifier.width(4.dp))
+            }
+            if (voice != null && holdEnabled) {
+                // IMP-177: hands-free toggle (persists via VoicePrefs, the
+                // shared Chat/Voice Call switch). Tap starts listening;
+                // the status row below offers Stop.
+                Box(
+                    Modifier.clip(RoundedCornerShape(10.dp))
+                        .background(if (handsFree) c.accentSoft else c.fill)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Switch) {
+                            val next = !handsFree
+                            handsFree = next
+                            VoicePrefs.setHandsFree(context, next)
+                            if (next) {
+                                if (voice.isDisabled()) {
+                                    handsFreeStatus = "Voice input is off — pick a speech engine in Speech input to dictate."
+                                } else {
+                                    voice.startHandsFree()
+                                    handsFreeStatus = "Hands-free on — speak; pause to end a turn."
+                                }
+                            } else {
+                                voice.stopHandsFree()
+                                handsFreeStatus = null
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (handsFree) "Hands-free on" else "Hands-free",
+                        style = ShiinaType.Caption,
+                        color = if (handsFree) c.accent else c.ink,
+                        maxLines = 1,
+                    )
+                }
                 Spacer(Modifier.width(4.dp))
             }
             Box(
@@ -241,6 +379,28 @@ fun CapsuleChatCard(
                     ShiinaIcons.UpArrow, contentDescription = "Send",
                     tint = if (draft.isBlank() && pendingImage == null) c.ink3 else c.surface,
                     modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (voice != null && handsFree) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    handsFreeStatus ?: "Hands-free on — speak; pause to end a turn.",
+                    style = ShiinaType.Hint, color = c.ink2, maxLines = 2,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Stop", style = ShiinaType.Caption, color = c.bad,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            handsFree = false
+                            VoicePrefs.setHandsFree(context, false)
+                            voice.stopHandsFree()
+                            handsFreeStatus = null
+                            CapsuleStateHolder.publishNote("Hands-free dictation stopped.")
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
         }

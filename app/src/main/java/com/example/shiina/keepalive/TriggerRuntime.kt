@@ -221,17 +221,15 @@ object TriggerRuntime {
         var dispatched = 0
         synchronized(lock) {
             // IMP-183: advance SKIP_MISSED plans past missed slots first so
-            // core claimDue cannot claim them late.
+            // core claimDue cannot claim them late. Repeating plans move to
+            // their next future slot; a one-shot disables (no future slot —
+            // skipMissedAdvance), so it never wakes up and runs late.
             val store = newStore(app)
             var changed = false
             store.all().forEach { def ->
-                if (!def.enabled) return@forEach
-                val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(def.catchUpPolicyId)
-                if (policy != com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED) return@forEach
-                if (com.example.shiina.core.trigger.overdueSlotCount(def, nowMs) <= 0L) return@forEach
-                val next = com.example.shiina.core.trigger.upcoming(def, nowMs, 1).firstOrNull()
-                if (next != null && next > def.nextAtMs) {
-                    store.upsert(def.copy(nextAtMs = next))
+                val advanced = com.example.shiina.core.trigger.skipMissedAdvance(def, nowMs)
+                if (advanced != null) {
+                    store.upsert(advanced)
                     changed = true
                 }
             }

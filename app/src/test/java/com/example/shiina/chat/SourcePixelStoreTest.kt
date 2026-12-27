@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -13,6 +14,10 @@ import org.junit.Test
  * id (run-scoped, so the same id in two runs never collides), copy
  * isolation, oldest-first eviction at the entry cap, empty-frame
  * rejection, and the version tick composed callers re-read on.
+ *
+ * IMP-136 additions: disk-layer LRU-on-read (a viewed frame is evicted
+ * last), clear() dropping queued async persists (no resurrection), and
+ * the run-scoped default resolver used by SourceScreen/SourceList.
  */
 class SourcePixelStoreTest {
 
@@ -121,5 +126,76 @@ class SourcePixelStoreTest {
         SourcePixelStore.clear()
         assertEquals(v0 + 2, SourcePixelStore.version.value)
         assertEquals(0, SourcePixelStore.size())
+    }
+
+    // --- IMP-136 -------------------------------------------------------
+
+    @Test
+    fun diskReadTouchesLruSoViewedFrameSurvivesEviction() {
+        // Disk cap is 500 files: seed 500 small unscoped frames directly
+        // (plus bindDisk's seed scan), "view" the oldest via get() (a disk
+        // hit after the memory cap evicted it), then persist one more —
+        // the viewed frame must survive and the next-oldest must go.
+        val dir = java.nio.file.Files.createTempDirectory("source-pixels-lru").toFile()
+        for (id in 0 until 500) java.io.File(dir, "$id.png").writeBytes(byteArrayOf(1))
+        SourcePixelStore.bindDisk(dir)
+        // Memory-only put below also queues a persist; the read touches
+        // 0.png on disk (memory miss -> disk hit) regardless.
+        assertArrayEquals(byteArrayOf(1), SourcePixelStore.get(0))
+        SourcePixelStore.put(999, byteArrayOf(9))
+        // Poll for the async persist + eviction to land.
+        val deadline = System.currentTimeMillis() + 10_000
+        var settled = false
+        while (!settled && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25)
+            settled = java.io.File(dir, "999.png").isFile &&
+                dir.listFiles()?.count { it.name.endsWith(".png") || it.name.endsWith(".jpg") } == 500
+        }
+        assertTrue("persist+eviction did not settle", settled)
+        assertTrue("viewed frame 0.png must survive eviction", java.io.File(dir, "0.png").isFile)
+        assertFalse("next-oldest frame 1.png must be evicted first", java.io.File(dir, "1.png").isFile)
+        assertTrue(java.io.File(dir, "999.png").isFile)
+    }
+
+    @Test
+    fun clearDropsQueuedDiskPersistsSoFramesDoNotResurrect() {
+        val dir = java.nio.file.Files.createTempDirectory("source-pixels-clear").toFile()
+        SourcePixelStore.bindDisk(dir)
+        SourcePixelStore.put("run-a", 1, byteArrayOf(1))
+        SourcePixelStore.put(2, byteArrayOf(2))
+        // Clear immediately: queued persists carry the pre-clear generation
+        // and must drop; the queued wipe removes anything already landed.
+        SourcePixelStore.clear()
+        // A post-clear put persists (new generation) and lands after the wipe.
+        SourcePixelStore.put("run-b", 3, byteArrayOf(3))
+        val allowed = setOf("run-a_1.png", "2.png")
+        val deadline = System.currentTimeMillis() + 10_000
+        var settled = false
+        while (!settled && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25)
+            val present = dir.listFiles()?.map { it.name }?.toSet().orEmpty()
+            settled = java.io.File(dir, "run-b_3.png").isFile && present.none { it in allowed }
+        }
+        assertTrue("post-clear persist did not land", java.io.File(dir, "run-b_3.png").isFile)
+        assertTrue("pre-clear frames resurrected after clear()", settled)
+        assertFalse(SourcePixelStore.has("run-a", 1))
+        assertFalse(SourcePixelStore.has(2))
+        assertTrue(SourcePixelStore.has("run-b", 3))
+    }
+
+    @Test
+    fun scopedDefaultResolverNeverFallsBackToAnotherRun() {
+        SourcePixelStore.put("run-a", 1, byteArrayOf(1))
+        SourcePixelStore.put("run-b", 1, byteArrayOf(2))
+        SourcePixelStore.put(1, byteArrayOf(3))
+        val resolveA = scopedSourceResolver("run-a") { rid, id -> SourcePixelStore.get(rid, id) }
+        val resolveB = scopedSourceResolver("run-b") { rid, id -> SourcePixelStore.get(rid, id) }
+        val resolveLegacy = scopedSourceResolver(null) { rid, id -> SourcePixelStore.get(rid, id) }
+        assertArrayEquals(byteArrayOf(1), resolveA(1))
+        assertArrayEquals(byteArrayOf(2), resolveB(1))
+        assertArrayEquals(byteArrayOf(3), resolveLegacy(1))
+        // An unknown run resolves nothing — never another run's frame #1.
+        val resolveUnknown = scopedSourceResolver("run-unknown") { rid, id -> SourcePixelStore.get(rid, id) }
+        assertNull(resolveUnknown(1))
     }
 }

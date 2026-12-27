@@ -714,7 +714,8 @@ fun ModelsParityRoot(
                     if (groupResults.isNotEmpty()) {
                         groupResults.forEachIndexed { resultIdx, measured ->
                             val member = group.members.firstOrNull {
-                                it.configId == ModelGroupStore.memberKeyOf(measured.provider, measured.model)
+                                FallbackChainBuilder.resolveMember(it.configId, providers) ==
+                                    (measured.provider to measured.model)
                             }
                             val ttft = measured.ttftMs
                             ListRow(

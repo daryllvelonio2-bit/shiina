@@ -24,6 +24,13 @@ interface ScreenControl {
     suspend fun screenText(width: Int, height: Int, text: String): Boolean
 }
 
+/** Minimum stationary hold (ms) that counts as a takeover long-press rather than a tap. */
+const val LONG_PRESS_TIMEOUT_MS: Long = 500L
+
+/** True when a stationary [durationMs] touch is a long-press, not a tap. */
+fun isLongPress(durationMs: Long, longPressTimeoutMs: Long = LONG_PRESS_TIMEOUT_MS): Boolean =
+    durationMs >= longPressTimeoutMs
+
 /** The phone preview is scaled; the input port uses full virtual-screen pixels. The web uses the same ratio conversion. */
 fun controlPoint(x: Int, y: Int, previewWidth: Int, previewHeight: Int, inputWidth: Int, inputHeight: Int): Pair<Int, Int> {
     require(previewWidth > 0 && previewHeight > 0 && inputWidth > 0 && inputHeight > 0)

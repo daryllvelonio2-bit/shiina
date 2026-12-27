@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   IMP-112: cleartext is denied by default. The only cleartext this app
-  legitimately speaks is its own loopback companion server and LAN
-  provider endpoints the user configured (base URLs on the device may be
-  http://192.168.x.x). Everything else requires HTTPS, including any
-  provider the user pastes with an http:// public host — those fail
-  honestly instead of leaking keys in plaintext.
+  legitimately speaks is its own loopback companion server
+  (http://127.0.0.1:11434 Ollama, localhost companion). Everything else
+  requires HTTPS, including any provider the user pastes with an
+  http:// public host — those fail honestly instead of leaking keys
+  in plaintext. <domain> takes hostnames/IPs only (no CIDR ranges),
+  so LAN http://192.168.x.x provider URLs are NOT permitted here.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -17,10 +18,5 @@
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
-    <!-- Private LAN ranges for user-configured provider base URLs and the
-         companion server on the local network. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">192.168.0.0/16</domain>
     </domain-config>
 </network-security-config>

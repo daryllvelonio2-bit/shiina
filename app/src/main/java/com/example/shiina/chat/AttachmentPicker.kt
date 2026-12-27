@@ -146,6 +146,19 @@ object ClipboardReader {
         val text = runCatching { item.coerceToText(context)?.toString() }.getOrNull()
         return text?.takeIf { it.isNotBlank() }
     }
+
+    /**
+     * IMP-192: the clipboard's image URI when the primary clip carries one
+     * (a copied photo/screenshot). Null for text-only, empty, or unreadable
+     * clips — callers then fall back to [text] and never invent an image.
+     */
+    fun imageUri(context: Context): Uri? {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val clip = runCatching { manager.primaryClip }.getOrNull() ?: return null
+        if (clip.itemCount == 0) return null
+        val item = clip.getItemAt(0)
+        return runCatching { item.uri }.getOrNull()
+    }
 }
 
 /** Where the camera app writes one capture, and what to do with it afterwards. */

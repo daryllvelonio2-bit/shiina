@@ -8,6 +8,7 @@ import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.run.Delivery
 import com.example.shiina.core.run.DeliveryState
+import com.example.shiina.core.run.ExportedImage
 import com.example.shiina.core.run.RunId
 import com.example.shiina.diagnostics.DiagLog
 import kotlinx.coroutines.CoroutineScope
@@ -278,9 +279,13 @@ class ChatChannelTaskRoute(
      * Failed/Uncertain send is recorded as not-delivered instead of claiming
      * delivery (the outbox keeps the terminal record by delivery id, so the
      * same reply is not resent).
-     * Screenshots: only real files already in the thread inbox are sent
-     * (see [deliverResult]); live screen-media ids have no inbox file
-     * path yet, so task screenshots are not claimed here.
+ * Screenshots/files (IMP-182): the settled reply's task media rides
+ * along — generated photos from the stored turn and screenshot frames
+ * from [com.example.shiina.chat.SourcePixelStore] (live session when
+ * the run is still resident, the persisted `source-pixels/` files
+ * otherwise) — selected by [TaskResultMedia] and sent as
+ * [Delivery.Image] through the durable outbox. The live-media-ids-have-
+ * no-file gap is closed: frames are disk-backed once bound.
      */
     suspend fun deliverSettledIfPending(conversationId: String): Boolean {
         var deliveredAny = false
@@ -314,7 +319,14 @@ class ChatChannelTaskRoute(
                 popPending(conversationId, pending)
                 continue
             }
-            val state = deliverResult(pending.peer, runKey, text)
+            val state = deliverResult(
+                pending.peer, runKey, text,
+                resultMedia = TaskResultMedia.select(
+                    screenshotPaths = snapshot.screenshotPathsFor(runKey, conversationId),
+                    photoPaths = snapshot.photoPathsFor(runKey),
+                    sizeOf = { rel -> workspaceExportSize(conversationId, rel) },
+                ),
+            )
             popPending(conversationId, pending)
             deliveredAny = true
             DiagLog.record(
@@ -335,43 +347,92 @@ class ChatChannelTaskRoute(
 
     /**
      * Host seam (ShiinaApp task-completion observer): deliver a finished
-     * channel task's result (+ screenshots) back to its originating
-     * thread through the durable outbox. Screenshots are the task's
-     * exported image files (inbox paths), delivered as [Delivery.Image]
-     * only when the channel supports images.
+     * channel task's result (+ screenshots/files, IMP-182) back to its
+     * originating thread through the durable outbox. Media are the
+     * task's exported images ([ExportedImage] from [TaskResultMedia]):
+     * screenshot frames and generated photos under the conversation
+     * workspace, delivered as [Delivery.Image] only when the channel
+     * supports images. The legacy inbox-file form ([screenshotPaths])
+     * still works for callers that hand over raw inbox names.
      */
     suspend fun deliverResult(
         peer: ChannelPeer,
         runKey: String,
         text: String,
         screenshotPaths: List<String> = emptyList(),
+        resultMedia: List<ExportedImage> = emptyList(),
     ): DeliveryState? {
         val runtime = ShiinaChannels.runtimeFor(app, peer.channelId) ?: return null
         val outbox = runtime.outbox()
+        val conversationId = threads.conversationOf(peer.threadId).orEmpty()
+        val selected = resultMedia.ifEmpty {
+            // Legacy callers: raw inbox file names under the thread inbox.
+            TaskResultMedia.select(
+                screenshotPaths = screenshotPaths,
+                photoPaths = emptyList(),
+                sizeOf = { rel ->
+                    if (rel.startsWith("inbox/")) {
+                        val f = java.io.File(
+                            app.filesDir,
+                            "workspace/${peer.threadId}/inbox/${rel.removePrefix("inbox/")}",
+                        )
+                        if (f.isFile) f.length() else 0L
+                    } else 0L
+                },
+            )
+        }
         val record = outbox.deliver(
             runtime.channel, peer,
             Delivery.Result(com.example.shiina.core.run.RunDeliveryIds.result(runKey), peer.threadId, text),
         )
         if (runtime.channel.supportsImages) {
-            val dir = ChannelImages(app.filesDir)
-            for (path in screenshotPaths) {
-                val f = java.io.File(app.filesDir, "workspace/${peer.threadId}/inbox/${path.substringAfterLast('/')}")
-                if (!f.isFile) continue
+            for ((index, image) in selected.withIndex()) {
                 outbox.deliver(
                     runtime.channel, peer,
                     Delivery.Image(
-                        id = "result-image:$runKey:${f.name}",
+                        // One id per image so a retry never re-uploads a
+                        // sibling that already landed (core ResultDelivery
+                        // uses the same `${result.id}:image:$index` shape).
+                        id = "${com.example.shiina.core.run.RunDeliveryIds.result(runKey)}:image:$index",
                         threadId = peer.threadId,
-                        uri = path,
-                        name = f.name,
-                        size = f.length(),
-                        sha256 = null,
+                        uri = image.uri,
+                        name = image.name,
+                        size = image.size,
+                        sha256 = image.sha256,
                     ),
                 )
             }
-            @Suppress("UNUSED_EXPRESSION") dir
+            if (selected.isNotEmpty()) {
+                DiagLog.record(
+                    "channel_result_media_delivered",
+                    "${peer.channelId} run=$runKey images=${selected.size}",
+                )
+            }
         }
         return record.state
+    }
+
+    /**
+     * Byte size of a selected workspace-relative export under
+     * [conversationId]'s sandbox workspace (`filesDir/workspaces/...`),
+     * 0 when the file is missing — the [TaskResultMedia] drop rule.
+     * Screen frames live in the pixel store's own dir instead: a
+     * `screens/...` path resolves through
+     * [com.example.shiina.chat.SourcePixelStore] (memory or its
+     * persisted `source-pixels/` files), never the workspace dir.
+     */
+    private fun workspaceExportSize(conversationId: String, rel: String): Long {
+        if (rel.startsWith("screens/")) {
+            val name = rel.removePrefix("screens/")
+            val mediaId = name.substringBeforeLast('.', "").substringAfterLast('_').toIntOrNull() ?: return 0L
+            val runPart = name.substringBeforeLast('.', "").substringBeforeLast('_', "")
+            val runId = runPart.takeIf { it.isNotBlank() }
+            val bytes = com.example.shiina.chat.SourcePixelStore.get(runId, mediaId) ?: return 0L
+            return bytes.size.toLong()
+        }
+        val dir = com.example.shiina.files.SandboxWorkspaceDirs.dirFor(app, conversationId)
+        val f = java.io.File(dir, rel)
+        return if (f.isFile) f.length() else 0L
     }
 
     /**

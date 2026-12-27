@@ -84,7 +84,11 @@ object SourcePixelStore : RunSink {
 
     /** Disk-write generation (IMP-136): queued persists stamped with an old
      *  generation (queued before a [clear]) must not resurrect cleared
-     *  frames when they run after the wipe. */
+     *  frames when they run after the wipe. Bumped in [clear] before the
+     *  wipe is queued on [diskWriter]; every [persistToDisk] rechecks it
+     *  under [diskLock] before touching the dir, so a persist queued
+     *  before — or in flight when — [clear] runs drops silently instead
+     *  of resurrecting the frame after the wipe. */
     @Volatile private var diskGeneration = 0L
 
     private val _version = MutableStateFlow(0L)
@@ -199,17 +203,20 @@ object SourcePixelStore : RunSink {
     /** Frames currently held in memory (disk-only frames are not counted). */
     fun size(): Int = synchronized(lock) { pixels.size }
 
-    /** Wipes memory and, when bound, every persisted frame on disk. Queued
-     *  async persists from before the wipe are dropped (generation guard). */
+    /** Wipes memory and, when bound, every persisted frame on disk. The
+     *  disk wipe is serialized on [diskWriter] (IMP-136) behind every
+     *  persist queued before it, and the generation bumped here makes
+     *  those queued/in-flight persists drop silently (in-lock recheck in
+     *  [persistToDisk]) instead of resurrecting cleared frames. */
     fun clear() {
         synchronized(lock) {
             pixels.clear()
             totalBytes = 0
         }
-        // Queued persists check this generation and drop after the wipe.
-        // The async bind eviction needs no guard of its own: it and
-        // [clearDisk] both take [diskLock], so a scan landing after the
-        // wipe just re-seeds the index from the (already empty) dir.
+        // Bump BEFORE queueing the wipe: persists already queued (or in
+        // flight) on diskWriter carry the old generation and drop at
+        // their in-lock recheck; persists put after this clear carry the
+        // new generation and land after the wipe in queue order.
         diskGeneration++
         clearDisk()
         _version.update { it + 1 }
@@ -242,10 +249,20 @@ object SourcePixelStore : RunSink {
                 val len = file.length()
                 if (len <= 0L || len > MAX_BYTES) null
                 else {
-                    // LRU touch: a viewed frame counts as recently used, so
+                    // LRU touch (IMP-136): a viewed frame counts as recently
+                    // used — move it to the newest end of [diskIndex] (the
+                    // in-memory eviction order) AND bump mtime (the on-disk
+                    // order a fresh [evictDiskLocked] scan seeds from), so
                     // restored-run frames survive eviction longer than
-                    // merely-recent ones. Best effort.
+                    // merely-recent ones. Best effort; a frame read before
+                    // the index is seeded (pre-bind scan) is touched by
+                    // mtime only and re-seeded in mtime order on bind.
                     runCatching { file.setLastModified(System.currentTimeMillis()) }
+                    synchronized(diskLock) {
+                        diskIndex.remove(file.name)?.let { size ->
+                            diskIndex[file.name] = size
+                        }
+                    }
                     file.readBytes()
                 }
             }
@@ -253,7 +270,10 @@ object SourcePixelStore : RunSink {
     }
 
     /** Runs on [diskWriter]; soft-fails (memory copy already landed). A
-     *  stale [generation] (queued before a [clear]) drops silently.
+     *  stale [generation] (queued before a [clear]) drops silently —
+     *  checked at entry AND again under [diskLock] (IMP-136), so a persist
+     *  that was mid-write when [clear] bumped the generation still drops
+     *  instead of resurrecting the cleared frame after the wipe.
      *  IMP-019: opaque PNG frames are re-encoded as JPEG (quality 82) on
      *  disk — screen captures have no alpha, so this is a large saving
      *  with no visual loss at display sizes; frames that carry alpha (or
@@ -262,6 +282,10 @@ object SourcePixelStore : RunSink {
         if (generation != diskGeneration) return
         runCatching {
             synchronized(diskLock) {
+                // In-lock recheck (IMP-136): a clear queued ahead of this
+                // persist on diskWriter already ran (or is running) — drop
+                // rather than resurrect a cleared frame.
+                if (generation != diskGeneration) return@synchronized
                 if (diskIndexedDir != dir.absolutePath) evictDiskLocked(dir)
                 dir.mkdirs()
                 val bytes = recompressOpaque(png)
@@ -335,8 +359,24 @@ object SourcePixelStore : RunSink {
         }
     }
 
+    /**
+     * Serialize the wipe on [diskWriter] (IMP-136) instead of deleting on
+     * the caller thread: persists queued before [clear] have already run
+     * (and drop at their in-lock generation recheck), and persists queued
+     * after land after the wipe — queue order is the only order, so no
+     * pre-clear frame can resurrect. [clear] already bumped
+     * [diskGeneration]; the wipe itself needs no further guard. Falls
+     * back to an inline wipe only if the executor rejects the task.
+     */
     private fun clearDisk() {
         val dir = diskDir ?: return
+        val wipe = Runnable { wipeDiskLocked(dir) }
+        runCatching { diskWriter.execute(wipe) }
+            .onFailure { wipeDiskLocked(dir) }
+    }
+
+    /** Caller must hold [diskLock] (or be the [diskWriter] thread fallback). */
+    private fun wipeDiskLocked(dir: File) {
         synchronized(diskLock) {
             dir.listFiles()
                 ?.filter { it.isFile && (it.name.endsWith(".png") || it.name.endsWith(".jpg") || it.name.endsWith(".png.tmp") || it.name.endsWith(".jpg.tmp")) }

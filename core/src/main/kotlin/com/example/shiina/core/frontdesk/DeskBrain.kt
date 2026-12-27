@@ -209,7 +209,14 @@ class LlmBrain(
         var lastSpokenEndsWithSpace = true
         var endedOnToolCalls = false
         val sayJoined: suspend (String) -> Unit = { delta ->
-            if (delta.isNotBlank()) {
+            // A blank delta ("" or whitespace-only) still ends the previous
+            // word with space/newline on screen, so it must clear the
+            // separator too; otherwise a new round that opens with a blank
+            // chunk and then a word would take a second, glued space
+            // ("Hello" + " " + "" + "Still …") instead of one.
+            if (delta.isEmpty() || delta.isBlank()) {
+                if (delta.endsWith(" ") || delta.endsWith("\n")) lastSpokenEndsWithSpace = true
+            } else {
                 // Only the first spoken delta of a new round may be separated,
                 // and never before leading space or closing punctuation that
                 // continues the previous round's sentence (", world").

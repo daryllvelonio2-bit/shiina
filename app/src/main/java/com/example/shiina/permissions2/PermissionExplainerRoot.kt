@@ -141,7 +141,13 @@ private fun PermissionExplainerRow(
 ) {
     val c = LocalShiinaColors.current
     val (value, tone) = when (snapshot.state) {
-        GrantState.GRANTED -> "Granted" to ValueTone.Plain
+        // IMP-113: the selected-photos spec in a granted state is a partial
+        // grant ("Select photos and videos"), shown as "Partial" not a full grant.
+        GrantState.GRANTED -> if (snapshot.spec.permission == "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") {
+            "Partial" to ValueTone.Ok
+        } else {
+            "Granted" to ValueTone.Plain
+        }
         GrantState.DENIED -> "Denied" to ValueTone.Warn
         GrantState.NOT_DECLARED -> "Not declared" to ValueTone.Warn
         GrantState.NOT_APPLICABLE -> "Not applicable" to ValueTone.Plain

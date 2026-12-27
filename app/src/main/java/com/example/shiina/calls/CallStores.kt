@@ -17,8 +17,11 @@ import java.util.UUID
  * Same pattern as ProviderStore/VoicePrefs: one org.json document per store,
  * secrets sealed with [KeystoreKeyCipher] under [DEFAULT_KEY_ALIAS] via
  * [SecretEnvelope] and stored only as `*Sealed` fields — never plaintext.
- * A value that cannot be sealed writes "" for that field (fail closed);
- * on read, an unsealable/absent value opens as "" rather than leaking.
+ * IMP-148: a value that cannot be sealed aborts the whole write (the
+ * previous file stays intact); a saver also refuses when a stored sealed
+ * field cannot be opened, so a transient Keystore failure never re-seals
+ * "" over a saved secret. Display loads still open leniently as "" (see
+ * [CallSealer.open]) without persisting that blank.
  *
  * What is sealed here: call persona "what to call you"/personal details
  * (P167) and call summary text (P170, may quote a call). Phone numbers in
@@ -28,7 +31,14 @@ import java.util.UUID
 
 /** Shared seal/open helpers, copied in shape from VoicePrefs (not imported: VoicePrefs' are private). */
 internal object CallSealer {
-    fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+    /**
+     * Test-only cipher tunnel (precedent: `CompanionPrefs.testCipher`):
+     * JVM tests inject an in-memory AES-GCM cipher so the sealed
+     * round-trip runs without AndroidKeyStore. Null in production.
+     */
+    @Volatile internal var testCipher: KeyCipher? = null
+
+    fun cipher(): KeyCipher = testCipher ?: KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
     fun seal(value: String): String? =
         if (value.isBlank()) "" else runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrNull()
     fun open(raw: String?): String {

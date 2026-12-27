@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
@@ -95,13 +94,14 @@ fun KeepAliveRoot(onBack: () -> Unit) {
     }
 
     fun startService() {
-        notice = runCatching {
-            ContextCompat.startForegroundService(context, KeepAliveService.startIntent(context))
+        // IMP-138: tryStart guards ForegroundServiceStartNotAllowedException
+        // (API 31+ background start) and reports false instead of throwing.
+        val sent = KeepAliveService.tryStart(context)
+        notice = if (sent) {
             "Start sent. If the manifest block below is not wired yet, Android 14+ will refuse and log the failure — the row above shows the real state either way."
-        }.fold(
-            onSuccess = { it },
-            onFailure = { "Could not start keep-alive: ${it.message ?: it.javaClass.simpleName}" },
-        )
+        } else {
+            "Could not start keep-alive: foreground start not allowed (background-start restriction?) — see log."
+        }
         tick++
     }
 

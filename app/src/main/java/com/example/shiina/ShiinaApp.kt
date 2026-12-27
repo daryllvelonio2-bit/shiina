@@ -171,7 +171,7 @@ import kotlinx.coroutines.launch
 // (language picker inline as its Language group), so saved stacks and any
 // external Route.Language target keep resolving — to the same page, with
 // the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Readiness, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox, SafetyPolicies }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Readiness, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Tour, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox, SafetyPolicies }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -184,7 +184,7 @@ private val PLAIN_ROUTES = setOf(
     Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm, Route.FreeDownload,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
     Route.SelfCheck, Route.Readiness, Route.Appearance, Route.Language, Route.About, Route.Licenses,
-    Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
+    Route.PhoneSetup, Route.PermissionsSetup, Route.Feature, Route.Tour,
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.ActiveCall, Route.CallSettings, Route.CallPersona,
@@ -713,6 +713,11 @@ fun ShiinaRoot() {
                 },
                 onOpenApp = { popToChat() },
                 onSetEnabled = { enabled ->
+                    // IMP-131: a rejected background start (or a throwing
+                    // stop) must propagate so fireSetEnabled reports the
+                    // rejection and the tile rolls its wish back instead
+                    // of claiming STATE_ACTIVE for a service that never
+                    // started. The honest note is still published here.
                     runCatching {
                         if (enabled) {
                             context.startService(Intent(context, CapsuleService::class.java))
@@ -720,8 +725,9 @@ fun ShiinaRoot() {
                             context.stopService(Intent(context, CapsuleService::class.java))
                             CapsuleStateHolder.publishVisualState(CapsuleVisualState.Closed)
                         }
-                    }.onFailure {
-                        CapsuleStateHolder.publishNote("Capsule service could not be ${if (enabled) "started" else "stopped"}: ${it.message ?: it.javaClass.simpleName}")
+                    }.onFailure { failure ->
+                        CapsuleStateHolder.publishNote("Capsule service could not be ${if (enabled) "started" else "stopped"}: ${failure.message ?: failure.javaClass.simpleName}")
+                        throw failure
                     }
                 },
                 // P177/P178: real screenshot seam (a11y main shot, API 30+;
@@ -1067,6 +1073,7 @@ fun ShiinaRoot() {
         chat = current.route == Route.Chat,
         hasCustomBg = hasCustomBg,
         hasGradientBg = hasGradientBg,
+        glassBlurDp = glassBlurDp,
         customScrim = scrimColor,
     ) {
         val c = LocalShiinaColors.current
@@ -1236,11 +1243,23 @@ fun ShiinaRoot() {
                         PermissionsSetupPage(
                             onBack = { pop() },
                             onDone = {
-                                if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
+                                if (fromOnboarding) push(Route.Tour, "onboarding") else pop()
                             },
                             onSkip = {
                                 if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
                             },
+                        )
+                    }
+                    Route.Tour -> {
+                        val fromOnboarding = entry.param == "onboarding"
+                        com.example.shiina.setup.OnboardingTourRoot(
+                            onBack = { pop() },
+                            onDone = {
+                                if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
+                            },
+                            chatState = chat,
+                            onOpenModels = { push(Route.Models) },
+                            modelConfigured = (settings.mainModel != null),
                         )
                     }
                     Route.Chat -> ChatWithDrawerHost(
@@ -1490,7 +1509,7 @@ fun ShiinaRoot() {
                     // Route.Providers stays as an alias mount so saved
                     // stacks, open_providers, and Route.* targets resolve;
                     // its Add provider now goes straight to the directory.
-                    Route.ModelsParity, Route.Providers -> com.example.shiina.settings.AppLockGateHost("Providers") {
+                    Route.ModelsParity, Route.Providers -> com.example.shiina.settings.AppLockGateHost("Providers", onBack = { pop() }) {
                     com.example.shiina.settings2.ModelsParityRoot(
                         onBack = { pop() },
                         onAddProvider = { push(Route.AddProvider) },
@@ -1503,7 +1522,10 @@ fun ShiinaRoot() {
                         onOpenProviders = { push(Route.ModelsParity) },
                         onAddProvider = { push(Route.AddProvider) },
                     )
-                    Route.AddProvider -> VendorDirectoryPage(
+                    // IMP-197: the directory itself reveals no keys, but gate it
+                    // so the AddProvider entry path matches Providers protection.
+                    Route.AddProvider -> com.example.shiina.settings.AppLockGateHost("AddProvider", onBack = { pop() }) {
+                    VendorDirectoryPage(
                         settings,
                         onBack = { pop() },
                         // Free needs no form: tapping it goes straight to the download page.
@@ -1522,6 +1544,7 @@ fun ShiinaRoot() {
                         onPlaceholder = { push(Route.Feature, it) },
                         onPickWay = { push(Route.VendorForm, it) },
                     )
+                    }
                     // Checklist #52: settings2 FreeDownloadRoot saves Free
                     // immediately (static bundled catalog) and downloads the
                     // sandbox in a detached scope — leaving mid-download no
@@ -1547,17 +1570,21 @@ fun ShiinaRoot() {
                             if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) } else pop()
                         },
                     )
-                    Route.VendorDetail -> VendorDetailPage(
+                    // IMP-197: vendor detail/form can reveal/edit provider keys.
+                    Route.VendorDetail -> com.example.shiina.settings.AppLockGateHost("VendorDetail", onBack = { pop() }) {
+                    VendorDetailPage(
                         vendorName = entry.param,
                         onBack = { pop() },
                         onContinue = { name, url -> push(Route.VendorForm, if (url.isBlank()) name else "$name|$url") },
                     )
+                    }
                     Route.VendorForm -> {
                         // M15: the detail page hands over the address it picked as
                         // "name|url"; a plain param stays the vendor name (older callers).
                         val param = entry.param
                         val vendorName = param.substringBefore('|').ifBlank { "OpenAI" }
                         val pickedUrl = param.substringAfter('|', "").takeIf { it.isNotBlank() }
+                        com.example.shiina.settings.AppLockGateHost("VendorForm", onBack = { pop() }) {
                         VendorFormPage(
                             vendor = vendorName,
                             presetBaseUrl = pickedUrl,
@@ -1583,6 +1610,7 @@ fun ShiinaRoot() {
                                 if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) } else pop()
                             },
                         )
+                        }
                     }
                     Route.RolePicker -> RolePickerPage(
                         state = settings, role = entry.param.ifBlank { "Main model" },
@@ -1603,20 +1631,26 @@ fun ShiinaRoot() {
                     // untouched (concurrent subagent owns that tree).
                     Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenDeviceDirectories = { push(Route.DeviceDirectories) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
-                    Route.PhoneControl -> com.example.shiina.phonecontrol.PhoneControlRoot(settings, onBack = { pop() }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, onOpenWireless = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
+                    // IMP-197: Phone control + app access share the phone_ops area
+                    // with PhoneOps (same gate key, so one unlock per mount).
+                    Route.PhoneControl -> com.example.shiina.settings.AppLockGateHost("PhoneControl", onBack = { pop() }) {
+                        com.example.shiina.phonecontrol.PhoneControlRoot(settings, onBack = { pop() }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, onOpenWireless = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
+                    }
                     // Checklist #69/#70/#72 (integrated): Phone operations is
                     // pace only (phoneops/PhoneOpsRoot: global radios + inline
                     // per-app section); Splash/screen-off/recovery live on
                     // Phone control. Route.AppPace stays as an alias of the
                     // same page so saved stacks/deep links keep resolving.
-                    Route.PhoneOps, Route.AppPace -> com.example.shiina.settings.AppLockGateHost("PhoneOps") {
+                    Route.PhoneOps, Route.AppPace -> com.example.shiina.settings.AppLockGateHost("PhoneControl", onBack = { pop() }) {
                     com.example.shiina.phoneops.PhoneOpsRoot(
                         state = settings,
                         onBack = { pop() },
                         focusKey = entry.param.takeIf { it.isNotBlank() },
                     )
                     }
-                    Route.AppAccess -> AppAccessScreen(onBack = { pop() })
+                    Route.AppAccess -> com.example.shiina.settings.AppLockGateHost("AppAccess", onBack = { pop() }) {
+                        AppAccessScreen(onBack = { pop() })
+                    }
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
                     // IMP-163: the guided readiness wizard/score screen. It reuses
                     // the setup page's live permission rows plus the transport
@@ -1747,7 +1781,7 @@ fun ShiinaRoot() {
                             else -> null
                         }
                         if (lockArea != null) {
-                            com.example.shiina.settings.AppLockGateHost(lockArea) {
+                            com.example.shiina.settings.AppLockGateHost(lockArea, onBack = { pop() }) {
                         FeaturePage(
                             feature, settings,
                             onBack = { pop() },
@@ -1851,12 +1885,16 @@ fun ShiinaRoot() {
                         onOpenRunDetail = { taskId -> push(Route.RunDetail, taskId) },
                     )
                     // Memory folder browser (P5): param = "global" or "session:<id>".
-                    Route.MemoryFolder -> com.example.shiina.memory.MemoryFolderRoot(
+                    // IMP-197: folder browser shows the same notes as Memory —
+                    // gate under the memory area.
+                    Route.MemoryFolder -> com.example.shiina.settings.AppLockGateHost("MemoryFolder", onBack = { pop() }) {
+                    com.example.shiina.memory.MemoryFolderRoot(
                         scopeWire = entry.param.ifBlank { "global" },
                         onBack = { pop() },
                         onOpenFolder = { wire -> push(Route.MemoryFolder, wire) },
                         onOpenSessionMemory = { id -> push(Route.MemoryFolder, "session:$id") },
                     )
+                    }
                     Route.Plans -> PlansRoot(
                         onBack = { pop() },
                         threadId = chat.conversationId ?: "local",

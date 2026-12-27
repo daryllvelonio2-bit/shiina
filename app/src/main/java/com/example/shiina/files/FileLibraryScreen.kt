@@ -427,31 +427,11 @@ fun FileLibraryRoot(
                         else notice = "Sharing is not available on this build."
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
-                // IMP-172: compress the selection to a .zip; the destination
+                // IMP-172: "Compress to .zip" in multi-select; the destination
                 // folder is picked in a dialog (first file's folder, other
                 // parents, or downloads) and progress is reported per file.
-                if (compressBusy) {
-                    val p = compressProgress
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        LinearProgressIndicator(
-                            progress = {
-                                if (p != null && p.total > 0) p.done.toFloat() / p.total else 0f
-                            },
-                            color = c.accent,
-                            trackColor = c.fill,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (p != null) {
-                            Text(
-                                "Compressing ${p.done}/${p.total}: ${p.name}",
-                                style = ShiinaType.Caption, color = c.ink2,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                }
                 Text(
-                    if (compressBusy) "Compressing…" else "Compress",
+                    if (compressBusy) "Compressing…" else "Compress to .zip",
                     style = ShiinaType.Label, color = c.accent,
                     modifier = Modifier.clickable(enabled = !exporting && !compressBusy) {
                         if (chosen.isEmpty()) {

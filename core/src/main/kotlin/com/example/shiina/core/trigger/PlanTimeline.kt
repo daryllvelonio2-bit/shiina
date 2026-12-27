@@ -103,7 +103,8 @@ private fun calendarSlotsMissed(def: TriggerDefinition, nowMs: Long): Long {
  *
  * - [CatchUpPolicy.CATCH_UP_ONCE]: 1 when overdue, else 0 (existing
  *   core behaviour via [TriggerDefinition] claim windows).
- * - [CatchUpPolicy.SKIP_MISSED]: 0 always (caller advances nextAtMs).
+ * - [CatchUpPolicy.SKIP_MISSED]: 0 always (caller applies
+ *   [skipMissedAdvance]).
  * - [CatchUpPolicy.RUN_EACH]: the overdue slot count (capped at
  *   [maxReplay] so a long-off device cannot replay hundreds of runs).
  */
@@ -119,6 +120,59 @@ fun catchUpRunCount(
         CatchUpPolicy.SKIP_MISSED -> 0
         CatchUpPolicy.RUN_EACH -> overdueSlotCount(def, nowMs).coerceIn(0, maxReplay.toLong()).toInt()
     }
+}
+
+/**
+ * IMP-183: the real missed slot times for [def] at [nowMs], oldest first,
+ * capped at [maxReplay] (matching [catchUpRunCount]'s RUN_EACH cap).
+ * Interval plans step by their interval, calendar plans step through
+ * their real slots, a one-shot has exactly its stored slot. Disabled /
+ * not-yet-due plans have none. Pure: callers (boot receiver, runtime)
+ * record or dispatch exactly these times.
+ */
+fun missedSlotTimes(
+    def: TriggerDefinition,
+    nowMs: Long,
+    maxReplay: Int = 24,
+): List<Long> {
+    if (!def.enabled || def.nextAtMs >= nowMs || maxReplay <= 0) return emptyList()
+    val interval = def.intervalMs
+    return if (interval != null && interval > 0) {
+        val n = overdueSlotCount(def, nowMs).coerceIn(0, maxReplay.toLong()).toInt()
+        (0 until n).map { i -> def.nextAtMs + i * interval }.filter { it <= nowMs }
+    } else if (def.calendarTime != null) {
+        val zone = def.calendarZone ?: return listOf(def.nextAtMs)
+        val times = mutableListOf<Long>()
+        var at = def.nextAtMs
+        repeat(maxReplay) {
+            if (at > nowMs || at <= 0L) return@repeat
+            times += at
+            val next = runCatching { nextCalendarAt(def.calendarClocks(), zone, def.calendarDays, at) }
+                .getOrNull() ?: return times
+            if (next <= at) return times
+            at = next
+        }
+        times
+    } else {
+        listOf(def.nextAtMs)
+    }
+}
+
+/**
+ * IMP-183: [def] advanced past every missed slot under SKIP_MISSED at
+ * [nowMs], or null when nothing should change. Repeating plans move to
+ * their next future slot; a one-shot has no next slot, so it is disabled
+ * (kept, toggled off) — it must never wake up and run late. Disabled /
+ * not-overdue plans are untouched. Pure: callers persist the result.
+ */
+fun skipMissedAdvance(def: TriggerDefinition, nowMs: Long): TriggerDefinition? {
+    if (!def.enabled || def.nextAtMs >= nowMs) return null
+    if (CatchUpPolicy.fromId(def.catchUpPolicyId) != CatchUpPolicy.SKIP_MISSED) return null
+    if (overdueSlotCount(def, nowMs) <= 0L) return null
+    val repeating = def.intervalMs != null || def.calendarTime != null
+    if (!repeating) return def.copy(enabled = false)
+    val next = runCatching { upcoming(def, nowMs, 1) }.getOrNull()?.firstOrNull() ?: return null
+    return if (next > def.nextAtMs) def.copy(nextAtMs = next) else null
 }
 
 /**
@@ -156,6 +210,8 @@ data class PlanDryRun(
  * lastConditionMet/cooldown/baseline state. wouldFireNow is true only
  * when the plan is enabled, due (or overdue with catching-up allowed),
  * and the condition (if any) reports met via afterCheck semantics.
+ * A SKIP_MISSED plan with missed slots never would-fire: on wake it is
+ * advanced past them (see [skipMissedAdvance]), not run late.
  */
 suspend fun dryRunPlan(
     def: TriggerDefinition,

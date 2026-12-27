@@ -39,6 +39,23 @@ class DeskBrainTest {
         }
     }
 
+    /** Collects what the brain said (per `say` call) and answers every tool call. */
+    private class RecordingReply : ReplyContext {
+        val said = StringBuilder()
+        val deltas = mutableListOf<String>()
+        val calls = mutableListOf<String>()
+
+        override suspend fun say(delta: String) {
+            deltas += delta
+            said.append(delta)
+        }
+
+        override suspend fun callTool(name: String, arguments: JsonObject): JsonObject {
+            calls += name
+            return buildJsonObject { put("task_id", "t1") }
+        }
+    }
+
     private fun userTools() = DeskTools.specs(DeskToolSet.User).map { LlmBrain.toolSpec(it) }
 
     private fun text(message: com.example.shiina.core.model.Message): String =
@@ -185,40 +202,74 @@ class DeskBrainTest {
     }
 
     /**
+     * A streaming fake that actually delivers: scripted by [roundTexts]
+     * (cumulative full text per round), yielding between sends so the speaker
+     * coroutine consumes each delta mid-stream instead of the conflated
+     * channel lumping them, and recording what it emitted ([delivered],
+     * [emitIndex]) so a test can prove the deltas reached sayJoined (via
+     * [RecordingReply.deltas]) instead of the channel dropping all but the
+     * last. Stops are ToolUse for every round but the last.
+     */
+    private class YieldingStreamer(
+        private val roundTexts: List<List<String>>,
+        private val roundParts: List<List<Part>>,
+    ) : StreamingChatModel {
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
+        private var round = 0
+        val delivered = mutableListOf<String>()
+        var emitIndex = 0
+
+        override suspend fun completeStreaming(
+            system: String, messages: List<com.example.shiina.core.model.Message>,
+            tools: List<ToolSpec>, onText: (String) -> Unit,
+        ): ModelReply {
+            val idx = round++
+            for (full in roundTexts[idx]) {
+                delivered += full
+                onText(full)
+                emitIndex++
+                kotlinx.coroutines.yield()
+            }
+            val stop = if (idx < roundParts.lastIndex) StopReason.ToolUse else StopReason.EndTurn
+            return ModelReply(roundParts[idx], stop, null)
+        }
+
+        override suspend fun complete(
+            system: String, messages: List<com.example.shiina.core.model.Message>, tools: List<ToolSpec>,
+        ): ModelReply = error("streaming should be used")
+    }
+
+    /**
      * IMP-157: within one streaming round, 1–3 char cumulative updates must
-     * glue into words ("Hel"+"lo, world" — never "Hel lo…"). Only the first
-     * spoken delta of a later round may be separated by a space.
+     * glue into words ("Hel"+"lo, world" — never "Hel lo…"). The fake yields
+     * between chunks so every delta reaches sayJoined mid-stream (a single
+     * lumped delta would pass even with per-delta separators), and records
+     * the emitted deltas so the test cannot pass vacuously.
      */
     @Test
     fun streamedChunksWithinARoundGlueWithoutSpaces() = runBlocking {
-        val streaming = object : StreamingChatModel {
-            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
-            private var round = 0
-            override suspend fun completeStreaming(
-                system: String, messages: List<com.example.shiina.core.model.Message>,
-                tools: List<ToolSpec>, onText: (String) -> Unit,
-            ): ModelReply {
-                round++
-                return if (round == 1) {
-                    listOf("H", "He", "Hel", "Hell", "Hello").forEach(onText)
-                    ModelReply(
-                        listOf(Part.Text("Hello"), Part.ToolCall("c1", DeskTools.DISPATCH, "{}")),
-                        StopReason.ToolUse, null,
-                    )
-                } else {
-                    listOf(", wor", ", world").forEach(onText)
-                    ModelReply(listOf(Part.Text(", world")), StopReason.EndTurn, null)
-                }
-            }
-            override suspend fun complete(
-                system: String, messages: List<com.example.shiina.core.model.Message>, tools: List<ToolSpec>,
-            ): ModelReply = error("streaming should be used")
-        }
-        val ctx = FakeReply()
+        val streaming = YieldingStreamer(
+            roundTexts = listOf(
+                listOf("H", "He", "Hel", "Hell", "Hello"),
+                listOf(", wor", ", world"),
+            ),
+            roundParts = listOf(
+                listOf(Part.Text("Hello"), Part.ToolCall("c1", DeskTools.DISPATCH, "{}")),
+                listOf(Part.Text(", world")),
+            ),
+        )
+        val ctx = RecordingReply()
 
         LlmBrain(streaming, "system", userTools()).reply("Open Calculator", ctx)
 
         val said = ctx.said.toString()
+        // The fake really delivered per-chunk cumulative updates mid-stream:
+        // every chunk of both rounds was emitted and consumed (emitIndex
+        // advanced per chunk), and sayJoined received each piece separately
+        // (five 1-char deltas in round 1, not one lumped "Hello").
+        assertEquals(7, streaming.emitIndex)
+        assertEquals(listOf("H", "He", "Hel", "Hell", "Hello", ", wor", ", world"), streaming.delivered)
+        assertTrue("round 1 was lumped into one delta: ${ctx.deltas}", ctx.deltas.containsAll(listOf("H", "e", "l", "l", "o")))
         assertFalse("mid-word space inserted: $said", said.contains("Hel lo"))
         assertFalse("mid-word space inserted: $said", said.contains("H ell"))
         assertTrue(said.startsWith("Hello"))
@@ -260,5 +311,41 @@ class DeskBrainTest {
         assertEquals(listOf(6, 6, 6, 6, 0), seenToolCounts)
         assertTrue(ctx.said.toString().contains("Closing summary."))
         assertEquals(4, ctx.calls.size)
+    }
+
+    /**
+     * IMP-157: a new round whose first streamed chunk is blank (e.g. a lone
+     * space) must not take the separator anyway and then glue that blank onto
+     * it — "Hello" + " " (separator) + " " (blank chunk) + "Still …" would
+     * double-space. The blank chunk itself ends with a space on screen, so
+     * it clears the separator for the word that follows.
+     */
+    @Test
+    fun streamedBlankFirstChunkOfARoundDoesNotDoubleSpace() = runBlocking {
+        val streaming = YieldingStreamer(
+            roundTexts = listOf(
+                listOf("Hello"),
+                // Round 2 opens with a blank (single-space) chunk, then the
+                // word. The blank lands on screen as one space; the word
+                // must not take a second separator space after it.
+                listOf(" ", " Still"),
+            ),
+            roundParts = listOf(
+                listOf(Part.Text("Hello"), Part.ToolCall("c1", DeskTools.DISPATCH, "{}")),
+                listOf(Part.Text(" Still")),
+            ),
+        )
+        val ctx = RecordingReply()
+
+        LlmBrain(streaming, "system", userTools()).reply("Open Calculator", ctx)
+
+        // The round-2 chunks were really streamed (not lumped into one by
+        // the conflated channel): the blank space and "Still" both arrived
+        // as separate deltas, and sayJoined emitted no separator " " delta.
+        assertEquals(3, streaming.emitIndex)
+        assertEquals(listOf("Hello", " ", " Still"), streaming.delivered)
+        assertEquals(listOf("Hello", " ", "Still"), ctx.deltas)
+        val said = ctx.said.toString()
+        assertEquals("Hello Still", said)
     }
 }

@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -904,6 +905,11 @@ fun SecretField(
         ShiinaTextField(
             value = value, onValueChange = onValueChange,
             monospace = showValue, secret = !showValue,
+            // IMP-112: password keyboard (autocorrect/autofill off for secrets).
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+            ),
             modifier = Modifier.fillMaxWidth()
                 .testTag("settings/secret-field/${testTagSlug(label)}")
                 .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" },

@@ -451,16 +451,25 @@ object CapsuleStateHolder {
         return true
     }
 
-    /** Master-switch hook (P173); the host starts/stops CapsuleService. */
-    fun fireSetEnabled(enabled: Boolean) {
+    /**
+     * Master-switch hook (P173); the host starts/stops CapsuleService.
+     *
+     * IMP-131: returns whether the host callback accepted the request
+     * (invoked without throwing). Callers that persist an enabled wish
+     * (the QS tile) must roll back on false — the old fire-and-forget
+     * form let the tile show STATE_ACTIVE for a service that never
+     * started. When no host is registered it still publishes the honest
+     * "not wired yet" note and returns false.
+     */
+    fun fireSetEnabled(enabled: Boolean): Boolean {
         val cb = _actions.value?.onSetEnabled
         if (cb == null) {
             publishNote(
                 if (enabled) "Capsule service start is not wired yet."
                 else "Capsule service stop is not wired yet.",
             )
-            return
+            return false
         }
-        cb(enabled)
+        return runCatching { cb(enabled) }.isSuccess
     }
 }

@@ -1,5 +1,6 @@
 package com.example.shiina.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -21,6 +22,8 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,23 +39,23 @@ fun StorageCleanupRoot(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { StorageQuotaPrefs(context) }
-    var tick by remember { mutableStateOf(0) }
+    val colors = LocalShiinaColors.current
     var categories by remember { mutableStateOf<List<StorageBreakdown.Category>>(emptyList()) }
     var pendingClear by remember { mutableStateOf<StorageBreakdown.Category?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     fun refresh() {
         scope.launch {
             val list = withContext(Dispatchers.IO) { StorageBreakdown.categories(context, prefs) }
             categories = list
-            tick++
         }
     }
-    LaunchedEffect(context, tick) { refresh() }
+    LaunchedEffect(context) { refresh() }
 
-    PlainPage(title = "Storage & cleanup", onBack = onBack) {
-        GroupLabel("Categories")
-        GroupCard(note = "Sizes are measured on this phone. Quotas only warn — cleanup is always manual and asks first.") {
+    PlainPage(title = "Storage & cache", onBack = onBack) {
+        GroupLabel("Storage & cache")
+        GroupCard(note = "Sizes are measured on this phone. Quotas only warn — cleanup is always manual, asks first, and frees space immediately.") {
             if (categories.isEmpty()) {
                 ListRow("Measuring…", chevron = false, first = true)
             } else {
@@ -63,16 +66,22 @@ fun StorageCleanupRoot(onBack: () -> Unit) {
                         title = cat.label,
                         subtitle = "${cat.pct}% of ${cat.quotaMb} MB quota",
                         value = value, valueTone = tone,
-                        first = idx == 0, chevron = cat.key in setOf("runs", "source-pixels", "browser-cache"),
-                    ) {
-                        if (cat.key in setOf("runs", "source-pixels", "browser-cache")) {
-                            pendingClear = cat
-                        }
-                    }
+                        first = idx == 0, chevron = false,
+                        trailing = if (cat.clearable && cat.bytes > 0L) {
+                            {
+                                Text(
+                                    "Clear", style = ShiinaType.Caption, color = colors.bad,
+                                    modifier = Modifier.clickable(enabled = !busy) { pendingClear = cat }.padding(6.dp),
+                                )
+                            }
+                        } else {
+                            {}
+                        },
+                    )
                 }
             }
         }
-        FooterNote("Tap a regenerable category (run frames, source pixels, cache) to clear its contents. Sandbox and voice packs are never cleared from here — they are your files and downloads.")
+        FooterNote("Tap Clear on a regenerable category (run recordings, source pixels, browser cache, cached APKs) to delete its contents; the folder itself is kept. Sandbox rootfs and voice packs are never cleared from here — they are your files and downloads.")
         if (note != null) {
             FooterNote(note!!)
         }
@@ -86,19 +95,34 @@ fun StorageCleanupRoot(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { pendingClear = null },
             title = { Text("Clear ${cat.label}?") },
-            text = { Text("Deletes the contents of ${cat.dir?.path ?: "this category"} (${StorageBreakdown.humanBytes(cat.bytes)}). The folder itself is kept. This cannot be undone.") },
+            text = {
+                Text(
+                    when (cat.key) {
+                        "cached-apks" -> "Deletes the cached update APKs in ${cat.dir?.path ?: "this category"} (${StorageBreakdown.humanBytes(cat.bytes)}) except the ready update. This cannot be undone."
+                        "browser-cache" -> "Deletes the contents of ${cat.dir?.path ?: "this category"} except cacheDir/updates/ (${StorageBreakdown.humanBytes(cat.bytes)}). The folder itself is kept. This cannot be undone."
+                        else -> "Deletes the contents of ${cat.dir?.path ?: "this category"} (${StorageBreakdown.humanBytes(cat.bytes)}). The folder itself is kept. This cannot be undone."
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     pendingClear = null
+                    busy = true
                     scope.launch {
                         val freed = withContext(Dispatchers.IO) {
-                            val dir = cat.dir ?: return@withContext 0L
-                            // Local import alias avoided: measured delete via engine dirBytes.
-                            val before = com.example.shiina.backup.BackupZipEngine.dirBytes(dir)
-                            dir.listFiles()?.forEach { it.deleteRecursively() }
-                            val after = com.example.shiina.backup.BackupZipEngine.dirBytes(dir)
-                            (before - after).coerceAtLeast(0L)
+                            val app = context.applicationContext
+                            if (cat.key == "cached-apks") {
+                                // IMP-176 engine: deletes every cached APK/.tmp
+                                // except the ready update's file, syncs the
+                                // ready record, and returns measured freed.
+                                com.example.shiina.update.Updater.clearCachedApks(app)
+                            } else {
+                                val root = if (cat.key == "browser-cache") app.cacheDir else app.filesDir
+                                val spare = if (cat.key == "browser-cache") java.io.File(app.cacheDir, "updates") else null
+                                StorageBreakdown.clearContents(cat.dir, root, spare)
+                            }
                         }
+                        busy = false
                         note = "Freed ${StorageBreakdown.humanBytes(freed)} from ${cat.label}."
                         refresh()
                     }

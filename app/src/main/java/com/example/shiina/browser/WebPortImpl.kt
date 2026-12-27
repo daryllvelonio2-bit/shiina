@@ -359,16 +359,19 @@ class WebPortImpl(private val store: BrowserStore) :
             else -> currentTabOrNull() ?: store.newTab()
         }
         checkCrashed(tab)
+        val wv = onMain { currentWebView(tab) }
+        // IMP-119: start the tracker at navigate time (before loadUrl)
+        // when a session already exists for this tab, so the ledger
+        // covers this navigation's first requests instead of only
+        // attaching lazily at the first captures call (which misses
+        // them). Never attaches a new session for a mere navigation.
+        startExistingSessionTracker(tab)
         // If this tab already has a running network tracker (started by an
         // earlier captures/NETWORK_IDLE call), its ledger can honestly report
         // `settled` after this load; without one we never force an attach
         // just to fill the field (null = no DevTools signal, per contract).
         val settledTracker = existingTracker(tab)
         markActionIfTracked(tab)
-        // IMP-119: start the tracker at navigate time when a session
-        // already exists, so first-request coverage is not missed.
-        startExistingSessionTracker(tab)
-        val wv = onMain { currentWebView(tab) }
         // IMP-119: arm the waiter AND mark loading before loadUrl, so a
         // fast finish can neither complete before the waiter exists nor
         // leave awaitLoadFinished returning on a stale not-loading.
@@ -533,6 +536,7 @@ class WebPortImpl(private val store: BrowserStore) :
             quality = quality,
             netError = tab.lastNetError,
             blocks = blocks,
+            blockNextOffset = blockNext,
         )
     }
 
@@ -644,61 +648,8 @@ class WebPortImpl(private val store: BrowserStore) :
     }
 
     /** Refuses model JS that would mutate / navigate / touch secrets / use the network. */
-    private fun evaluateRefusal(script: String): EvalJs.Failed? {
-        val lower = stripJsLiteralsAndComments(script).lowercase()
-        val hit = SENSITIVE_JS_TOKENS.firstOrNull { it in lower }
-            ?: return null
-        return when (hit) {
-            "fetch(", "xmlhttprequest", "websocket", "sendbeacon", "eventsource",
-            ".open(", "importscripts" ->
-                EvalJs.Failed("blocked_network", com.example.shiina.core.cap.web.ReadScriptProtocol.NETWORK_MESSAGE)
-            "location.href =", "location.assign", "location.replace", "window.open",
-            "history.pushstate", "history.replace" ->
-                EvalJs.Failed("blocked_navigation", "read scripts cannot navigate the page; use web_navigate")
-            "document.cookie", "localstorage", "sessionstorage", "indexeddb", ".cookie" ->
-                EvalJs.Failed("read_only", "read scripts cannot read cookies or web storage")
-            else -> EvalJs.Failed("read_only", "read scripts are read-only: '$hit' would change the page")
-        }
-    }
-
-    /**
-     * IMP-119: blank out JS string/template literals and comments so the
-     * token scan matches code, not text — `"fetch("` inside a string or a
-     * comment mentioning `document.cookie` must not block a safe script,
-     * and a token split across a literal boundary cannot smuggle past.
-     * Regex literals are left as-is (rare in read scripts; a `/fetch(/`
-     * regex would still trip the scan, which fails closed).
-     */
-    private fun stripJsLiteralsAndComments(script: String): String {
-        val out = StringBuilder(script.length)
-        var i = 0
-        while (i < script.length) {
-            val c = script[i]
-            when {
-                c == '/' && i + 1 < script.length && script[i + 1] == '/' -> {
-                    while (i < script.length && script[i] != '\n') { out.append(' '); i++ }
-                }
-                c == '/' && i + 1 < script.length && script[i + 1] == '*' -> {
-                    out.append("  "); i += 2
-                    while (i + 1 < script.length && !(script[i] == '*' && script[i + 1] == '/')) {
-                        out.append(if (script[i] == '\n') '\n' else ' '); i++
-                    }
-                    if (i + 1 < script.length) { out.append("  "); i += 2 }
-                }
-                c == '\'' || c == '"' || c == '`' -> {
-                    val quote = c
-                    out.append(' '); i++
-                    while (i < script.length && script[i] != quote) {
-                        if (script[i] == '\\' && i + 1 < script.length) { out.append("  "); i += 2 }
-                        else { out.append(if (script[i] == '\n') '\n' else ' '); i++ }
-                    }
-                    if (i < script.length) { out.append(' '); i++ }
-                }
-                else -> { out.append(c); i++ }
-            }
-        }
-        return out.toString()
-    }
+    private fun evaluateRefusal(script: String): EvalJs.Failed? =
+        WebPortJsSafety.evaluateRefusal(script)
 
     // ------------------------------------------------------------------
     // Tabs
@@ -1074,23 +1025,9 @@ class WebPortImpl(private val store: BrowserStore) :
         // accept both so a real select is never rejected as not_a_select.
         if (el.role != "select" && el.role != "combobox") return ActionResult.Failed("not_a_select")
         val wv = onMain { currentWebView(tab) }
-        val js = """
-            (() => {
-              const els = document.querySelectorAll('${PROBE_CANDIDATES}');
-              const el = els[${el.probeIndex}];
-              if (!el || el.tagName !== 'SELECT') return 'not_a_select';
-              for (const o of el.options) {
-                if (o.text.trim() === ${jsonString(option)} || o.value === ${jsonString(option)}) {
-                  if (o.disabled) return 'option_disabled';
-                  el.value = o.value;
-                  el.dispatchEvent(new Event('input', {bubbles:true}));
-                  el.dispatchEvent(new Event('change', {bubbles:true}));
-                  return 'applied';
-                }
-              }
-              return 'no_such_option';
-            })()
-        """.trimIndent()
+        // IMP-119: quoted selector via the pure builder (the old unquoted
+        // $PROBE_CANDIDATES interpolation was a JS SyntaxError).
+        val js = WebPortJsSafety.selectOptionJs(el.probeIndex, option)
         val result = evalJsBlocking(wv, js, READ_SCRIPT_TIMEOUT_MS)?.trim('"')
         return when (result) {
             "applied" -> ActionResult.Ok(changed = true)
@@ -1588,12 +1525,18 @@ class WebPortImpl(private val store: BrowserStore) :
     }
 
     /** Suspending evaluateJavascript on the main thread with a timeout.
-     *  The callback resumes the continuation directly (IMP-119: no latch
-     *  polling, no busy-wait on the main dispatcher). */
+     *  IMP-119: no CountDownLatch and no nested `withContext(Main)` inside
+     *  the bridge — the old code held Main waiting for a callback that
+     *  also needed Main (deadlock). Instead the evaluation is posted to
+     *  Main via [mainHandler], the caller suspends in
+     *  [suspendCancellableCoroutine], and the WebView callback resumes it
+     *  (or drops the result if the timeout already cancelled it), so the
+     *  caller never blocks a thread. evaluateJavascript has no cancel;
+     *  a late script may still run page-side, but nothing reads it. */
     private suspend fun evalJsBlocking(wv: WebView, js: String, timeoutMs: Long): String? {
         return withTimeoutOrNull(timeoutMs) {
-            withContext(Dispatchers.Main.immediate) {
-                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine { cont ->
+                mainHandler.post {
                     wv.evaluateJavascript(js) { v ->
                         if (cont.isActive) cont.resume(v)
                     }
@@ -1685,19 +1628,128 @@ class WebPortImpl(private val store: BrowserStore) :
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
         /** Candidate selector shared by the probe, centre re-resolution and typing. */
-        internal const val PROBE_CANDIDATES =
-            "a[href],button,input,select,textarea,[role=button],[role=link],[role=searchbox]," +
-                "[role=textbox],[contenteditable=true],[tabindex]"
+        internal const val PROBE_CANDIDATES = WebPortJsSafety.PROBE_CANDIDATES
 
-        internal val SENSITIVE_JS_TOKENS: List<String> = listOf(
-            "fetch(", "xmlhttprequest", "websocket", "sendbeacon", "eventsource", "importscripts",
-            ".click(", ".focus(", ".submit(", ".remove(", ".append", ".prepend", ".insertafter",
-            ".insertbefore", ".replacechildren", ".setattribute", ".removeattribute",
-            ".style.", "textcontent =", "innerhtml =", "innertext =", "outerhtml =",
-            ".value =", "location.href =", "location.assign", "location.replace",
-            "window.open", "history.pushstate", "history.replace", "document.cookie",
-            "localstorage", "sessionstorage", "indexeddb", ".cookie", "eval(", "function(",
-        )
+        internal val SENSITIVE_JS_TOKENS: List<String> = WebPortJsSafety.SENSITIVE_JS_TOKENS
+    }
+}
+
+/**
+ * IMP-119 pure JVM helpers for [WebPortImpl]'s JS safety scan and selector
+ * quoting. Kept Android-free so the refusal logic (literal/comment-aware
+ * token scan), the [selectOption] script builder and the probe-query
+ * embedding are unit-testable without a WebView.
+ */
+internal object WebPortJsSafety {
+
+    /** Candidate selector shared by the probe, centre re-resolution and typing. */
+    const val PROBE_CANDIDATES =
+        "a[href],button,input,select,textarea,[role=button],[role=link],[role=searchbox]," +
+            "[role=textbox],[contenteditable=true],[tabindex]"
+
+    val SENSITIVE_JS_TOKENS: List<String> = listOf(
+        "fetch(", "xmlhttprequest", "websocket", "sendbeacon", "eventsource", "importscripts",
+        ".click(", ".focus(", ".submit(", ".remove(", ".append", ".prepend", ".insertafter",
+        ".insertbefore", ".replacechildren", ".setattribute", ".removeattribute",
+        ".style.", "textcontent =", "innerhtml =", "innertext =", "outerhtml =",
+        ".value =", "location.href =", "location.assign", "location.replace",
+        "window.open", "history.pushstate", "history.replace", "document.cookie",
+        "localstorage", "sessionstorage", "indexeddb", ".cookie", "eval(", "function(",
+    )
+
+    /** A JS single-quoted string literal for [PROBE_CANDIDATES] (backslash/quote/newline escaped). */
+    fun quotedProbeCandidates(): String = "'" + escapeJsSingleQuoted(PROBE_CANDIDATES) + "'"
+
+    fun escapeJsSingleQuoted(value: String): String = buildString(value.length) {
+        for (c in value) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '\'' -> append("\\'")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                else -> append(c)
+            }
+        }
+    }
+
+    /** The [WebPortImpl.selectOption] script. IMP-119: the selector is a
+     *  quoted JS string (the old unquoted `$PROBE_CANDIDATES` interpolated
+     *  raw `a[href],...` as JS code — a SyntaxError on every select). */
+    fun selectOptionJs(probeIndex: Int, option: String): String {
+        val jsOption = JsonPrimitive(option).toString()
+        return """
+            (() => {
+              const els = document.querySelectorAll(${quotedProbeCandidates()});
+              const el = els[$probeIndex];
+              if (!el || el.tagName !== 'SELECT') return 'not_a_select';
+              for (const o of el.options) {
+                if (o.text.trim() === $jsOption || o.value === $jsOption) {
+                  if (o.disabled) return 'option_disabled';
+                  el.value = o.value;
+                  el.dispatchEvent(new Event('input', {bubbles:true}));
+                  el.dispatchEvent(new Event('change', {bubbles:true}));
+                  return 'applied';
+                }
+              }
+              return 'no_such_option';
+            })()
+        """.trimIndent()
+    }
+
+    /** Refuses model JS that would mutate / navigate / touch secrets / use the network. */
+    fun evaluateRefusal(script: String): EvalJs.Failed? {
+        val lower = stripJsLiteralsAndComments(script).lowercase()
+        val hit = SENSITIVE_JS_TOKENS.firstOrNull { it in lower } ?: return null
+        return when (hit) {
+            "fetch(", "xmlhttprequest", "websocket", "sendbeacon", "eventsource",
+            ".open(", "importscripts" ->
+                EvalJs.Failed("blocked_network", com.example.shiina.core.cap.web.ReadScriptProtocol.NETWORK_MESSAGE)
+            "location.href =", "location.assign", "location.replace", "window.open",
+            "history.pushstate", "history.replace" ->
+                EvalJs.Failed("blocked_navigation", "read scripts cannot navigate the page; use web_navigate")
+            "document.cookie", "localstorage", "sessionstorage", "indexeddb", ".cookie" ->
+                EvalJs.Failed("read_only", "read scripts cannot read cookies or web storage")
+            else -> EvalJs.Failed("read_only", "read scripts are read-only: '$hit' would change the page")
+        }
+    }
+
+    /**
+     * IMP-119: blank out JS string/template literals and comments so the
+     * token scan matches code, not text — `"fetch("` inside a string or a
+     * comment mentioning `document.cookie` must not block a safe script,
+     * and a token split across a literal boundary cannot smuggle past.
+     * Regex literals are left as-is (rare in read scripts; a `/fetch(/`
+     * regex would still trip the scan, which fails closed).
+     */
+    fun stripJsLiteralsAndComments(script: String): String {
+        val out = StringBuilder(script.length)
+        var i = 0
+        while (i < script.length) {
+            val c = script[i]
+            when {
+                c == '/' && i + 1 < script.length && script[i + 1] == '/' -> {
+                    while (i < script.length && script[i] != '\n') { out.append(' '); i++ }
+                }
+                c == '/' && i + 1 < script.length && script[i + 1] == '*' -> {
+                    out.append("  "); i += 2
+                    while (i + 1 < script.length && !(script[i] == '*' && script[i + 1] == '/')) {
+                        out.append(if (script[i] == '\n') '\n' else ' '); i++
+                    }
+                    if (i + 1 < script.length) { out.append("  "); i += 2 }
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val quote = c
+                    out.append(' '); i++
+                    while (i < script.length && script[i] != quote) {
+                        if (script[i] == '\\' && i + 1 < script.length) { out.append("  "); i += 2 }
+                        else { out.append(if (script[i] == '\n') '\n' else ' '); i++ }
+                    }
+                    if (i < script.length) { out.append(' '); i++ }
+                }
+                else -> { out.append(c); i++ }
+            }
+        }
+        return out.toString()
     }
 }
 
@@ -2022,7 +2074,7 @@ private const val VIEWPORT_CSS_JS = """
 
 private fun centreJs(probeIndex: Int): String = """
     (() => {
-      const els = document.querySelectorAll('${WebPortImpl.PROBE_CANDIDATES}');
+      const els = document.querySelectorAll(${WebPortJsSafety.quotedProbeCandidates()});
       const el = els[$probeIndex];
       if (!el) return 'null';
       const r = el.getBoundingClientRect();
@@ -2049,7 +2101,7 @@ private fun setValueJs(probeIndex: Int, text: String, append: Boolean): String {
     }
     return """
         (() => {
-          const els = document.querySelectorAll('${WebPortImpl.PROBE_CANDIDATES}');
+          const els = document.querySelectorAll(${WebPortJsSafety.quotedProbeCandidates()});
           const el = els[$probeIndex];
           if (!el) return 'false';
           try { $mode } catch (e) { return 'false'; }

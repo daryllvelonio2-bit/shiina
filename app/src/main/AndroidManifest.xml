@@ -85,9 +85,17 @@
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
+    <!-- IMP-111: no system backup. Sealed/keystore-bound stores (provider
+         and media keys, OAuth tokens, lock-screen PIN, voice credentials,
+         env/websearch keys) cannot be restored on another device, and a
+         hand-picked exclude list drifts as stores are added. Backups are
+         the app's own encrypted BackupEngine/zip exports instead (which
+         never read system backup). fullBackupContent/dataExtractionRules
+         stay referenced (still parsed below API 31 / for device transfer
+         metadata) and exclude every secret store as defense in depth. -->
     <application
         android:name=".ShiinaApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
@@ -166,6 +174,21 @@
         <service
             android:name=".capsule.CapsuleService"
             android:exported="false" />
+
+        <!-- IMP-131: QS-tile cold-start trampoline. A tile tap runs in a
+             background process where startService throws on API 26+;
+             this invisible activity (NoDisplay, noHistory) brings the
+             process foreground-visible, performs the plain startService
+             for CapsuleService, persists the enabled wish only if the
+             start was accepted, then finishes. -->
+        <activity
+            android:name=".capsule.CapsuleTileLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/capsule_tile_label"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Quick Settings tile (P179): toggles the same persisted capsule
              switch as Floating capsule settings. -->

@@ -16,6 +16,7 @@ import com.example.shiina.core.model.ImageRequest
 import com.example.shiina.core.model.ImageResponse
 import com.example.shiina.core.model.VideoCapabilities
 import com.example.shiina.core.model.VideoJobStage
+import com.example.shiina.core.workspace.AtomicFiles
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -303,8 +304,10 @@ object MediaHistoryStore {
     // IMP-133: load-then-append is a read-modify-write over a shared .tmp;
     // serialize every history mutation (and the tmp write itself) so two
     // concurrent generations/appends cannot lose rows or tear the file.
+    // The whole read-modify-write runs under [writeLock], so a generation
+    // counter would never observe a superseded snapshot — the lock is the
+    // guard; [AtomicFiles.write] under it owns the atomic temp+rename.
     private val writeLock = Any()
-    private var generation = 0L
 
     fun mediaDir(context: Context): File =
         File(context.filesDir, "media").apply { if (!exists()) mkdirs() }
@@ -347,7 +350,6 @@ object MediaHistoryStore {
             createdAtMs = System.currentTimeMillis(),
         )
         synchronized(writeLock) {
-            generation++
             val rows = loadImagesUnlocked(context) + row
             writeJson(imagesFile(context), JSONArray().apply {
                 rows.forEach { r ->
@@ -408,7 +410,6 @@ object MediaHistoryStore {
             createdAtMs = System.currentTimeMillis(),
         )
         synchronized(writeLock) {
-            generation++
             val rows = loadVideosUnlocked(context) + row
             writeJson(videosFile(context), JSONArray().apply {
                 rows.forEach { r ->
@@ -433,18 +434,20 @@ object MediaHistoryStore {
 
     private fun writeJson(file: File, arr: JSONArray) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(arr.toString())
-        // IMP-133: never fall back to a direct write over the live file —
-        // a crash mid-write would corrupt it. Atomic move or keep old.
+        // IMP-133: route through core AtomicFiles (temp write + fsync +
+        // atomic move) instead of hand-rolling the shared .tmp here.
+        // Fallback.None: a failed move leaves the temp for the caller to
+        // see and keeps the previous live file rather than overwriting it
+        // directly mid-write.
         val moved = runCatching {
-            java.nio.file.Files.move(
-                tmp.toPath(), file.toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            AtomicFiles.write(
+                file, arr.toString(),
+                durable = true,
+                move = AtomicFiles.Move.AtomicThenRename,
+                fallback = AtomicFiles.Fallback.None,
             )
-        }.isSuccess || tmp.renameTo(file)
-        if (!moved) runCatching { tmp.delete() }
+        }.getOrDefault(false)
+        if (!moved) runCatching { AtomicFiles.tempFor(file).delete() }
     }
 }
 

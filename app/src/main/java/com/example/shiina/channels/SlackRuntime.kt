@@ -57,7 +57,18 @@ class SlackRuntime(
     override val channel = SlackChannelAdapter(
         api = api,
         state = runtimeState,
-        images = ChannelImages(app.filesDir, ChannelImages.contentResolverOpener(app)),
+        images = ChannelImages(app.filesDir, ChannelImages.contentResolverOpener(app))
+            .also { imgs ->
+                // IMP-182: outbound task media (screenshot frames are
+                // pixel-store bytes; generated photos live under the
+                // originating conversation's sandbox workspace).
+                imgs.workspaceDirFor = { threadId ->
+                    com.example.shiina.files.SandboxWorkspaceDirs.dirFor(
+                        app,
+                        ThreadConversationMap(app).conversationOf(threadId) ?: threadId,
+                    )
+                }
+            },
         reportImageFailure = ::reportNotice,
         activeAsk = ::activeAsk,
     )

@@ -69,6 +69,9 @@ class ShiinaInCallService : InCallService() {
     private var audioPipeline: StandardAudioPipeline? = null
     private var capturedWav: java.io.File? = null
     private var transcriptionAttached: Boolean = false
+    // IMP-141 multi-call: which call owns the current capture. Removing a
+    // non-owner call must not stop the owner's capture.
+    private var captureOwnerKey: String? = null
 
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -149,17 +152,28 @@ class ShiinaInCallService : InCallService() {
         super.onCallRemoved(call)
         pendingAnswers.remove(callKey(call))?.let { handler.removeCallbacks(it) }
         call.unregisterCallback(callback)
-        val snapshot = CallStateHolder.current.value
+        // IMP-141 multi-call: history for THIS call uses its OWN last
+        // snapshot — never CallStateHolder.current (which, after
+        // promotion, is the OTHER call) — so call 1 keeps its own
+        // number/duration when a second call is waiting/ends first.
+        val snapshot = CallStateHolder.snapshotFor(call)
+            ?: CallStateHolder.current.value.takeIf { it?.telecomId == callKey(call) }
         // IMP-180: stop capture first so the WAV is complete, then seal
         // transcript/summary onto the history record (async: STT + LLM
-        // are IO work; Telecom removal must stay prompt).
-        val wav = capturedWav
-        capturedWav = null
-        val wasAttached = transcriptionAttached
-        transcriptionAttached = false
-        audioPipeline?.stopCapture()
-        audioPipeline?.release()
-        audioPipeline = null
+        // are IO work; Telecom removal must stay prompt). IMP-141: only
+        // stop when the removed call OWNS the capture — removing a
+        // call-waiting second call must not kill the surviving call's
+        // recording/transcription.
+        val wav = if (captureOwnerKey == null || captureOwnerKey == callKey(call)) capturedWav else null
+        val wasAttached = if (captureOwnerKey == null || captureOwnerKey == callKey(call)) transcriptionAttached else false
+        if (captureOwnerKey == null || captureOwnerKey == callKey(call)) {
+            capturedWav = null
+            transcriptionAttached = false
+            captureOwnerKey = null
+            audioPipeline?.stopCapture()
+            audioPipeline?.release()
+            audioPipeline = null
+        }
         scope.launch {
             runCatching {
                 CallSummaryRecorder.recordFinished(this@ShiinaInCallService, call, snapshot)
@@ -220,7 +234,12 @@ class ShiinaInCallService : InCallService() {
                 }
             }
         }
+        // IMP-141: the survivor may become ACTIVE next; restart capture
+        // for it once the owner has ended (no-op while a call is on
+        // hold/ringing — maybeStartCapture gates on STATE_ACTIVE).
         CallStateHolder.onCallRemoved(call)
+        val survivor = CallStateHolder.telecomCall()
+        if (survivor != null && survivor !== call) maybeStartCapture(survivor)
     }
 
     /**
@@ -234,7 +253,11 @@ class ShiinaInCallService : InCallService() {
     private fun maybeStartCapture(call: Call) {
         if (callState(call) != Call.STATE_ACTIVE) return
         if (transcriptionAttached) return
+        // IMP-141: single mic capture owned by one call at a time; the
+        // owner key is recorded so removing another call never stops it,
+        // and once the owner ends the survivor can start its own capture.
         val key = callKey(call)
+        if (captureOwnerKey != null && captureOwnerKey != key) return
         val number = call.details?.handle?.schemeSpecificPart
         val pipeline = audioPipeline ?: StandardAudioPipeline(this).also { audioPipeline = it }
         val wavFile = java.io.File(pipeline.captureDir(), "call-$key-${System.currentTimeMillis()}.wav")
@@ -247,6 +270,7 @@ class ShiinaInCallService : InCallService() {
             summarizer = LlmCallSummarizer(this),
         )
         transcriptionAttached = started || recording
+        if (transcriptionAttached) captureOwnerKey = key
     }
 
     /** Stable per-call key without deprecated Call.state/Call.id: Details.creationTimeMillis. */

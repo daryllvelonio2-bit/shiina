@@ -125,4 +125,79 @@ class PlanTimelineTest {
         assertTrue(plain.scheduleOk)
         assertTrue(plain.condition == null)
     }
+
+    @Test fun missedSlotTimesListRealSlotsCapped() {
+        val now = 1_000_000L
+        // Interval: every 60s step from the stored slot, oldest first.
+        val interval = def("i", now - 130_000, intervalMs = 60_000)
+        assertEquals(
+            listOf(now - 130_000, now - 70_000, now - 10_000),
+            missedSlotTimes(interval, now),
+        )
+        // Cap matches catchUpRunCount's RUN_EACH ceiling (24).
+        val ancient = def("a", 0, intervalMs = 1_000)
+        assertEquals(24, missedSlotTimes(ancient, now).size)
+        // Calendar: real daily slots.
+        val mon = java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli()
+        val daily = def("daily", mon).copy(calendarTime = "09:00", calendarZone = "UTC")
+        val thu = java.time.Instant.parse("2026-01-08T10:00:00Z").toEpochMilli()
+        assertEquals(
+            listOf(
+                java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli(),
+                java.time.Instant.parse("2026-01-06T09:00:00Z").toEpochMilli(),
+                java.time.Instant.parse("2026-01-07T09:00:00Z").toEpochMilli(),
+                java.time.Instant.parse("2026-01-08T09:00:00Z").toEpochMilli(),
+            ),
+            missedSlotTimes(daily, thu),
+        )
+        // One-shot: exactly its stored slot. Future/disabled: none.
+        assertEquals(listOf(mon), missedSlotTimes(def("one", mon), mon + 5))
+        assertTrue(missedSlotTimes(def("f", now + 1, intervalMs = 60_000), now).isEmpty())
+        assertTrue(missedSlotTimes(interval.copy(enabled = false), now).isEmpty())
+    }
+
+    @Test fun skipMissedAdvanceMovesRepeatingAndDisablesOneShot() {
+        val now = 1_000_000L
+        val skip = CatchUpPolicy.SKIP_MISSED
+        // Repeating interval plan: advances to the next future slot.
+        val interval = def("i", now - 130_000, intervalMs = 60_000, policy = skip)
+        val nextInterval = skipMissedAdvance(interval, now)
+        assertEquals(now + 50_000, nextInterval?.nextAtMs)
+        assertEquals(true, nextInterval?.enabled)
+        // Repeating calendar plan: advances to the next future day slot.
+        val mon = java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli()
+        val daily = def("daily", mon, policy = skip).copy(calendarTime = "09:00", calendarZone = "UTC")
+        val thu = java.time.Instant.parse("2026-01-08T10:00:00Z").toEpochMilli()
+        val nextDaily = skipMissedAdvance(daily, thu)
+        assertEquals(java.time.Instant.parse("2026-01-09T09:00:00Z").toEpochMilli(), nextDaily?.nextAtMs)
+        // One-shot: no future slot exists — disable, never run late.
+        val oneShot = def("one", now - 5, policy = skip)
+        val skipped = skipMissedAdvance(oneShot, now)
+        assertEquals(false, skipped?.enabled)
+        assertEquals(now - 5, skipped?.nextAtMs)
+        // Nothing to skip: not overdue, disabled, or a non-skip policy.
+        assertEquals(null, skipMissedAdvance(def("f", now + 1_000, policy = skip), now))
+        assertEquals(null, skipMissedAdvance(interval.copy(enabled = false), now))
+        assertEquals(null, skipMissedAdvance(def("o", now - 130_000, intervalMs = 60_000), now))
+    }
+
+    @Test fun dryRunSkipMissedNeverWouldFire() = kotlinx.coroutines.runBlocking {
+        val zone = java.time.ZoneId.of("UTC")
+        val now = java.time.Instant.parse("2026-01-05T10:00:00Z").toEpochMilli()
+        val mon9 = java.time.Instant.parse("2026-01-05T09:00:00Z").toEpochMilli()
+        // Overdue SKIP_MISSED with a met condition: still never fires now.
+        val skipDue = def("s", mon9, policy = CatchUpPolicy.SKIP_MISSED)
+            .copy(conditionGoal = "always true")
+        val dry = dryRunPlan(skipDue, now, zone, check = {
+            ConditionOutcome.Checked(met = true, evidence = "ok")
+        })
+        assertTrue(dry.scheduleOk)
+        assertTrue(!dry.wouldFireNow)
+        // Same plan under RUN_EACH/CatchUpOnce would fire (condition met).
+        val eachDue = skipDue.copy(catchUpPolicyId = CatchUpPolicy.RUN_EACH.id)
+        val dryEach = dryRunPlan(eachDue, now, zone, check = {
+            ConditionOutcome.Checked(met = true, evidence = "ok")
+        })
+        assertTrue(dryEach.wouldFireNow)
+    }
 }

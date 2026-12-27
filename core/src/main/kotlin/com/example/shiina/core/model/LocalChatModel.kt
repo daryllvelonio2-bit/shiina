@@ -11,9 +11,14 @@ package com.example.shiina.core.model
  * for tools anyway, they are ignored rather than faked — the reply is
  * still the server's real text.
  *
- * Failures surface as [LocalLlmTransport.LocalTransportException] with a
- * plain reason (nothing listening there, HTTP error with the server's own
- * detail, or an empty reply), never as an invented answer.
+ * Failures surface as [ModelError]s (network for a missing loopback
+ * server, the shared HTTP mapping for server errors, bad-response for an
+ * unreadable/empty reply, stream-cut for a truncated stream), never as
+ * an invented answer — so the caller's retry and failover machinery
+ * treats a local server exactly like any other provider. Older
+ * [LocalLlmTransport.LocalTransportException]s are also mapped where they
+ * still arise (probe paths), via [ProviderModelFactory.probeReason] in
+ * the app layer.
  */
 class LocalChatModel(
     private val transport: LocalLlmTransport,

@@ -60,10 +60,18 @@ data class SavedChannelImage(
  *   suffixes. The path handed to the task is `/workspace/inbox/...`
  *   (AttachmentLines form), matching what chat attachments use.
  * - Outbound [Delivery.Image] verification follows the core contract:
- *   only files this task exported (inbox files whose size — and sha256
- *   when the delivery carries one — match, or size>0 content:// URIs the
- *   task screen exported) may leave the device. Anything else is refused
+ *   only files this task exported may leave the device — inbox files
+ *   whose size (and sha256 when carried) match, `screens/...` frames
+ *   the pixel store holds under (runId, mediaId), generated photos
+ *   under the conversation workspace (`out/images/...`), or size>0
+ *   content:// URIs the task screen exported. Anything else is refused
  *   before a byte is read for sending.
+ *
+ * IMP-182: task result media (screenshots + generated photos) rides
+ * [verify]/[readWithExport] beside the inbox form. The workspace root
+ * is injected by the channel runtimes ([workspaceDirFor]) so the
+ * verify/read stay inside the one conversation workspace; a delivery
+ * naming another conversation's file must not verify.
  *
  * No image resizing here: Shiina's read_file prepares images for the
  * model on demand (core), unlike Shiina's ingest-time downscale. Named for
@@ -72,6 +80,13 @@ data class SavedChannelImage(
 class ChannelImages(
     private val filesDir: File,
     exportOpener: ((String) -> InputStream?)? = null,
+    /**
+     * IMP-182: conversationId -> sandbox workspace dir (the
+     * `filesDir/workspaces/...` root of generated photos / inbox
+     * copies). Wired by the channel runtimes; null keeps the pre-182
+     * inbox-only contract (outbound workspace files refuse).
+     */
+    @Volatile var workspaceDirFor: ((String) -> File?)? = null,
 ) {
     /** filesDir/workspace/<threadId>/inbox — threadIds are channel-scoped and filesystem-safe by construction. */
     fun inboxDir(threadId: String): File = File(File(File(filesDir, "workspace"), threadId), "inbox")
@@ -108,14 +123,40 @@ class ChannelImages(
     /** Outbound gate: the delivery must name a real exported file, verified before upload. */
     suspend fun verify(peer: ChannelPeer, image: Delivery.Image): Boolean = withContext(Dispatchers.IO) {
         val relative = image.uri.removePrefix("/workspace/").trimStart('/')
-        if (relative.startsWith("inbox/")) {
-            val f = File(inboxDir(peer.threadId), relative.removePrefix("inbox/"))
-            if (!f.isFile || f.length() != image.size) return@withContext false
-            if (image.sha256 == null) return@withContext true
-            sha256Hex(f.readBytes()).equals(image.sha256, ignoreCase = true)
-        } else {
-            // Task-exported content:// images: size>0 is the export contract.
-            image.uri.startsWith("content://") && image.size > 0L
+        when {
+            relative.startsWith("inbox/") -> {
+                val f = File(inboxDir(peer.threadId), relative.removePrefix("inbox/"))
+                if (!f.isFile || f.length() != image.size) return@withContext false
+                if (image.sha256 == null) return@withContext true
+                sha256Hex(f.readBytes()).equals(image.sha256, ignoreCase = true)
+            }
+            relative.startsWith("screens/") -> {
+                // IMP-182: a screenshot frame. The pixel store holds the
+                // bytes under (runId, mediaId); both parse from the file
+                // name (`<runId>_<mediaId>.png`, runId sanitized). Size
+                // must match exactly; a sha256, when carried, must too.
+                val frame = parseScreenFrame(relative.removePrefix("screens/")) ?: return@withContext false
+                val bytes = com.example.shiina.chat.SourcePixelStore.get(frame.first, frame.second)
+                    ?: return@withContext false
+                if (bytes.size.toLong() != image.size) return@withContext false
+                image.sha256 == null || sha256Hex(bytes).equals(image.sha256, ignoreCase = true)
+            }
+            workspaceDirFor != null && isWorkspaceExportPath(relative) -> {
+                // IMP-182: generated photo under the conversation
+                // workspace (out/images/...). The delivery names the
+                // file by its conversation-relative path; it verifies
+                // only against THIS peer's conversation workspace.
+                val root = workspaceDirFor?.invoke(peer.threadId)?.canonicalFile ?: return@withContext false
+                val f = File(root, relative).canonicalFile
+                if (!f.path.startsWith(root.path + File.separator)) return@withContext false
+                if (!f.isFile || f.length() != image.size) return@withContext false
+                if (image.sha256 == null) return@withContext true
+                sha256Hex(f.readBytes()).equals(image.sha256, ignoreCase = true)
+            }
+            else -> {
+                // Task-exported content:// images: size>0 is the export contract.
+                image.uri.startsWith("content://") && image.size > 0L
+            }
         }
     }
 
@@ -124,10 +165,31 @@ class ChannelImages(
             throw IOException("content:// exports must go through readWithExport (ContentResolver opener wired by the channel runtimes): ${image.uri}")
         }
         val relative = image.uri.removePrefix("/workspace/").trimStart('/')
-        require(relative.startsWith("inbox/")) { "Outbound image outside inbox: ${image.uri}" }
-        val f = File(inboxDir(peer.threadId), relative.removePrefix("inbox/"))
-        require(f.isFile) { "Outbound image missing: ${image.uri}" }
-        f.readBytes()
+        when {
+            relative.startsWith("inbox/") -> {
+                val f = File(inboxDir(peer.threadId), relative.removePrefix("inbox/"))
+                require(f.isFile) { "Outbound image missing: ${image.uri}" }
+                f.readBytes()
+            }
+            relative.startsWith("screens/") -> {
+                // IMP-182: screenshot frame bytes from the pixel store.
+                val frame = parseScreenFrame(relative.removePrefix("screens/"))
+                    ?: throw IOException("Outbound screenshot frame malformed: ${image.uri}")
+                com.example.shiina.chat.SourcePixelStore.get(frame.first, frame.second)
+                    ?: throw IOException("Outbound screenshot frame missing: ${image.uri}")
+            }
+            isWorkspaceExportPath(relative) -> {
+                val root = workspaceDirFor?.invoke(peer.threadId)?.canonicalFile
+                    ?: throw IOException("No workspace dir wired for outbound image: ${image.uri}")
+                val f = File(root, relative).canonicalFile
+                require(f.path.startsWith(root.path + File.separator)) {
+                    "Outbound image outside workspace: ${image.uri}"
+                }
+                require(f.isFile) { "Outbound image missing: ${image.uri}" }
+                f.readBytes()
+            }
+            else -> throw IOException("Outbound image outside inbox: ${image.uri}")
+        }
     }
 
     /**
@@ -163,6 +225,36 @@ class ChannelImages(
                     input.readBytes()
                 }
             } ?: throw IOException("Cannot read exported image: ${image.uri}")
+        }
+    }
+
+    /**
+     * IMP-182: parse a `screens/` frame file name back to its pixel
+     * store key: `<runId>_<mediaId>.png|jpg` (runId sanitized, may be
+     * empty for the legacy unscoped key). Malformed names (no numeric
+     * media id) return null. Pure, so the rule is unit-testable.
+     */
+    private fun parseScreenFrame(fileName: String): Pair<String?, Int>? {
+        val base = fileName.substringBeforeLast('.', "")
+        if (base.isEmpty()) return null
+        val mediaId = base.substringAfterLast('_').toIntOrNull() ?: return null
+        val runPart = if ('_' in base) base.substringBeforeLast('_') else ""
+        return runPart.takeIf { it.isNotBlank() } to mediaId
+    }
+
+    /**
+     * IMP-182: a workspace-relative path an outbound delivery may name:
+     * generated photos under `out/images/...` only. Everything else
+     * (other dirs, `..`, absolute) refuses — a delivery must never read
+     * an arbitrary workspace file.
+     */
+    private fun isWorkspaceExportPath(relative: String): Boolean {
+        if (!relative.startsWith("out/images/")) return false
+        if (relative.contains("..") || relative.contains('\\')) return false
+        val name = relative.substringAfterLast('/')
+        return name.lowercase().let {
+            it.endsWith(".png") || it.endsWith(".jpg") || it.endsWith(".jpeg") ||
+                it.endsWith(".webp") || it.endsWith(".gif")
         }
     }
 

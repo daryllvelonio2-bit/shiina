@@ -303,18 +303,16 @@ object PlanScheduler {
             val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(plan.definition.catchUpPolicyId)
             if (policy == com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED) {
                 // Advance to the next future slot and persist; nothing to catch up.
+                // IMP-183: repeating plans advance, one-shots disable (no
+                // future slot to advance to — never run them late).
                 runCatching {
-                    val next = com.example.shiina.core.trigger.upcoming(plan.definition, nowMs, 1).firstOrNull()
-                    if (next != null && next > plan.nextRunMs) {
-                        com.example.shiina.keepalive.LocalScheduleAdmin.upsert(app, plan.definition.copy(nextAtMs = next))
+                    val advanced = com.example.shiina.core.trigger.skipMissedAdvance(plan.definition, nowMs)
+                    if (advanced != null) {
+                        com.example.shiina.keepalive.LocalScheduleAdmin.upsert(app, advanced)
                     }
                 }
             } else if (policy == com.example.shiina.core.trigger.CatchUpPolicy.RUN_EACH) {
-                val count = com.example.shiina.core.trigger.catchUpRunCount(plan.definition, nowMs, policy)
-                if (count <= 0) return@forEach
-                // Replay times: the stored slot plus each interval/calendar
-                // step strictly before now, same order the runs were missed.
-                val slots = runEachSlotTimes(plan.definition, nowMs, count)
+                val slots = com.example.shiina.core.trigger.missedSlotTimes(plan.definition, nowMs)
                 slots.forEach { slotMs ->
                     DueLedger.record(app, plan.id, slotMs, source, nowMs)
                 }
@@ -325,35 +323,6 @@ object PlanScheduler {
             }
         }
         return recorded
-    }
-
-    /** IMP-183: the [count] missed slot times for a RUN_EACH plan, oldest first. */
-    private fun runEachSlotTimes(
-        def: com.example.shiina.core.trigger.TriggerDefinition,
-        nowMs: Long,
-        count: Int,
-    ): List<Long> {
-        if (count <= 0) return emptyList()
-        val interval = def.intervalMs
-        return if (interval != null && interval > 0) {
-            (0 until count).map { i -> def.nextAtMs + i * interval }.filter { it <= nowMs }
-        } else if (def.calendarTime != null) {
-            val times = mutableListOf<Long>()
-            var at = def.nextAtMs
-            repeat(count) {
-                if (at > nowMs) return@repeat
-                times += at
-                at = runCatching {
-                        com.example.shiina.core.trigger.nextCalendarAt(
-                            def.calendarClocks(), def.calendarZone!!, def.calendarDays, at,
-                        )
-                    }.getOrElse { return times }
-                if (at <= 0L) return times
-            }
-            times
-        } else {
-            listOf(def.nextAtMs)
-        }
     }
 }
 
@@ -459,6 +428,13 @@ class DigestAlarmReceiver : BroadcastReceiver() {
             val slot = com.example.shiina.notifications.ProactiveDigest.dueSlot(
                 now, prefs.morning, prefs.evening, prefs.lastMorningDay, prefs.lastEveningDay,
             ) ?: return@runCatching
+            val day = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            // Window opens at the PREVIOUS delivery; read it before the
+            // claim rewrites the mark to now.
+            val sinceMs = prefs.lastDeliveredMs
+            // Claim first (exactly once): the stamp lands before the post,
+            // so a crash mid-post can lose one card but never duplicate it.
+            if (!prefs.tryClaimSlot(slot, day, now)) return@runCatching
             // Cold start: the in-memory inbox is empty because the listener
             // service never ran in this process. Fall back to the recorded
             // snapshot (the same source the settings page reads), mapped to
@@ -466,6 +442,7 @@ class DigestAlarmReceiver : BroadcastReceiver() {
             // instead of silently marking the day done with nothing posted.
             // Live runtime present: use its inbox (admitted + shaped) and
             // drop flagged keys from the hint board (low-priority only).
+            // Both paths are windowed to what arrived since the last card.
             val runtime = com.example.shiina.notifications.ProactiveRuntime.current()
             val appLabel: (String) -> String = { pkg ->
                 runCatching {
@@ -475,23 +452,40 @@ class DigestAlarmReceiver : BroadcastReceiver() {
             }
             val records: List<com.example.shiina.core.proactive.NoticeRecord> = if (runtime != null) {
                 val flagged = runtime.hints.value.list.filter { !it.seen }.map { it.key }.toSet()
-                com.example.shiina.notifications.ProactiveDigest.lowPriority(
-                    runtime.inbox.snapshot().records, flagged,
+                com.example.shiina.notifications.ProactiveDigest.since(
+                    com.example.shiina.notifications.ProactiveDigest.lowPriority(
+                        runtime.inbox.snapshot().records, flagged,
+                    ),
+                    sinceMs,
                 )
             } else {
                 val recorded = if (com.example.shiina.a11y.ShiinaNotificationListener.isEnabled()) {
                     com.example.shiina.a11y.ShiinaNotificationListener.snapshot()
                 } else emptyList()
                 val rules = com.example.shiina.notifications.NotificationRulesStore.load(ctx)
-                recorded
+                // Same read-apps gate ingest applies (BlockedApps +
+                // AppAccessStore blocked set, exactly as the runtime reads
+                // it): the cold path must not card apps outside the
+                // whitelist just because the listener recorded them.
+                val allowed = com.example.shiina.notifications.NoticeAllowStore(
+                    com.example.shiina.notifications.NoticeAllowStore.fileIn(ctx.filesDir),
+                ).current()
+                val blocked = runCatching {
+                    com.example.shiina.settings.AppAccessStore.state(ctx).blocked
+                }.getOrDefault(emptySet())
+                // Same dedup + sanitize the live ingest path applies
+                // (NoticeFilter.sanitize in admit; dedupByKey here):
+                // raw listener text never reaches the card unsanitized.
+                com.example.shiina.notifications.NotificationReadModel.dedupByKey(recorded)
                     .filter { com.example.shiina.notifications.NotificationReadModel.passes(it, rules, now) }
+                    .filter { com.example.shiina.notifications.BlockedApps.readable(it.packageName, allowed, blocked) }
                     .map { com.example.shiina.notifications.NotificationReadModel.toCoreRecord(it) }
+                    .let { com.example.shiina.notifications.ProactiveDigest.sanitized(it) }
+                    .let { com.example.shiina.notifications.ProactiveDigest.since(it, sinceMs) }
             }
             val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, records, appLabel)
                 ?: com.example.shiina.notifications.ProactiveDigest.emptyCard(slot)
             com.example.shiina.notifications.NoticeTalks(ctx).post(text, slot.label, now)
-            val day = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
-            if (slot == com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) prefs.lastMorningDay = day else prefs.lastEveningDay = day
         }
     }
 }

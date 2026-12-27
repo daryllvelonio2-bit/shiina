@@ -210,11 +210,14 @@ class MemoryRuntime(context: Context) {
         taskMemory().clearAll()
         taskMemoryFile().wipe()
         stripMemory(null)
-        // Rebuild the in-RAM store view over the now-empty DB (migration
-        // already marked done; the legacy blob is wiped above).
-        store = null
+        // IMP-151: clear the live store instead of replacing it — the UI
+        // collector captured THIS store's items flow, so swapping the
+        // instance left the page showing pre-clear rows. clearAll() writes
+        // the empty list through SqliteMemoryPersistence (Global is already
+        // empty after storeDb().clearAll(), so save() is a no-op rewrite)
+        // and publishes emptyList() to every existing collector.
+        runCatching { store().clearAll() }
         _items.value = emptyList()
-        runCatching { store() }
     }
 
     /** These memories were deleted ([ids] null = all): result cards no longer mention them. */

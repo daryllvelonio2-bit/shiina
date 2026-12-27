@@ -140,20 +140,25 @@ object SelfCheckRunner {
      */
     private fun keyInjection(app: Context): SelfCheckRow {
         val state: Int? = runCatching { PhoneServices.of(app)?.hub?.shell?.value?.keyInjectState() }.getOrNull()
-        val detail = KeyInjection.diagnostics(state)
-        val status = when (state) {
-            // IMP-147: null = helper absent/unreadable — never PASS on no
-            // evidence. UNKNOWN (held by the helper) is SKIPPED; a real
-            // OK is PASS; a refusal is PARTIAL.
-            null -> SelfCheckStatus.SKIPPED
-            KeyInjection.OK -> SelfCheckStatus.PASS
-            KeyInjection.UNKNOWN -> SelfCheckStatus.SKIPPED
-            else -> SelfCheckStatus.PARTIAL
-        }
+        val status = keyInjectionStatus(state)
         // IMP-094: a PARTIAL refusal names the Developer-options vendor switch
         // in [KeyInjection.diagnostics]; open Developer options as the fix.
         val fix = fixFor(status, android.content.Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        return SelfCheckRow(title = "Key injection (helper)", status = status, detail = detail, fixIntent = fix)
+        return SelfCheckRow(title = "Key injection (helper)", status = status, detail = KeyInjection.diagnostics(state), fixIntent = fix)
+    }
+
+    /**
+     * IMP-147: key-injection verdict from the helper's last state. [state] null
+     * (helper absent/unreadable) is SKIPPED — never PASS on no evidence. A real
+     * OK is PASS; a refusal (DENIED/NOT_GRANTED/any other non-zero held state
+     * except UNKNOWN) is PARTIAL; UNKNOWN (held, no injection yet) is SKIPPED.
+     * Pure, so the false-PASS regression is JVM-pinned without a helper.
+     */
+    internal fun keyInjectionStatus(state: Int?): SelfCheckStatus = when (state) {
+        null -> SelfCheckStatus.SKIPPED
+        KeyInjection.OK -> SelfCheckStatus.PASS
+        KeyInjection.UNKNOWN -> SelfCheckStatus.SKIPPED
+        else -> SelfCheckStatus.PARTIAL
     }
 
     /** One-line plain-text report for clipboard/GitHub issue bodies. Pure. */

@@ -4,6 +4,7 @@ import com.example.shiina.diagnostics.DiagLog
 
 import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * P239 foreground keep-alive service (host registers it in the manifest).
@@ -72,11 +76,13 @@ import androidx.core.content.ContextCompat
  * IMP-138: only true critical-memory trims stop the keep-alive service.
  * TRIM_MEMORY_UI_HIDDEN (20) fires whenever the user presses Home and is
  * larger than RUNNING_CRITICAL (15), so a numeric >= check killed the
- * service on every backgrounding; match the exact critical signals instead.
+ * service on every backgrounding; match the exact critical signals instead:
+ * exactly RUNNING_CRITICAL, or COMPLETE-or-stronger (levels above COMPLETE
+ * do not exist today, but >= guards any future stronger trim).
  */
 internal fun shouldStopForTrim(level: Int): Boolean =
     level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-        level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
 
 class KeepAliveService : Service() {
 
@@ -97,13 +103,22 @@ class KeepAliveService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            // API 31+: startForegroundService from the background without an
+            // exemption. Log honestly and stop — never claim running.
+            DiagLog.error(TAG, "foreground start not allowed (background-start restriction?)", e)
+            _running.value = false
+            stopSelf()
+            return START_NOT_STICKY
         } catch (e: Exception) {
             // Missing manifest type/permission on API 34+ lands here. Log it
             // honestly and stop — never claim the service is running.
             DiagLog.error(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
+            _running.value = false
             stopSelf()
             return START_NOT_STICKY
         }
+        _running.value = true
         return START_STICKY
     }
 
@@ -111,8 +126,14 @@ class KeepAliveService : Service() {
         super.onTrimMemory(level)
         if (shouldStopForTrim(level)) {
             DiagLog.warn(TAG, "Low-memory trim level=$level: stopping keep-alive; START_STICKY will recreate it if the system allows.")
+            _running.value = false
             stopSelf()
         }
+    }
+
+    override fun onDestroy() {
+        _running.value = false
+        super.onDestroy()
     }
 
     private fun foregroundType(): Int {
@@ -167,6 +188,33 @@ class KeepAliveService : Service() {
         const val NOTIFICATION_ID = 23901
 
         fun startIntent(context: Context): Intent = Intent(context, KeepAliveService::class.java)
+
+        /**
+         * IMP-138: live running state, tracked by the service itself
+         * (true after a successful startForeground, false on trim-stop,
+         * start failure, or onDestroy). Read-only [StateFlow] for
+         * KeepAliveRoot/UI; [isRunning] remains the ActivityManager query.
+         */
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running.asStateFlow()
+
+        /**
+         * IMP-138: best-effort FGS start that never throws the API 31+
+         * background-start rejection at the caller.
+         * [ForegroundServiceStartNotAllowedException] is caught, logged,
+         * and reported as false (service not running).
+         */
+        fun tryStart(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, startIntent(context))
+            true
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            DiagLog.error(TAG, "startForegroundService not allowed (API 31+ background-start restriction?)", e)
+            _running.value = false
+            false
+        } catch (e: Exception) {
+            DiagLog.error(TAG, "startForegroundService failed", e)
+            false
+        }
 
         /** True when ActivityManager reports this service among running services (our own process only). */
         fun isRunning(context: Context): Boolean {

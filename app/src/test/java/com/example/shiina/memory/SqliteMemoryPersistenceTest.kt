@@ -87,4 +87,25 @@ class SqliteMemoryPersistenceTest {
         assertEquals(0, persistence.load().size)
         db.close()
     }
+
+    // IMP-103: the Memory page's Pin/Unpin on a main-list row goes
+    // through MemoryStore.setPinned; the flag must survive the SQLite
+    // round-trip (item -> record -> item) or the row would read unpinned
+    // after every reload.
+    @Test
+    fun pinSurvivesSqliteRoundTrip() {
+        val root = Files.createTempDirectory("shiina-p2-pin").toFile()
+        val db = memoryStoreDb(root)
+        val persistence = SqliteMemoryPersistence(db)
+        persistence.save(listOf(item()))
+        assertEquals(false, persistence.load().single().pinned)
+
+        val pinned = item().copy(pinned = true)
+        persistence.save(listOf(pinned))
+        assertEquals(true, persistence.load().single().pinned)
+
+        persistence.save(listOf(item()))
+        assertEquals(false, persistence.load().single().pinned)
+        db.close()
+    }
 }

@@ -193,6 +193,20 @@ class SettingsSearchTest {
         assertEquals("Route.Recommendations", searchHostTarget(entry.destination))
     }
 
+    @Test
+    fun readinessEntryRoutesToReadinessWizard() {
+        // IMP-163: the readiness search entry opens the guided wizard
+        // (Route.Readiness), not the SelfCheck settings page.
+        val byId = SettingsSearchIndex.entries.associateBy { it.id }
+        val entry = byId.getValue("readiness")
+        assertEquals(SettingsSearchDestination.Readiness, entry.destination)
+        assertEquals("Route.Readiness", searchHostTarget(entry.destination))
+        val items = SettingsSearchIndex.resolve(SettingsSearchIndex.entries)
+        assertTrue(
+            SettingsSearch.search(items, "readiness score").any { it.item.entry.id == "readiness" },
+        )
+    }
+
     // ------------------------------------------------------------ deep links
 
     @Test

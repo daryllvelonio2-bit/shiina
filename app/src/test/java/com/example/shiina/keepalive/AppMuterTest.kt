@@ -151,6 +151,22 @@ class AppMuterTest {
         assertEquals(listOf("com.example.player"), f.audio.silencedKeys)
     }
 
+    /**
+     * IMP-145: the runner watchdog ticks [AppMuter.check] with the real
+     * virtual-display id (not the port feed's -1), so an app audible on
+     * the agent display without ever being opened through the muter is
+     * discovered and muted on first hearing.
+     */
+    @Test
+    fun checkWithDisplayIdMutesAudibleNewcomer() {
+        val f = Fixture()
+        // Nothing muted yet; the display reports a never-opened app audible.
+        f.heard = setOf("com.example.newcomer@10")
+        f.muter.check(7)
+        assertTrue(f.audio.mutedKeys.contains("com.example.newcomer@10"))
+        assertTrue(f.muter.silenced.value.contains("com.example.newcomer@10"))
+    }
+
     @Test
     fun restoreAllRestoresEverythingLeft() {
         val f = Fixture()

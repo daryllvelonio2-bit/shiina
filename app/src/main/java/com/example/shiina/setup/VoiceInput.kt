@@ -247,11 +247,21 @@ class VoiceInputController(private val context: Context) {
 
     /**
      * Wire hands-free dictation into this controller's session lifecycle:
-     * when enabled, speech start/stop from the streaming VAD drives
-     * barge-in ([onBargeIn]) and end-of-utterance ([onUtteranceEnd]).
-     * The recognizer itself stays push-to-talk owned by the caller;
-     * this seam only publishes VAD state so hosts (chat composer,
-     * capsule, voice call) share one hands-free contract.
+     * SpeechStart from the streaming VAD publishes barge-in
+     * ([onBargeIn]) and SpeechEnd publishes the endpointed utterance
+     * ([onUtteranceEnd], with the capture's PCM). The recognizer itself
+     * stays push-to-talk owned by the caller; this seam only publishes
+     * VAD state so hosts (chat composer, capsule, voice call) share one
+     * hands-free contract.
+     *
+     * Barge-in wiring (IMP-177): [onBargeIn] fires on EVERY SpeechStart
+     * while the capture runs — it is the host's job to gate it on live
+     * playback (the shared `shouldBargeIn` pure gate: hands-free on,
+     * barge-in pref on, TTS speaking/streaming) before stopping TTS.
+     * This controller's [onSpeechStart] hook is the system-recognizer
+     * twin of the same event; hosts set exactly one of the two per path
+     * (VAD capture for pack/vendor, [onSpeechStart] for system) so a
+     * barge-in never double-fires.
      */
     fun attachHandsFree(
         config: com.example.shiina.voice.SileroVadDetector.VadConfig =

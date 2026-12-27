@@ -106,4 +106,31 @@ class Imp159RemainingTest {
         assertEquals(0L, RateLimitGovernor.remainingMs("gpt-4o"))
         RateLimitGovernor.reset()
     }
+
+    @Test fun groupPoolKeyIsNotTheBareGroupName() {
+        // IMP-159: the pool-level ChatModel must not key the governor by
+        // its bare group name (which could collide with a model/provider
+        // of the same name); it carries a distinct group-scoped key.
+        val pool = GroupPool(
+            group = com.example.shiina.core.model.ModelGroup(id = "g1", name = "gpt-4o"),
+            members = listOf(
+                PoolMember(
+                    key = com.example.shiina.core.model.MemberKey("prov-a", "gpt-4o"),
+                    model = Stub("gpt-4o", providerName = "prov-a"),
+                    providerName = "prov-a",
+                ),
+            ),
+            health = ModelHealthRegistry(),
+            stickyTable = StickyTable(),
+            stickyKey = null,
+        )
+        assertEquals("group:gpt-4o", pool.providerName)
+        assertEquals("group:gpt-4o\u0000gpt-4o", pool.rateLimitKey)
+        RateLimitGovernor.reset({ 5_000L })
+        RateLimitGovernor.reportRateLimited(pool.rateLimitKey, 2_000)
+        assertEquals(2_000L, RateLimitGovernor.remainingMs(pool.rateLimitKey))
+        // A bare-model key for a model named like the group stays clear.
+        assertEquals(0L, RateLimitGovernor.remainingMs("gpt-4o"))
+        RateLimitGovernor.reset()
+    }
 }

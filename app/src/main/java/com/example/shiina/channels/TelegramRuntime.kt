@@ -43,7 +43,18 @@ class TelegramRuntime(
         state = runtimeState,
         api = api,
         activeAsk = ::activeAsk,
-        images = ChannelImages(app.filesDir, ChannelImages.contentResolverOpener(app)),
+        images = ChannelImages(app.filesDir, ChannelImages.contentResolverOpener(app))
+            .also { imgs ->
+                // IMP-182: outbound task media (screenshots frames are
+                // pixel-store bytes; generated photos live under the
+                // originating conversation's sandbox workspace).
+                imgs.workspaceDirFor = { threadId ->
+                    com.example.shiina.files.SandboxWorkspaceDirs.dirFor(
+                        app,
+                        ThreadConversationMap(app).conversationOf(threadId) ?: threadId,
+                    )
+                }
+            },
         reportImageFailure = ::reportNotice,
     )
 

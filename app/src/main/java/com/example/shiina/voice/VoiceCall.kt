@@ -487,10 +487,10 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
     // bumps the turn epoch so an in-flight streaming reply stays
     // silent. IMP-177: one `shouldBargeIn` gate for all three surfaces
     // (Chat/Capsule/Voice Call) — pure and JVM-tested. The vendor path
-    // has no speech-start hook of its own; its hands-free turns run
-    // through [HandsFreeVendorSession]/[HandsFreeGateway], whose
-    // SpeechStart barges in the same way, so this hook stays
-    // system-only by design (it never double-fires over a vendor turn).
+    // has no speech-start hook of its own, so its first non-blank
+    // routed partial in startRoutedHandsFree barges in the same way
+    // (same live read + gate); this hook stays the system path and
+    // never double-fires once playback has stopped.
     DisposableEffect(controller, handsFree, packEnabled) {
         controller.onSpeechStart = {
             // Live playback read (not the `speaking` snapshot this effect

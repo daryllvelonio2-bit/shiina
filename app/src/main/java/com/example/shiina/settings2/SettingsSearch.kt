@@ -76,6 +76,8 @@ sealed interface SettingsSearchDestination {
     data object Skills : SettingsSearchDestination
     data object Proxy : SettingsSearchDestination
     data object About : SettingsSearchDestination
+    /** IMP-163: the guided readiness wizard (Route.Readiness), not a settings page. */
+    data object Readiness : SettingsSearchDestination
 }
 
 /** Capability gates mirroring Shiina's `SettingsRequirement` (same display conditions). */
@@ -361,7 +363,7 @@ object SettingsSearchIndex {
         inPage(SettingsPage.Sandbox, SettingsFocusKey.SANDBOX_RESET, "Reset sandbox workspace", listOf("Advanced", "Sandbox"), SettingsRequirement.Sandbox),
         pageEntry(SettingsPage.SelfCheck),
         SettingsSearchEntry(
-            "readiness", SettingsSearchDestination.Page(SettingsPage.SelfCheck),
+            "readiness", SettingsSearchDestination.Readiness,
             "Readiness", listOf("Self-check"), SettingsRequirement.Recovery,
             aliases = listOf("readiness score", "permission health", "transport health", "fix next", "wizard"),
         ),

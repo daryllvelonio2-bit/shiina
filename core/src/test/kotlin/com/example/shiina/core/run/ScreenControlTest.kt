@@ -14,6 +14,16 @@ class ScreenControlTest {
         assertEquals(3 to 7, controlPoint(3, 7, 1080, 2400, 1080, 2400))
     }
 
+    @Test fun longPressThresholdSplitsTapFromHold() {
+        // Hold just below the timeout is a tap; at/above it is a long-press.
+        // The 700ms takeover hold from the IMP-140 test line is a long-press.
+        assertEquals(false, isLongPress(LONG_PRESS_TIMEOUT_MS - 1))
+        assertEquals(true, isLongPress(LONG_PRESS_TIMEOUT_MS))
+        assertEquals(true, isLongPress(700L))
+        assertEquals(false, isLongPress(0L))
+        assertEquals(true, isLongPress(250L, longPressTimeoutMs = 250L))
+    }
+
     @Test fun rejectsBadSizesAndOutOfRangePoints() {
         assertThrows(IllegalArgumentException::class.java) { controlPoint(0, 0, 0, 100, 100, 100) }
         assertThrows(IllegalArgumentException::class.java) { controlPoint(0, 0, 100, 100, 100, 0) }

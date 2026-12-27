@@ -14,6 +14,7 @@ import com.example.shiina.core.testing.answerReply
 import com.example.shiina.core.tool.FakeScreen
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -61,5 +62,25 @@ class ModelCallerRetryWaitTest {
         caller.ask(history, emptyList(), step = 1)
         assertEquals(1, model.calls)
         assertEquals(0, caller.lastRetryWaitMs)
+    }
+
+    @Test fun retryPublishesSubStatus() = runTest {
+        // IMP-105: a transient failure that will be retried publishes
+        // "Retrying (1/N) in Xs…" through the sub-status hook before waiting.
+        val seen = mutableListOf<SubStatus?>()
+        val model = Scripted(now, 100, ModelError.Server(500))
+        val caller = ModelCaller(
+            model, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF,
+            RetryPolicy(maxRetries = 1, jitter = { 0.0 }), {}, now,
+            subStatus = { seen += it },
+        ).also { it.reset("") }
+        caller.ask(history, emptyList(), step = 1)
+        assertEquals(2, model.calls)
+        val retry = seen.filterIsInstance<SubStatus.Retrying>().firstOrNull()
+        assertTrue("expected a Retrying publish, got $seen", retry != null)
+        assertEquals(1, retry!!.attempt)
+        assertEquals(1, retry.maxAttempts)
+        assertTrue(retry.text.startsWith("Retrying (1/1) in "))
+        assertEquals(null, seen.last()) // cleared on success
     }
 }

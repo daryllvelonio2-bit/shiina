@@ -37,6 +37,21 @@ class SpeechSplitTest {
     }
 
     @Test
+    fun splitterCutsAFullStopAtTokenBoundaryImmediately() {
+        // IMP-178: a sentence whose final "." is the last char of a streamed
+        // delta is spoken at once instead of waiting for the next token.
+        val splitter = SentenceSplitter()
+        assertEquals(listOf("Done."), splitter.push("Done."))
+        assertEquals(emptyList<String>(), splitter.push(" Next"))
+        assertEquals("Next", splitter.flush())
+        // A trailing stop after a digit never cuts: the decimal may continue.
+        val decimal = SentenceSplitter()
+        assertEquals(emptyList<String>(), decimal.push("Pi is 3."))
+        assertEquals(emptyList<String>(), decimal.push("14"))
+        assertEquals("Pi is 3.14", decimal.flush())
+    }
+
+    @Test
     fun splitterDoesNotCutAFullStopInsideANumberOrUrl() {
         val splitter = SentenceSplitter()
         assertEquals(emptyList<String>(), splitter.push("Version 3.14 of example.com/api"))

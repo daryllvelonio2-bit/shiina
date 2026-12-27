@@ -122,15 +122,20 @@ fun SelfCheckRoot(
             GroupLabel("${group.capability.label} · ${group.granted} of ${group.total} ready")
             GroupCard {
                 group.rows.forEachIndexed { idx, row ->
-                    val on = row.state == com.example.shiina.setup.AccessState.On
+                    // IMP-113: Partial (selected-photos-only media) shows "Partial", not "Off".
+                    val (value, tone) = when (row.state) {
+                        com.example.shiina.setup.AccessState.On -> "On" to ValueTone.Ok
+                        com.example.shiina.setup.AccessState.Partial -> "Partial" to ValueTone.Ok
+                        else -> "Off" to ValueTone.Warn
+                    }
                     ListRow(
                         title = row.requirement.title,
                         subtitle = row.requirement.subtitle,
                         first = idx == 0,
                         showIcon = false,
                         chevron = false,
-                        value = if (on) "On" else "Off",
-                        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+                        value = value,
+                        valueTone = tone,
                     )
                 }
             }

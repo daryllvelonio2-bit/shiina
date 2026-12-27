@@ -17,9 +17,10 @@ import org.junit.Test
  * The holder is process-wide singleton state over StateFlows, so each test
  * resets it via the public publish/register APIs in setup/teardown.
  *
- * [CapsuleShortcutsPrefs] is SharedPreferences-backed (Android-bound) except
- * for [CapsuleShortcutsPrefs.labelFor] and the slot constants; those pure
- * pieces are asserted in [CapsuleShortcutsPrefsTest] (same package).
+ * SharedPreferences-backed (Android-bound) except
+ * for [CapsuleShortcutsPrefs.labelFor], the slot constants and
+ * [CapsuleShortcutsPrefs.normaliseDockSlots]; those pure pieces are
+ * asserted in [CapsuleShortcutsPrefsTest] (same package).
  */
 class CapsuleStateHolderTest {
 
@@ -33,6 +34,7 @@ class CapsuleStateHolderTest {
         CapsuleStateHolder.registerActions(null)
         CapsuleStateHolder.clearPendingImage()
         CapsuleStateHolder.publishThread(emptyList())
+        CapsuleStateHolder.publishServiceRunning(false)
         CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
         CapsuleStateHolder.publishChipLabel("")
         CapsuleStateHolder.publishTitle("")
@@ -47,6 +49,8 @@ class CapsuleStateHolderTest {
         assertEquals("", CapsuleStateHolder.chipLabel.value)
         assertEquals(null, CapsuleStateHolder.needsYouReason.value)
         assertEquals("", CapsuleStateHolder.title.value)
+        assertEquals(false, CapsuleStateHolder.serviceRunning.value)
+
         assertTrue(CapsuleStateHolder.thread.value.isEmpty())
         assertEquals(null, CapsuleStateHolder.actions.value)
         assertEquals(null, CapsuleStateHolder.lastNote.value)
@@ -138,6 +142,34 @@ class CapsuleStateHolderTest {
         assertEquals("Capsule service start is not wired yet.", CapsuleStateHolder.lastNote.value)
         CapsuleStateHolder.fireSetEnabled(false)
         assertEquals("Capsule service stop is not wired yet.", CapsuleStateHolder.lastNote.value)
+    }
+
+    @Test
+    fun fireSetEnabledReportsAcceptanceForHostRollback() {
+        // IMP-131: no host callback -> not accepted (tile must not persist ON).
+        assertEquals(false, CapsuleStateHolder.fireSetEnabled(true))
+        assertEquals(false, CapsuleStateHolder.fireSetEnabled(false))
+
+        val seen = mutableListOf<Boolean>()
+        CapsuleStateHolder.registerActions(CapsuleActions(onSetEnabled = { seen += it }))
+        assertEquals(true, CapsuleStateHolder.fireSetEnabled(true))
+        assertEquals(true, CapsuleStateHolder.fireSetEnabled(false))
+        assertEquals(listOf(true, false), seen)
+
+        // A throwing host callback is a rejection, never a crash.
+        CapsuleStateHolder.registerActions(
+            CapsuleActions(onSetEnabled = { throw IllegalStateException("background start rejected") }),
+        )
+        assertEquals(false, CapsuleStateHolder.fireSetEnabled(true))
+    }
+
+    @Test
+    fun serviceRunningDefaultsFalseUntilServicePublishes() {
+        assertEquals(false, CapsuleStateHolder.serviceRunning.value)
+        CapsuleStateHolder.publishServiceRunning(true)
+        assertEquals(true, CapsuleStateHolder.serviceRunning.value)
+        CapsuleStateHolder.publishServiceRunning(false)
+        assertEquals(false, CapsuleStateHolder.serviceRunning.value)
     }
 
     @Test
@@ -380,5 +412,24 @@ class CapsuleStateHolderTest {
         assertTrue(CapsuleStateHolder.fireSendWithImage("   "))
         assertEquals("", seenText)
         assertNull(CapsuleStateHolder.pendingImage.value)
+    }
+
+    // IMP-137: on an unhandled run exception the capsule returns to
+    // Idle with the error as a note — never stuck orange in NeedsYou.
+    // (ChatLoopRunner catch path: clearNeedsYou + Idle + publishNote;
+    // teardownRun clears NeedsYou again unconditionally.)
+    @Test
+    fun exceptionDowngradeReturnsToIdleWithErrorNote() {
+        CapsuleStateHolder.publishNeedsYou("Confirm an action to continue.")
+        assertEquals(CapsuleVisualState.NeedsYou(1), CapsuleStateHolder.visualState.value)
+        // The exception-path sequence.
+        CapsuleStateHolder.clearNeedsYou()
+        CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
+        CapsuleStateHolder.publishNote("Model request failed.")
+        // Teardown re-clears (idempotent): still Idle, note preserved.
+        CapsuleStateHolder.clearNeedsYou()
+        assertEquals(CapsuleVisualState.Idle, CapsuleStateHolder.visualState.value)
+        assertNull(CapsuleStateHolder.needsYouReason.value)
+        assertEquals("Model request failed.", CapsuleStateHolder.lastNote.value)
     }
 }

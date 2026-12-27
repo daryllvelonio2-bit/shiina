@@ -345,6 +345,12 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
      * Null when the failure carries no such hint (plain backoff applies).
      */
     private fun retryAfterHeaderOf(e: Exception): String? {
+        // IMP-155: TelegramApiException carries the server's retry-after
+        // seconds in a typed field (429); its message names no header, so
+        // the regex path below would miss it entirely.
+        if (e is com.example.shiina.core.cap.telegram.TelegramApiException) {
+            e.retryAfterSec?.let { return it.toString() }
+        }
         val msg = e.message ?: return null
         val labelled = Regex("""Retry-After:\s*([^\s,;]+)""", RegexOption.IGNORE_CASE).find(msg)
         if (labelled != null) return labelled.groupValues[1]

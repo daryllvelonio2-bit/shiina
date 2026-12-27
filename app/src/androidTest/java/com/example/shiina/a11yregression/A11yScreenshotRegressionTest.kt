@@ -15,6 +15,7 @@ import com.example.shiina.settings.LanguagePickerPage
 import com.example.shiina.settings.SettingsState
 import com.example.shiina.settings2.FreeDownloadRoot
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +34,29 @@ import java.io.File
 class A11yScreenshotRegressionTest {
 
     @get:Rule val composeRule = createComposeRule()
+
+    /**
+     * Seed any checked-in golden from assets/screenshots/ into filesDir
+     * before the first test, so blessed baselines are actually compared.
+     * (Previously the comment claimed this happened but no setUp existed,
+     * so a checked-in golden would never be picked up.)
+     */
+    @Before
+    fun seedCheckedInGoldens() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val assets = ctx.assets
+        val names = runCatching { assets.list("screenshots") }.getOrNull() ?: return
+        for (name in names) {
+            val dest = File(ctx.filesDir, "screenshots/$name")
+            if (dest.exists()) continue
+            dest.parentFile?.mkdirs()
+            runCatching {
+                assets.open("screenshots/$name").use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                }
+            }
+        }
+    }
 
     @Test
     fun languagePicker_screenshotGolden() {

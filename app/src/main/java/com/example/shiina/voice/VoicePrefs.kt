@@ -17,8 +17,10 @@ import java.util.UUID
  * SharedPreferences, same pattern as ProviderStore. Secrets (vendor STT keys,
  * custom-service keys, realtime keys) are sealed with the existing
  * [KeystoreKeyCipher] under [DEFAULT_KEY_ALIAS] via [SecretEnvelope] and are
- * never written in plaintext; a key that cannot be encrypted skips the write
- * with that field empty rather than falling back to cleartext.
+ * never written in plaintext. IMP-148: a key that cannot be sealed aborts
+ * the whole save (the previously stored JSON stays intact), and a saver
+ * also refuses when a stored sealed key cannot be opened, so a transient
+ * Keystore failure never re-seals "" over a saved key.
  */
 object VoicePrefs {
     private const val PREFS = "shiina_voice"
@@ -26,7 +28,14 @@ object VoicePrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+    /**
+     * Test-only cipher tunnel (precedent: `CompanionPrefs.testCipher`):
+     * JVM tests inject an in-memory AES-GCM cipher so the sealed
+     * round-trip runs without AndroidKeyStore. Null in production.
+     */
+    @Volatile internal var testCipher: KeyCipher? = null
+
+    private fun cipher(): KeyCipher = testCipher ?: KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
 
     private fun seal(value: String): String? {
         if (value.isBlank()) return ""
@@ -461,6 +470,10 @@ object VoicePrefs {
     }
 
     fun setCustomServiceEnabled(context: Context, id: String, enabled: Boolean) {
+        // IMP-148: like the other savers, refuse to rewrite while a stored
+        // secret cannot be opened — load() blanks it and re-sealing ""
+        // would wipe the saved key when only the enabled flag changed.
+        if (!canOpenAll(context, "custom_services_json")) return
         val next = loadCustomServices(context).map { if (it.id == id) it.copy(enabled = enabled) else it }
         writeCustomServices(context, next)
     }

@@ -48,6 +48,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.core.run.TAKEOVER_MAX_DRAG_POINTS
+import com.example.shiina.core.run.takeoverPoint
+import com.example.shiina.core.run.takeoverStroke
 import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ShiinaButton
@@ -57,7 +60,6 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /**
  * Shiina's own screen in the agent screen: the live frame fills the card,
@@ -65,20 +67,21 @@ import kotlin.math.roundToInt
  * single transparent 3-dot icon button (no button background fill).
  *
  * IMP-181 takeover gestures: tap, swipe/drag (host.stroke through the
- * drag path — interpolated points, time-spaced) and long-press
+ * drag path — down point first, time-spaced; see core
+ * [com.example.shiina.core.run.takeoverStroke]) and long-press
  * (host.press, 600 ms) all act on the virtual display, plus a compact
- * text bar that types into the focused field (host.text). The drag
- * gesture trades off against window dragging in the floating viewer,
- * whose own drag-to-move stays: there, a swipe is a quick flick that
- * does not move the window far (see FloatingAgentScreen).
+ * text bar that types into the focused field: plain ASCII goes through
+ * host.text directly, anything else through the port's paste path
+ * (VirtualScreenPort.typeText), with Enter/Delete/Back keys in the menu.
+ * The drag gesture trades off against window dragging in the floating
+ * viewer, whose own drag-to-move stays: there, a swipe is a quick flick
+ * that does not move the window far (see FloatingAgentScreen).
  *
  * Surface follow: while the agent's last surface is a kept browser page
  * ([BrowserStore.keptPage]), the panel shows that page instead of whatever
  * app a previous task may have left on the virtual display.
  */
 private const val LONG_PRESS_MS = 600L
-private const val DRAG_STEP_MS = 50L
-private const val MAX_DRAG_POINTS = 64
 
 @Composable
 fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
@@ -130,9 +133,9 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
     // the virtual display via host.text; empty text never sends).
     var takeoverText by remember { mutableStateOf("") }
     var textNote by remember { mutableStateOf<String?>(null) }
-    // IMP-181 drag buffer: points captured during one drag, sent as one stroke.
+    // IMP-181 drag buffer: points captured during one drag (down point
+    // first), sent as one stroke on drag end.
     val dragPoints = remember { mutableStateListOf<androidx.compose.ui.geometry.Offset>() }
-    var dragStart by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     GroupCard {
         Column {
@@ -156,16 +159,21 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                                 else Modifier.pointerInput(displayId) {
                                     // IMP-181 takeover: tap = quick tap,
                                     // long-press = host.press(600ms),
-                                    // drag = one interpolated stroke.
+                                    // drag = one stroke from the down
+                                    // point through the captured path.
                                     detectTapGestures(
                                         onTap = { at ->
-                                            val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
-                                            val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                            val (x, y) = takeoverPoint(
+                                                at.x, at.y, size.width.toFloat(), size.height.toFloat(),
+                                                host.width, host.height,
+                                            )
                                             scope.launch { host.tap(x, y) }
                                         },
                                         onLongPress = { at ->
-                                            val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
-                                            val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                            val (x, y) = takeoverPoint(
+                                                at.x, at.y, size.width.toFloat(), size.height.toFloat(),
+                                                host.width, host.height,
+                                            )
                                             scope.launch { host.press(x, y, LONG_PRESS_MS) }
                                         },
                                     )
@@ -176,32 +184,33 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                                 else Modifier.pointerInput(displayId) {
                                     detectDragGestures(
                                         onDragStart = { start ->
-                                            dragStart = start
                                             dragPoints.clear()
                                             dragPoints += start
                                         },
                                         onDragEnd = {
                                             val points = dragPoints.toList()
                                             dragPoints.clear()
-                                            if (points.size >= 2) {
-                                                val xs = IntArray(points.size) { idx ->
-                                                    (points[idx].x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
-                                                }
-                                                val ys = IntArray(points.size) { idx ->
-                                                    (points[idx].y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
-                                                }
-                                                val times = LongArray(points.size) { idx ->
-                                                    (idx * DRAG_STEP_MS).toLong()
-                                                }
+                                            // takeIf { size >= 2 } inside
+                                            // takeoverStroke: a one-point
+                                            // drag sends nothing.
+                                            val (xs, ys, times) = takeoverStroke(
+                                                points.map { it.x to it.y },
+                                                previewWidth = size.width.toFloat(),
+                                                previewHeight = size.height.toFloat(),
+                                                inputWidth = host.width,
+                                                inputHeight = host.height,
+                                            )
+                                            if (xs.isNotEmpty()) {
                                                 scope.launch { host.stroke(xs, ys, times) }
                                             }
                                         },
                                         onDragCancel = { dragPoints.clear() },
                                         onDrag = { change, _ ->
                                             change.consume()
-                                            dragPoints += change.position
-                                            if (dragPoints.size > MAX_DRAG_POINTS) {
-                                                dragPoints.removeAt(0)
+                                            // Drop the newest tail past the
+                                            // cap, never the down point at 0.
+                                            if (dragPoints.size < TAKEOVER_MAX_DRAG_POINTS) {
+                                                dragPoints += change.position
                                             }
                                         },
                                     )
@@ -258,6 +267,22 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                                     scope.launch { host.key(KeyEvent.KEYCODE_BACK) }
                                 },
                             )
+                            // IMP-181: Enter/Delete keys type into the
+                            // focused field on the virtual display.
+                            DropdownMenuItem(
+                                text = { Text("Enter") },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch { host.key(KeyEvent.KEYCODE_ENTER) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch { host.key(KeyEvent.KEYCODE_DEL) }
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Home") },
                                 onClick = {
@@ -308,28 +333,48 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                             }
                             val text = takeoverText
                             scope.launch {
-                                // Resolve the focused task first: the helper
-                                // types only into a real task and package,
-                                // so a blank target is refused here instead
-                                // of silently failing inside the helper.
-                                val task = withContext(Dispatchers.IO) { host.topTask() }
-                                val pkg = withContext(Dispatchers.IO) { host.topPackage() }.orEmpty()
-                                if (task <= 0 || pkg.isEmpty()) {
-                                    textNote = "Nothing is open on Shiina's screen to type into \u2014 open an app and tap its field first."
-                                    return@launch
-                                }
-                                // injectAsciiText codes: UNDELIVERED(0) not
-                                // sent, FULL(1) delivered, PARTIAL(2) part
-                                // delivered, ERROR(3) helper failure.
-                                val code = withContext(Dispatchers.IO) { host.text(text, task, pkg) }
-                                textNote = when (code) {
-                                    VirtualDisplayHost.TEXT_FULL -> {
-                                        takeoverText = ""
-                                        "Text typed on Shiina's screen."
+                                // IMP-181: plain ASCII types through the
+                                // helper directly; anything else (accents,
+                                // symbols) goes through the port, which
+                                // pastes via the clipboard and restores it.
+                                // Either way the helper resolves the focused
+                                // task/package itself, so a blank target is
+                                // refused by the port instead of guessed here.
+                                if (text.all { it.code in 0x20..0x7e }) {
+                                    val task = withContext(Dispatchers.IO) { host.topTask() }
+                                    val pkg = withContext(Dispatchers.IO) { host.topPackage() }.orEmpty()
+                                    if (task <= 0 || pkg.isEmpty()) {
+                                        textNote = "Nothing is open on Shiina's screen to type into \u2014 open an app and tap its field first."
+                                        return@launch
                                     }
-                                    VirtualDisplayHost.TEXT_PARTIAL -> "Only part of the text was typed."
-                                    VirtualDisplayHost.TEXT_UNDELIVERED -> "Text could not be typed on Shiina's screen \u2014 tap the field first."
-                                    else -> "Text could not be typed on Shiina's screen."
+                                    // injectAsciiText codes: UNDELIVERED(0) not
+                                    // sent, FULL(1) delivered, PARTIAL(2) part
+                                    // delivered, ERROR(3) helper failure.
+                                    val code = withContext(Dispatchers.IO) { host.text(text, task, pkg) }
+                                    textNote = when (code) {
+                                        VirtualDisplayHost.TEXT_FULL -> {
+                                            takeoverText = ""
+                                            "Text typed on Shiina's screen."
+                                        }
+                                        VirtualDisplayHost.TEXT_PARTIAL -> "Only part of the text was typed."
+                                        VirtualDisplayHost.TEXT_UNDELIVERED -> "Text could not be typed on Shiina's screen \u2014 tap the field first."
+                                        else -> "Text could not be typed on Shiina's screen."
+                                    }
+                                } else {
+                                    val port = virtualScreenPort(context)
+                                    val r = withContext(Dispatchers.IO) {
+                                        runCatching { port.typeText(null, null, text) }.getOrNull()
+                                    }
+                                    textNote = when (r) {
+                                        is com.example.shiina.core.screen.uistate.ActionResult.Ok -> {
+                                            takeoverText = ""
+                                            "Text typed on Shiina's screen."
+                                        }
+                                        is com.example.shiina.core.screen.uistate.ActionResult.Failed ->
+                                            "Text could not be typed on Shiina's screen: ${r.reason}"
+                                        null -> "Text could not be typed on Shiina's screen."
+                                        else -> "Text could not be typed on Shiina's screen."
+                                    }
                                 }
                             }
                         },

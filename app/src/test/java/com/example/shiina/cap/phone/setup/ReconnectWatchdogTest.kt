@@ -31,6 +31,32 @@ class ReconnectWatchdogTest {
     fun wifiReturnAutoRetriesOnlyForTransientFailures() {
         assertTrue(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.WirelessDebuggingOff))
         assertTrue(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.NoWifi)))
+        assertTrue(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.WifiNotAllowed)))
         assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.AuthorizationRevoked)))
+        // Pure-Shizuku stops never auto-retry on a Wi-Fi return: the engine
+        // ignores Wi-Fi for the Shizuku transport (binder changes drive it).
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.ShizukuBindFailed)))
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.ShizukuNotRunning)))
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.ConnectFailed)))
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Failed(BuiltinShellFailure.HelperStartFailed)))
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.Running))
+        assertFalse(ReconnectWatchdog.shouldAutoRetryOnWifi(BuiltinShellStatus.NotPaired))
+    }
+
+    @Test
+    fun wifiNotAllowedAndUsbStoppedShowActionableRetryableBanner() {
+        val wifi = ReconnectWatchdog.banner(
+            BuiltinShellStatus.Failed(BuiltinShellFailure.WifiNotAllowed), null,
+        )
+        assertTrue(wifi.show)
+        assertTrue(wifi.canRetry)
+        assertTrue(wifi.text.contains("wireless debugging"))
+
+        val usb = ReconnectWatchdog.banner(
+            BuiltinShellStatus.Failed(BuiltinShellFailure.UsbHelperStopped), null,
+        )
+        assertTrue(usb.show)
+        assertTrue(usb.canRetry)
+        assertTrue(usb.text.contains("USB"))
     }
 }

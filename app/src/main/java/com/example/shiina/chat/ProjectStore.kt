@@ -238,8 +238,18 @@ class ProjectStore private constructor(context: Context) {
         val decoded = decode(raw, KeystoreKeyCipher(DEFAULT_KEY_ALIAS))
         for (record in decoded) projects[record.id] = record
         // IMP-133: a non-blank file that decoded to nothing is corrupt —
-        // quarantine it before the next persist overwrites it empty.
-        if (decoded.isEmpty() && raw.isNotBlank()) quarantineUnreadable()
+        // quarantine it before the next persist overwrites it empty. A
+        // file that still parses as the store document but lists zero
+        // projects is a legitimately empty store, not corruption.
+        if (decoded.isEmpty() && raw.isNotBlank() && !looksLikeEmptyStore(raw)) quarantineUnreadable()
+    }
+
+    /** True when [raw] still parses as the store document with an empty
+     *  `projects` array (a legitimately emptied store) as opposed to
+     *  bytes that never were one. */
+    private fun looksLikeEmptyStore(raw: String): Boolean {
+        val arr = runCatching { JSONObject(raw.trim()).optJSONArray("projects") }.getOrNull() ?: return false
+        return arr.length() == 0
     }
 
     /** Best-effort copy of an undecodable projects file beside the live

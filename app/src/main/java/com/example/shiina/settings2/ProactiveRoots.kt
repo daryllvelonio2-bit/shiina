@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.clickable
@@ -34,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.shiina.a11y.ShiinaNotificationListener
 import com.example.shiina.core.model.usage.ProactiveBudget
 import com.example.shiina.core.proactive.TriageDecision
@@ -214,8 +217,12 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
     // toggling the switch or editing either time re-arms the next slot
     // via PlanScheduler.rearmDigest (own PendingIntent, exact when
     // available); the alarm receiver posts the card at the slot.
-    // Manual "deliver now" posts a preview card immediately and only
-    // stamps the delivered day on success.
+    // Manual "Deliver … now" claims the slot ([DigestPrefs.tryClaimSlot],
+    // shared lock with the alarm + runtime paths) BEFORE posting, so a
+    // manual preview can never double-post with a scheduled card; the
+    // post itself runs off the UI thread (the old runBlocking froze taps
+    // on slow disk). A failed write leaves the slot claimed — honest, and
+    // the next slot still fires; the note says the post failed.
     val digestPrefs = remember(context) { com.example.shiina.notifications.DigestPrefs(context) }
     var digestOn by remember(context, refreshTick) { mutableStateOf(digestPrefs.enabled) }
     var digestMorning by remember(context, refreshTick) { mutableStateOf(digestPrefs.morning) }
@@ -223,6 +230,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
     var digestMorningInput by remember(context) { mutableStateOf(digestPrefs.morning) }
     var digestEveningInput by remember(context) { mutableStateOf(digestPrefs.evening) }
     var digestNote by remember { mutableStateOf<String?>(null) }
+    var digestBusy by remember { mutableStateOf(false) }
     val digestNext = remember(digestOn, digestMorning, digestEvening, refreshTick) {
         if (digestOn) {
             com.example.shiina.notifications.ProactiveDigest.nextSlotMs(
@@ -230,31 +238,52 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
             )
         } else null
     }
-    val digestRecords = remember(inbox, hints) {
+    // Windowed to what arrived since the last delivered card, so the
+    // preview (and a manual deliver) never re-lists what the previous
+    // slot already showed all day.
+    val digestRecords = remember(inbox, hints, refreshTick) {
         val flagged = hints.list.filter { !it.seen }.map { it.key }.toSet()
-        com.example.shiina.notifications.ProactiveDigest.lowPriority(inbox.records, flagged)
+        com.example.shiina.notifications.ProactiveDigest.since(
+            com.example.shiina.notifications.ProactiveDigest.lowPriority(inbox.records, flagged),
+            digestPrefs.lastDeliveredMs,
+        )
     }
+    val digestScope = rememberCoroutineScope()
     fun deliverDigest(slot: com.example.shiina.notifications.ProactiveDigest.Slot) {
-        val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, digestRecords) { pkg -> runCatching { val pm = context.packageManager; pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
-        if (text == null) { digestNote = "Nothing to digest yet — no low-priority notifications recorded."; return }
-        runtime?.let { rt ->
-            kotlinx.coroutines.runBlocking {
-                // Reuse the hint-talk writer: one grouped card in today's talk.
-                try {
-                    val id = com.example.shiina.notifications.NoticeTalks(context).post(text, slot.label, System.currentTimeMillis())
-                    digestNote = "Digest posted to chat (conversation $id). Low-priority items stay in the inbox until you open them."
-                } catch (e: Exception) {
-                    digestNote = "Digest could not be posted: ${e.javaClass.simpleName}."
-                }
-            }
-        } ?: run { digestNote = "Proactive runtime is not running — turn on Read notifications first." }
-        // Only a successful manual post stamps the slot delivered; a failed
-        // write (or no runtime) leaves it due so the scheduled slot retries.
-        if (digestNote?.startsWith("Digest posted") == true) {
-            val day = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate().toEpochDay()
-            if (slot == com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) digestPrefs.lastMorningDay = day else digestPrefs.lastEveningDay = day
+        if (digestBusy) return
+        if (runtime == null) {
+            digestNote = "Proactive runtime is not running — turn on Read notifications first."
+            return
         }
-        refreshTick++
+        val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, digestRecords) { pkg -> runCatching { val pm = context.packageManager; pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
+        if (text == null) { digestNote = "Nothing to digest yet — no low-priority notifications since the last digest."; return }
+        val now = System.currentTimeMillis()
+        val day = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
+        // Claim first (exactly once, shared lock): a scheduled alarm or the
+        // runtime catch-up racing this tap now finds the slot already
+        // stamped and posts nothing; a second manual tap is refused too.
+        if (!digestPrefs.tryClaimSlot(slot, day, now)) {
+            digestNote = "${slot.label} was already delivered today — nothing new to post."
+            refreshTick++
+            return
+        }
+        digestBusy = true
+        digestNote = "Posting ${slot.label.lowercase()}…"
+        digestScope.launch {
+            try {
+                // Reuse the hint-talk writer: one grouped card in today's talk.
+                // NoticeTalks.post is synchronous disk I/O; run it off Main.
+                val id = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    com.example.shiina.notifications.NoticeTalks(context).post(text, slot.label, now)
+                }
+                digestNote = "Digest posted to chat (conversation $id). Low-priority items stay in the inbox until you open them."
+            } catch (e: Exception) {
+                digestNote = "Digest could not be posted: ${e.javaClass.simpleName}. The slot stays marked delivered so it cannot post twice; the next digest still fires."
+            } finally {
+                digestBusy = false
+                refreshTick++
+            }
+        }
     }
 
     PlainPage(title = "Read notifications", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
@@ -588,10 +617,18 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
             RulesTextField("Morning digest time (HH:mm)", digestMorningInput) { digestMorningInput = it }
             RulesTextField("Evening digest time (HH:mm)", digestEveningInput) { digestEveningInput = it }
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text("Deliver morning digest now", style = ShiinaType.Label, color = c.accent,
-                    modifier = Modifier.clickable { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) }.padding(horizontal = 8.dp, vertical = 10.dp))
-                Text("Deliver evening digest now", style = ShiinaType.Label, color = c.accent,
-                    modifier = Modifier.clickable { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.EVENING) }.padding(horizontal = 8.dp, vertical = 10.dp))
+                Text(
+                    if (digestBusy) "Posting digest…" else "Deliver morning digest now",
+                    style = ShiinaType.Label,
+                    color = if (digestBusy) c.ink3 else c.accent,
+                    modifier = Modifier.clickable(enabled = !digestBusy) { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                )
+                Text(
+                    if (digestBusy) "Posting digest…" else "Deliver evening digest now",
+                    style = ShiinaType.Label,
+                    color = if (digestBusy) c.ink3 else c.accent,
+                    modifier = Modifier.clickable(enabled = !digestBusy) { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.EVENING) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                )
             }
             ShiinaButton(
                 text = "Save digest times",

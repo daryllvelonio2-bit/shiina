@@ -412,4 +412,81 @@ class MemoryStoreDbTest {
         s.deleteRecord(RecordScope.Global, "user.city2")
         assertTrue(s.search("Manila", listOf(RecordScope.Global)).isEmpty())
     }
+
+    // IMP-151: the three FTS triggers exist as separate statements. Android's
+    // compileStatement executes ONE statement, so a ';'-joined CREATE would
+    // create only records_ai on device; JDBC tolerated the joined form, so
+    // the JDBC tests above could not see the gap. Each expected statement
+    // here must execute alone through one update() call (the :app shape).
+    @Test fun ftsTriggersAreSeparateSingleStatements() {
+        val db = JdbcMemoryDb()
+        try {
+            // Fresh in-memory db: core schema only (the raw ingredients).
+            db.update("CREATE TABLE records (id TEXT, body TEXT)")
+            db.update(
+                "CREATE VIRTUAL TABLE records_fts USING fts5(" +
+                    "object, body, subject, predicate, tags, " +
+                    "content='records', content_rowid='rowid')",
+            )
+            listOf(CREATE_TRIGGER_AI, CREATE_TRIGGER_AD, CREATE_TRIGGER_AU).forEach { sql ->
+                // No ';' outside the trigger body: one statement per call.
+                assertEquals(1, sql.count { it == ';' })
+                db.update(sql)
+            }
+            val names = db.queryAll(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' " +
+                    "AND name IN ('records_ai', 'records_ad', 'records_au') ORDER BY name",
+            ).map { it["name"] as String }
+            assertEquals(listOf("records_ad", "records_ai", "records_au"), names)
+        } finally {
+            db.close()
+        }
+    }
+
+    // IMP-151: the wipe-all flow the UI collector depends on — the SAME
+    // MemoryStore instance must publish empty after the DB clear (the old
+    // wipeAll replaced the store, orphaning the captured flow). The
+    // persistence here is :core-local (the SqliteMemoryPersistence mappers
+    // live in :app): load() reads Global rows back as items, save() rewrites.
+    @Test fun wipeAllFlowClearsTheLiveStoreFlow() {
+        val db = store()
+        db.put(
+            RecordScope.Global,
+            card("user.city", predicate = "city", obj = "Cebu", body = "The user lives in Cebu."),
+        )
+        fun MemoryRecord.asItem(): MemoryItem = MemoryItem(
+            id = id,
+            kind = MemoryKind.fact,
+            content = body.ifBlank { obj },
+            keywords = emptyList(),
+            source = MemorySource(type = sourceType, atMs = createdAt),
+            status = MemoryStatus.active,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
+        val persistence = object : MemoryPersistence {
+            override fun load(): List<MemoryItem> =
+                db.forScope(RecordScope.Global)
+                    .mapNotNull { db.readRecord(RecordScope.Global, it.id)?.asItem() }
+            override fun save(items: List<MemoryItem>) {
+                val keep = items.map { it.id }.toHashSet()
+                items.forEach { item ->
+                    db.put(
+                        RecordScope.Global,
+                        card(item.id, obj = item.content, body = item.content),
+                    )
+                }
+                db.forScope(RecordScope.Global).map { it.id }.filter { it !in keep }
+                    .forEach { db.deleteRecord(RecordScope.Global, it) }
+            }
+        }
+        val live = MemoryStore(persistence, { 0L }, { "id-x" })
+        assertEquals(1, live.items.value.size)
+        // Same order as MemoryRuntime.wipeAll(): SQL rows first, then the
+        // live store's own clear (save(emptyList()) is a no-op rewrite here).
+        db.clearAll()
+        live.clearAll()
+        assertTrue(live.items.value.isEmpty())
+        assertTrue(persistence.load().isEmpty())
+    }
 }

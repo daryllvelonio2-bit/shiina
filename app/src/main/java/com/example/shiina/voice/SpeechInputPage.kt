@@ -305,6 +305,61 @@ fun SpeechInputRoot(onBack: () -> Unit) {
             ) { showPacks = true }
         }
 
+        // IMP-177: hands-free dictation + barge-in. The same persisted
+        // switches Chat, the Capsule, and Voice Call read — this page is
+        // where they are discovered and turned on. Hands-free endpoints
+        // speech with Silero VAD when a silero model file exists on the
+        // phone, otherwise with honest energy detection (same behavior,
+        // labelled); barge-in lets speech over a playing reply stop it.
+        GroupLabel("Hands-free")
+        GroupCard {
+            val handsFreeOn = remember(tick) { VoicePrefs.getHandsFree(context) }
+            val silero = remember(tick) {
+                SileroVadLocator.availability(context) is VadAvailability.Silero
+            }
+            ListRow(
+                title = "Hands-free dictation",
+                subtitle = if (handsFreeOn) {
+                    if (silero) "On (Silero) \u00b7 speak; pause to end a turn. Shared with Chat, Capsule, and Voice Call."
+                    else "On (energy detection) \u00b7 no Silero model on this phone yet; same hands-free behavior, less precise."
+                } else {
+                    "Off by default \u00b7 when on, speech start/end drives dictation in Chat, the Capsule, and Voice Call \u2014 no holding the mic."
+                },
+                showIcon = false,
+                chevron = false,
+                trailing = {
+                    com.example.shiina.ui.components.ShiinaSwitch(
+                        checked = handsFreeOn,
+                        onCheckedChange = { on ->
+                            VoicePrefs.setHandsFree(context, on)
+                            status = if (on) {
+                                "Hands-free on \u2014 speak; pause to end a turn."
+                            } else {
+                                "Hands-free off."
+                            }
+                            tick++
+                        },
+                    )
+                },
+            )
+            val bargeInOn = remember(tick) { VoicePrefs.getBargeIn(context) }
+            ListRow(
+                title = "Barge-in",
+                subtitle = "Talking over a reply being read aloud stops it at once (Chat, Capsule, Voice Call).",
+                showIcon = false,
+                chevron = false,
+                trailing = {
+                    com.example.shiina.ui.components.ShiinaSwitch(
+                        checked = bargeInOn,
+                        onCheckedChange = { on ->
+                            VoicePrefs.setBargeIn(context, on)
+                            tick++
+                        },
+                    )
+                },
+            )
+        }
+
         // IMP-059: merged store — services added on Voice services appear here too.
         val vendors = remember(tick) { VoicePrefs.loadSttServices(context) }
         vendors.forEach { config ->

@@ -99,6 +99,7 @@ import com.example.shiina.settings.SkillsRegistry
 import com.example.shiina.settings.ModelProfiles
 import com.example.shiina.setup.VoiceInputController
 import com.example.shiina.ui.components.RadioRow
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.tasks.BlanksEngine
 import com.example.shiina.tasks.SavedTask
 import com.example.shiina.tasks.SavedTaskStore
@@ -294,6 +295,8 @@ fun DockedComposer(
         if (com.example.shiina.voice.VoiceSource.isMicDisabled(context)) {
             // IMP-090: Speech input Off — dictation stays off, honestly labelled.
             handsFreeCapture.stop()
+            runCatching { handsFreeSession?.cancel() }
+            handsFreeSession = null
             if (handsFreeOwnsRecognizer) {
                 voice.cancel()
                 handsFreeOwnsRecognizer = false
@@ -306,6 +309,8 @@ fun DockedComposer(
             return@LaunchedEffect
         }
         if (handsFreePack != null) {
+            runCatching { handsFreeSession?.cancel() }
+            handsFreeSession = null
             if (handsFreeOwnsRecognizer) {
                 voice.cancel()
                 handsFreeOwnsRecognizer = false
@@ -340,11 +345,10 @@ fun DockedComposer(
                 if (trimmed.isNotBlank()) {
                     state.appendDictation(trimmed)
                     handsFreeStatus = "Heard: $trimmed"
-                    val done = handsFreeSession
-                    if (done != null && state.handsFree &&
+                    if (state.handsFree &&
                         !com.example.shiina.voice.VoiceSource.isMicDisabled(context)
                     ) {
-                        runCatching { done.start() }
+                        startHandsFreeRouted()
                     }
                 }
             },
@@ -625,8 +629,10 @@ fun DockedComposer(
         }
         // IMP-167: the "/ " button opens the palette without typing first:
         // it inserts a leading "/" on an empty draft (or at the cursor when
-        // the draft is non-empty) so the same palette pops.
+        // the draft is non-empty) so the same palette pops. Opening bumps
+        // the refresh ticket so tasks/skills/templates are re-read.
         fun openSlashPalette() {
+            templatesRefresh++
             val value = composerValue
             if (value.text.startsWith("/")) {
                 slashDismissed = false
@@ -677,6 +683,7 @@ fun DockedComposer(
             },
             onOpenSlash = { openSlashPalette() },
             onDismissSlash = { slashDismissedFor = SlashQuery.parse(state.draft)?.query; slashDismissed = true },
+            onJumpBlank = { forward -> jumpToBlank(forward) },
         )
     }
     fillTask167?.let { task ->
@@ -718,6 +725,7 @@ fun PromptTemplateEditorDialog(
     val context = LocalContext.current
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var body by remember(existing?.id) { mutableStateOf(existing?.body.orEmpty()) }
+    var enabled by remember(existing?.id) { mutableStateOf(existing?.enabled ?: true) }
     var confirmDelete by remember { mutableStateOf(false) }
     val canSave = PromptTemplates.normaliseName(name).isNotBlank() && body.isNotBlank()
     AlertDialog(
@@ -777,9 +785,11 @@ fun PromptTemplateEditorDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Enabled", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                         Text(
-                            if (existing.enabled) "On" else "Off",
+                            if (enabled) "On" else "Off",
                             style = ShiinaType.Caption, color = c.ink3,
                         )
+                        Spacer(Modifier.width(8.dp))
+                        ShiinaSwitch(checked = enabled, onCheckedChange = { enabled = it })
                     }
                 }
             }
@@ -794,6 +804,7 @@ fun PromptTemplateEditorDialog(
                         base.copy(
                             name = PromptTemplates.normaliseName(name),
                             body = body.trim(),
+                            enabled = enabled,
                         ),
                     )
                     onSaved()
@@ -1324,7 +1335,7 @@ private fun ComposerBar(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 InlineSlot(visible = !twoLines) { PlusButton(onShowPlus) }
                 InlineSlot(visible = !twoLines) { SlashButton(onOpenSlash) }
-                ComposerField(state, placeholder, Modifier.weight(1f), composerValue, onComposerValue, onDismissSlash)
+                ComposerField(state, placeholder, Modifier.weight(1f), composerValue, onComposerValue, onDismissSlash, onJumpBlank)
                 InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic, holdSession) }
                 InlineSlot(visible = !twoLines) { SendOrStop(state) }
             }
@@ -1734,6 +1745,8 @@ fun PlusSheet(
     onSaveClipboardToHistory: (String) -> Unit = {},
     /** IMP-192: send a ready-made prompt about the pending attachments. */
     onAskAboutAttachments: (String) -> Unit = {},
+    /** IMP-192: attach the live clipboard image (sheet stays open so "Describe" can follow). */
+    onAttachClipboardImage: (PickedFile) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -1849,8 +1862,64 @@ fun PlusSheet(
             // entry (never an invented clip). The history list itself is
             // loaded on Dispatchers.IO by ChatScreen.
             var liveClip by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(Unit) { liveClip = runCatching { ClipboardReader.text(context) }.getOrNull() }
+            var liveClipImageUri by remember { mutableStateOf<Uri?>(null) }
+            LaunchedEffect(Unit) {
+                liveClip = runCatching { ClipboardReader.text(context) }.getOrNull()
+                liveClipImageUri = runCatching { ClipboardReader.imageUri(context) }.getOrNull()
+            }
             val quickAskSource = liveClip ?: clipboardHistory.firstOrNull()
+            // IMP-192: live clipboard preview card — snippet (text) or a real
+            // thumbnail (image), so the user sees what a chip will send before
+            // tapping. The image card's single action attaches it (sheet
+            // stays open for the attachment chips below).
+            if (!quickAskSource.isNullOrBlank() || liveClipImageUri != null) {
+                Surface(
+                    color = c.fill, shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val imageUri = liveClipImageUri
+                        if (imageUri != null) {
+                            AttachmentThumb(imageUri, 40.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Clipboard image", style = ShiinaType.Caption, color = c.ink, maxLines = 1)
+                                if (!quickAskSource.isNullOrBlank()) {
+                                    Text(
+                                        QuickAsk.preview(quickAskSource),
+                                        style = ShiinaType.Micro, color = c.ink3, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Text(
+                                "Attach",
+                                style = ShiinaType.Caption, color = c.accent,
+                                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    val mime = runCatching { context.contentResolver.getType(imageUri) }
+                                        .getOrNull()?.takeIf { it.isNotBlank() }
+                                        ?: AttachmentNames.mimeFromName(imageUri.toString())
+                                        ?: "image/*"
+                                    val picked = PickedFile(
+                                        uri = imageUri,
+                                        name = AttachmentNames.nameFromUri(imageUri.toString()) ?: "Clipboard image",
+                                        mime = mime,
+                                        sizeBytes = null,
+                                    )
+                                    onAttachClipboardImage(picked)
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                        } else {
+                            Text(
+                                QuickAsk.preview(quickAskSource.orEmpty()),
+                                style = ShiinaType.Caption, color = c.ink2, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
             if (!quickAskSource.isNullOrBlank()) {
                 Text("Quick ask:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2455,9 +2524,11 @@ fun NextTurnSheet(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 ModelProfiles.apply(presetContext, profile)
                                 presetTick++
-                                // Reflect the preset's main/effort in this sheet at once.
+                                // Reflect the preset's main/effort in this sheet at once:
+                                // replacement semantics clear Main when the preset
+                                // leaves it unspecified, so always report it.
                                 onPickModel(profile.mainModel)
-                                profile.efforts[com.example.shiina.core.model.ModelRole.Main]?.let { onPickEffort(it) }
+                                onPickEffort(ModelProfiles.effortWrites(profile)[com.example.shiina.core.model.ModelRole.Main])
                             }.padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

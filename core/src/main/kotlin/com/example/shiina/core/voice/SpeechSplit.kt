@@ -50,7 +50,14 @@ class SentenceSplitter(private val minClause: Int = 8, private val maxPiece: Int
     private fun cutIndex(): Int? {
         for (i in buffer.indices) {
             val c = buffer[i]
-            val strong = c in STRONG || (c == '.' && i + 1 < buffer.length && buffer[i + 1].isWhitespace())
+            // A full stop at the very end of the buffer after a letter is a
+            // sentence end too (IMP-178): the next token may not arrive for
+            // a beat, and holding the finished sentence stalls low-latency
+            // playback. A stop after a digit ("3.") is left alone — the
+            // decimal may continue in the next delta.
+            val trailingPeriod = c == '.' && i == buffer.length - 1 && i > 0 && buffer[i - 1].isLetter()
+            val strong = c in STRONG || trailingPeriod ||
+                (c == '.' && i + 1 < buffer.length && buffer[i + 1].isWhitespace())
             if (strong && clean(buffer.substring(0, i + 1)).isNotEmpty()) return i
             if (c in WEAK && clean(buffer.substring(0, i + 1)).length >= minClause) return i
         }

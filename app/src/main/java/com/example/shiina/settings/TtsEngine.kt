@@ -20,6 +20,35 @@ data class TtsUiState(
 )
 
 /**
+ * IMP-178: utterances spoken before the engine finishes initialising, in
+ * call order. Held segments are never overwritten by later ones; [drain]
+ * hands them out once, in order, and [clear] (barge-in / stop / shutdown)
+ * drops them all so stale speech never resumes after an interrupt.
+ * Pure JVM logic so the ordering contract is unit-testable without the
+ * platform engine.
+ */
+internal class TtsPendingQueue {
+    private val held = ArrayDeque<String>()
+
+    val size: Int get() = held.size
+
+    fun offer(text: String) {
+        held += text
+    }
+
+    /** All held utterances in call order; the queue is empty afterwards. */
+    fun drain(): List<String> {
+        val out = held.toList()
+        held.clear()
+        return out
+    }
+
+    fun clear() {
+        held.clear()
+    }
+}
+
+/**
  * Real text-to-speech over the Android [TextToSpeech] engine the user picked
  * in the Voice catalog (A39). The engine is created lazily on first [speak],
  * initialises asynchronously, and the init result lands in [state]: ready only
@@ -36,7 +65,10 @@ class TtsEngine(context: Context) {
 
     private var tts: TextToSpeech? = null
     private var enginePackage: String? = null
-    private var pendingText: String? = null
+    // IMP-178: utterances spoken before init completes, in call order.
+    // A single slot dropped every segment but the last when a duplex call
+    // streamed several sentences during engine start-up.
+    private val pending = TtsPendingQueue()
     private var shutDown = false
     private var voiceName: String? = null
     private var speechRate: Float = 1f
@@ -74,7 +106,7 @@ class TtsEngine(context: Context) {
             speakNow(existing, text)
             return
         }
-        pendingText = text
+        pending.offer(text)
         if (existing == null) initEngine()
     }
 
@@ -100,7 +132,9 @@ class TtsEngine(context: Context) {
             }
             return
         }
-        pendingText = text
+        // IMP-178: hold every queued segment in order — streamed sentences
+        // arriving during start-up must all speak, in order, once ready.
+        pending.offer(text)
         if (existing == null) initEngine()
     }
 
@@ -121,9 +155,16 @@ class TtsEngine(context: Context) {
         if (status == TextToSpeech.SUCCESS) {
             _state.update { it.copy(ready = true, engine = enginePackage, error = null) }
             applyPersisted()
-            pendingText?.let { text -> pendingText = null; speakNow(engine, text) }
+            // IMP-178: speak every held segment in order (first flushes,
+            // the rest queue behind it) — a cold duplex call must not
+            // lose its opening sentences to start-up latency.
+            val held = pending.drain()
+            held.firstOrNull()?.let { speakNow(engine, it) }
+            held.drop(1).forEach { text ->
+                runCatching { engine.speak(text, TextToSpeech.QUEUE_ADD, null, "shiina-q-${System.nanoTime()}") }
+            }
         } else {
-            pendingText = null
+            pending.clear()
             _state.update {
                 it.copy(
                     ready = false,
@@ -170,8 +211,9 @@ class TtsEngine(context: Context) {
     /** Persisted per-voice params (rate/pitch/voice) for the ready engine. */
     fun applyPersistedParams(voiceName: String?, rate: Float, pitch: Float) = applyVoiceParams(voiceName, rate, pitch)
 
-    /** Stop speaking now; the engine stays initialised for the next [speak]. */
+    /** Stop speaking now; the engine stays initialised for the next [speak]. IMP-178: also drops held segments so a barge-in before init never resumes stale speech. */
     fun stop() {
+        pending.clear()
         runCatching { tts?.stop() }
         _state.update { it.copy(speaking = false) }
     }
@@ -179,7 +221,7 @@ class TtsEngine(context: Context) {
     /** Release the engine for good. Safe to call more than once. */
     fun shutdown() {
         shutDown = true
-        pendingText = null
+        pending.clear()
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
         tts = null

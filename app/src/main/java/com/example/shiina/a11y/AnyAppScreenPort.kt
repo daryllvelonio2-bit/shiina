@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -64,7 +65,7 @@ import java.util.concurrent.atomic.AtomicLong
  * screen, so virtual-display moves, app copies in other users and shell
  * commands (no helper process yet) are `unsupported`.
  */
-class AnyAppScreenPort(context: Context) : ScreenPort {
+open class AnyAppScreenPort(context: Context) : ScreenPort {
 
     private val appContext = context.applicationContext
     private val packageManager: PackageManager = appContext.packageManager
@@ -116,11 +117,12 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val root = svc.rootInActiveWindow ?: return@withContext ScreenSnapshot("none", null, emptyList(), 0, 0, hasWindow = false)
         val bounds = Rect()
         root.getBoundsInScreen(bounds)
+        // IMP-139: capture before walk() recycles the root (walk owns it).
+        val rootPkg = runCatching { root.packageName?.toString() }.getOrNull()
         val width = if (bounds.right > bounds.left) bounds.right - bounds.left else appContext.resources.displayMetrics.widthPixels
         val height = if (bounds.bottom > bounds.top) bounds.bottom - bounds.top else appContext.resources.displayMetrics.heightPixels
         val elements = mutableListOf<UiElement>()
         walk(root, elements, width, height, depth = 0, budget = intArrayOf(0))
-        root.recycle()
         val id = "a${snapshotSeq.incrementAndGet()}"
         lastElements = elements
         lastSnapshotId = id
@@ -129,7 +131,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val windows = buildWindows(svc, elements, width, height)
         ScreenSnapshot(
             snapshotId = id,
-            packageName = rootPackage(svc),
+            packageName = rootPkg,
             elements = elements,
             width = width,
             height = height,
@@ -137,9 +139,6 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             windows = windows,
         )
     }
-
-    private fun rootPackage(svc: AccessibilityService): String? =
-        runCatching { svc.rootInActiveWindow?.packageName?.toString() }.getOrNull()
 
     /**
      * Build [UiWindowTree]s from `svc.windows`. Each node that matches a
@@ -157,11 +156,13 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         runCatching {
             val ws = svc.windows ?: return out
             ws.forEachIndexed { idx, w ->
+                // IMP-139: read w.root once. treeNode() owns (recycles) the
+                // node it reads; a second w.root below would leak a fresh
+                // node and read packageName from a different instance.
                 val rootNode = runCatching { w.root }.getOrNull()
+                val winPkg = rootNode?.let { runCatching { it.packageName?.toString() }.getOrNull() }
                 val nodes = if (rootNode != null) {
                     val list = mutableListOf<UiTreeNode>()
-                    // treeNode owns (recycles) the node it reads — do not
-                    // recycle again here (IMP-139 double-recycle).
                     treeNode(rootNode, elements, byBounds, width, height, depth = 0, budget = intArrayOf(0))?.let { list += it }
                     list
                 } else emptyList()
@@ -170,7 +171,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
                     type = windowType(w),
                     layer = w.layer ?: idx,
                     title = runCatching { w.title?.toString() }.getOrNull(),
-                    packageName = runCatching { w.root?.packageName?.toString() }.getOrNull(),
+                    packageName = winPkg,
                     active = runCatching { w.isActive }.getOrDefault(false),
                     focused = runCatching { w.isFocused }.getOrDefault(false),
                     nodes = nodes,
@@ -198,64 +199,80 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         depth: Int,
         budget: IntArray,
     ): UiTreeNode? {
-        // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
-        // accessibility callback thread. Every node read here is recycled
-        // below (this function owns the passed node) — when over budget we
-        // return null AFTER recycling, keeping the ownership contract.
-        budget[0]++
-        if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) {
-            node.recycle()
-            return null
+        // IMP-139: single-owner contract. This function owns [node] and
+        // recycles it exactly once in the finally below — after every
+        // property (including roleOf/isWheelNode reads and children) has
+        // been captured. Reading a recycled node throws
+        // IllegalStateException on API <=33.
+        try {
+            // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
+            // accessibility callback thread.
+            budget[0]++
+            if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) return null
+            val b = Rect()
+            node.getBoundsInScreen(b)
+            val pxBounds = listOf(b.left, b.top, b.right, b.bottom)
+            val el = byBounds[pxBounds.joinToString(",")]
+            val norm = listOf(
+                normalize(b.left, width), normalize(b.top, height),
+                normalize(b.right, width), normalize(b.bottom, height),
+            )
+            val text = node.text?.toString()?.takeIf(String::isNotBlank)
+            val desc = node.contentDescription?.toString()?.takeIf(String::isNotBlank)
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION") node.hintText?.toString()?.takeIf(String::isNotBlank)
+            } else null
+            val secret = node.isPassword
+            val role = roleOf(node)
+            val resourceId = node.viewIdResourceName
+            val clickable = node.isClickable
+            val className = node.className?.toString().orEmpty()
+            val editable = node.isEditable || className.contains("EditText")
+            val scrollable = node.isScrollable
+            val checkable = node.isCheckable
+            val checked = node.isChecked
+            val selected = node.isSelected
+            val enabled = node.isEnabled
+            val focused = node.isFocused
+            val wheel = isWheelNode(node)
+            val longClickable = node.isLongClickable
+            val children = mutableListOf<UiTreeNode>()
+            for (i in 0 until node.childCount) {
+                // Once over budget, do not even fetch children: stop expanding.
+                if (budget[0] > MAX_TREE_NODES) break
+                // treeNode recycles the child it reads (IMP-139) — do not
+                // recycle again here.
+                val child = node.getChild(i) ?: continue
+                treeNode(child, elements, byBounds, width, height, depth + 1, budget)?.let { children += it }
+            }
+            return UiTreeNode(
+                role = role,
+                bounds = norm,
+                ref = el?.ref,
+                text = if (secret) null else text,
+                description = if (secret) null else desc,
+                hintText = if (secret) null else hint,
+                resourceId = resourceId,
+                clickable = clickable,
+                editable = editable,
+                scrollable = scrollable,
+                checkable = checkable,
+                checked = checked,
+                selected = selected,
+                enabled = enabled,
+                focused = focused,
+                secret = secret,
+                wheel = wheel,
+                longClickable = longClickable,
+                children = children,
+            )
+        } finally {
+            runCatching { node.recycle() }
         }
-        val b = Rect()
-        node.getBoundsInScreen(b)
-        val pxBounds = listOf(b.left, b.top, b.right, b.bottom)
-        val el = byBounds[pxBounds.joinToString(",")]
-        val norm = listOf(
-            normalize(b.left, width), normalize(b.top, height),
-            normalize(b.right, width), normalize(b.bottom, height),
-        )
-        val text = node.text?.toString()?.takeIf(String::isNotBlank)
-        val desc = node.contentDescription?.toString()?.takeIf(String::isNotBlank)
-        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            @Suppress("DEPRECATION") node.hintText?.toString()?.takeIf(String::isNotBlank)
-        } else null
-        val children = mutableListOf<UiTreeNode>()
-        for (i in 0 until node.childCount) {
-            // Once over budget, do not even fetch children: stop expanding.
-            // (Children already fetched are handled by the recursive call,
-            // which recycles what it was handed.)
-            if (budget[0] > MAX_TREE_NODES) break
-            val child = node.getChild(i) ?: continue
-            // treeNode recycles the child it reads (IMP-139) — do not
-            // recycle again here.
-            treeNode(child, elements, byBounds, width, height, depth + 1, budget)?.let { children += it }
-        }
-        node.recycle()
-        val secret = node.isPassword
-        return UiTreeNode(
-            role = roleOf(node),
-            bounds = norm,
-            ref = el?.ref,
-            text = if (secret) null else text,
-            description = if (secret) null else desc,
-            hintText = if (secret) null else hint,
-            resourceId = node.viewIdResourceName,
-            clickable = node.isClickable,
-            editable = node.isEditable || node.className?.toString()?.contains("EditText") == true,
-            scrollable = node.isScrollable,
-            checkable = node.isCheckable,
-            checked = node.isChecked,
-            selected = node.isSelected,
-            enabled = node.isEnabled,
-            focused = node.isFocused,
-            secret = secret,
-            wheel = isWheelNode(node),
-            longClickable = node.isLongClickable,
-            children = children,
-        )
     }
 
+    // IMP-139: reads [node] but never recycles it — caller (treeNode) owns
+    // the node and recycles it once in finally, after this returns.
     private fun isWheelNode(node: AccessibilityNodeInfo): Boolean {
         val cls = node.className?.toString().orEmpty()
         if (cls.contains("NumberPicker") || cls.contains("Picker") || cls.contains("Wheel")) return true
@@ -283,54 +300,57 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         depth: Int,
         budget: IntArray,
     ) {
-        // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
-        // accessibility callback thread. This function owns (recycles) the
-        // node it is handed, including when over budget.
-        budget[0]++
-        if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) {
-            node.recycle()
-            return
+        // IMP-139: single-owner — walk() recycles [node] exactly once in
+        // finally, after every property read. Callers must not recycle again.
+        try {
+            // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
+            // accessibility callback thread.
+            budget[0]++
+            if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) return
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val supported = node.isVisibleToUser || node.isClickable || node.isFocusable
+            if (supported && (bounds.right > bounds.left || bounds.width() > 0)) {
+                val label = nodeLabel(node)
+                val className = node.className?.toString().orEmpty()
+                val editable = className.contains("EditText") ||
+                    node.isEditable || node.isPassword
+                val ref = "e${out.size}"
+                val states = mutableSetOf<String>()
+                if (node.isChecked) states += UiStates.CHECKED
+                if (node.isSelected) states += UiStates.SELECTED
+                if (!node.isEnabled) states += UiStates.DISABLED
+                out += UiElement(
+                    ref = ref,
+                    role = roleOf(node),
+                    name = label,
+                    centerX = (bounds.left + bounds.right) / 2,
+                    centerY = (bounds.top + bounds.bottom) / 2,
+                    bounds = listOf(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    resourceId = node.viewIdResourceName,
+                    clickable = node.isClickable,
+                    editable = editable,
+                    scrollable = node.isScrollable,
+                    focused = node.isFocused,
+                    secret = node.isPassword,
+                    states = states,
+                    hint = node.hintText?.toString()?.trim().isNullOrEmpty() == false &&
+                        node.text.isNullOrBlank(),
+                    placeholder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        @Suppress("DEPRECATION") node.hintText?.toString()
+                    } else null,
+                    searchField = className.contains("Search"),
+                    longClickable = node.isLongClickable,
+                )
+            }
+            for (i in 0 until node.childCount) {
+                if (budget[0] > MAX_TREE_NODES) break
+                // walk() recycles the child it reads (IMP-139).
+                node.getChild(i)?.let { walk(it, out, width, height, depth + 1, budget) }
+            }
+        } finally {
+            runCatching { node.recycle() }
         }
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        val supported = node.isVisibleToUser || node.isClickable || node.isFocusable
-        if (supported && (bounds.right > bounds.left || bounds.width() > 0)) {
-            val label = nodeLabel(node)
-            val editable = node.className?.toString()?.contains("EditText") == true ||
-                node.isEditable || node.isPassword
-            val ref = "e${out.size}"
-            val states = mutableSetOf<String>()
-            if (node.isChecked) states += UiStates.CHECKED
-            if (node.isSelected) states += UiStates.SELECTED
-            if (!node.isEnabled) states += UiStates.DISABLED
-            out += UiElement(
-                ref = ref,
-                role = roleOf(node),
-                name = label,
-                centerX = (bounds.left + bounds.right) / 2,
-                centerY = (bounds.top + bounds.bottom) / 2,
-                bounds = listOf(bounds.left, bounds.top, bounds.right, bounds.bottom),
-                resourceId = node.viewIdResourceName,
-                clickable = node.isClickable,
-                editable = editable,
-                scrollable = node.isScrollable,
-                focused = node.isFocused,
-                secret = node.isPassword,
-                states = states,
-                hint = node.hintText?.toString()?.trim().isNullOrEmpty() == false &&
-                    node.text.isNullOrBlank(),
-                placeholder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    @Suppress("DEPRECATION") node.hintText?.toString()
-                } else null,
-                searchField = node.className?.toString()?.contains("Search") == true,
-                longClickable = node.isLongClickable,
-            )
-        }
-        for (i in 0 until node.childCount) {
-            if (budget[0] > MAX_TREE_NODES) break
-            node.getChild(i)?.let { walk(it, out, width, height, depth + 1, budget) }
-        }
-        node.recycle()
     }
 
     private fun nodeLabel(node: AccessibilityNodeInfo): String {
@@ -404,13 +424,11 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         return null
     }
 
-    private fun resolveBounds(ref: String, snapshotId: String): List<Int>? {
+    private fun resolveBounds(ref: String, snapshotId: String?): List<Int>? =
         // IMP-140: a tap/text/scroll against a stale snapshot must expire,
-        // not act on whatever element now reuses the ref.
-        if (snapshotId.isNotBlank() && snapshotId != lastSnapshotId) return null
-        val el = lastElements.firstOrNull { it.ref == ref } ?: return null
-        return el.bounds
-    }
+        // not act on whatever element now reuses the ref. Blank or
+        // mismatched snapshot ids are stale by definition.
+        ActionResult.resolveRefBounds(lastElements, lastSnapshotId, ref, snapshotId)
 
     /**
      * The live node for [bounds]: exact-bounds match first; when the layout
@@ -518,13 +536,13 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             // IMP-140: a ref with a blank snapshot id is stale by
             // definition — refuse instead of acting on whatever node now
             // reuses the ref. (A null ref still targets the focused field.)
-            val expired = ref != null && snapshotId.isNullOrBlank()
+            val expired = ref != null && !ActionResult.refIsFresh(lastSnapshotId, snapshotId)
             if (expired) {
                 root.recycle()
                 return@withContext ActionResult.Failed("ref_expired")
             }
             val target = (ref?.let { r ->
-                val bounds = resolveBounds(r, snapshotId ?: "")
+                val bounds = resolveBounds(r, snapshotId)
                 bounds?.let { b -> nodeAtBounds(svc, b) }
             }) ?: focusedEditable(root)
             if (target == null) {
@@ -615,17 +633,17 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
         val svc = service() ?: return noService()
-        // IMP-140: a ref with a blank snapshot id must expire, not scroll
-        // whatever node now reuses the ref (matches tapRef/typeText).
-        if (ref != null && snapshotId.isNullOrBlank()) return ActionResult.Failed("ref_expired")
+        // IMP-140: a ref with a blank or stale snapshot id must expire,
+        // not scroll whatever node now reuses the ref (matches tapRef/typeText).
+        if (ref != null && !ActionResult.refIsFresh(lastSnapshotId, snapshotId)) return ActionResult.Failed("ref_expired")
         val metrics = appContext.resources.displayMetrics
-        val cx = (ref?.let { resolveBounds(it, snapshotId ?: "") }?.let { (it[0] + it[2]) / 2 })
+        val cx = (ref?.let { resolveBounds(it, snapshotId) }?.let { (it[0] + it[2]) / 2 })
             ?: (metrics.widthPixels / 2)
         val fromY = if (down) (metrics.heightPixels * 0.7).toInt() else (metrics.heightPixels * 0.3).toInt()
         val toY = if (down) (metrics.heightPixels * 0.3).toInt() else (metrics.heightPixels * 0.7).toInt()
         return withContext(Dispatchers.Main) {
             // Prefer ACTION_SCROLL_* on the resolved node; gesture fallback.
-            val bounds = ref?.let { resolveBounds(it, snapshotId ?: "") }
+            val bounds = ref?.let { resolveBounds(it, snapshotId) }
             if (bounds != null) {
                 val node = nodeAtBounds(svc, bounds)
                 val act = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -1237,10 +1255,13 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
                             }
                         } else stuck = 0
                         last = nowNum
-                        // Overshot without landing (step changed): keep trying a few times then give up.
-                        if ((down && nowNum > targetNum) || (!down && nowNum < targetNum)) {
-                            // Reverse once toward target if still moving.
-                            if (attempts > 220) break
+                        // Overshot without landing (step changed): reverse
+                        // one step toward the target, then keep trying.
+                        // The old `attempts > 220` guard was dead code (the
+                        // loop ends at 200), so overshoot never recovered.
+                        if (ActionResult.wheelPassedTarget(nowNum, targetNum, down)) {
+                            reverseWheelStep(svc, down)
+                            attempts++
                         }
                     }
                     WheelOutcome(false, current, from, attempts, "drag", error = "not_reached")
@@ -1262,6 +1283,32 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             if (t != null) return t
         }
         return null
+    }
+
+    /** IMP-140: one opposite-direction step after a wheel overshoot. */
+    private fun reverseWheelStep(svc: AccessibilityService, down: Boolean) {
+        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        val root = svc.rootInActiveWindow ?: return
+        root.performAction(action)
+    }
+
+    /** IMP-140: true only for a fully black frame (pre-Android 14 FLAG_SECURE capture). */
+    private fun isBlankScreenshot(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return false
+        val stepX = (w / 16).coerceAtLeast(1)
+        val stepY = (h / 16).coerceAtLeast(1)
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                if (bitmap.getPixel(x, y) != Color.BLACK) return false
+                x += stepX
+            }
+            y += stepY
+        }
+        return true
     }
 
     private fun descendantEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -1406,7 +1453,18 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         return ScreenDiagnosis.classify(facts)
     }
 
-    override suspend fun isProtected(): Boolean = false
+    override suspend fun isProtected(): Boolean {
+        // IMP-140: FLAG_SECURE surfaces as MainShot.Secure on Android 14+;
+        // earlier captures come back black, so an all-black frame counts
+        // as protected too. Any other outcome (failed/no service) is not
+        // proof of a secure window, so it reports false.
+        if (service() == null) return false
+        return when (val shot = ScreenAccessibility.instance.value?.takeMainScreenshot()) {
+            is ScreenAccessibility.MainShot.Secure -> true
+            is ScreenAccessibility.MainShot.Ok -> isBlankScreenshot(shot.bitmap)
+            else -> false
+        }
+    }
 
     override suspend fun skipScan(thorough: Boolean, ids: List<String>): SkipScan? {
         val svc = service() ?: return null

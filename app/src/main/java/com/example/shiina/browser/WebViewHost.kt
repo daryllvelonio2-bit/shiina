@@ -121,6 +121,18 @@ object WebViewDarkening {
     }.getOrDefault(false)
 }
 
+/**
+ * IMP-120 pure WebView-debugging gate: WebContents debugging (the
+ * DevTools/CDP socket) is enabled only for a debuggable app — i.e.
+ * debug builds, where AGP sets `FLAG_DEBUGGABLE`. Release builds
+ * always get `false`, so local processes cannot attach to a release
+ * build's WebViews. Kept pure for JVM tests (the Android flag read
+ * stays in [WebViewFactory]).
+ */
+object WebViewDebugPolicy {
+    fun isEnabled(debuggableApp: Boolean): Boolean = debuggableApp
+}
+
 object WebViewFactory {
 
     fun create(context: Context, tab: BrowserTab, store: BrowserStore): WebView {
@@ -180,9 +192,13 @@ object WebViewFactory {
             // P131: WebContents debugging on so the CDP host below can
             // attach per tab (the abstract socket is named for this pid).
             // IMP-120: debug builds only — release builds must not expose
-            // the DevTools socket to local processes.
+            // the DevTools socket to local processes. The gate is the
+            // FLAG_DEBUGGABLE app flag (AGP sets it only for debug builds),
+            // routed through WebViewDebugPolicy so it is JVM-testable.
             WebView.setWebContentsDebuggingEnabled(
-                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+                WebViewDebugPolicy.isEnabled(
+                    (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+                ),
             )
             liveWebViews.add(this)
             // CookieManager is the only data-isolation knob WebView offers

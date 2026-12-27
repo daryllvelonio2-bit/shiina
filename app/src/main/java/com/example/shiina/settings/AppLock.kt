@@ -59,12 +59,29 @@ object Area {
 
     /** Whether [routeKey] (Route name or Feature key) is a protected area. */
     fun isProtected(routeKey: String, areas: Set<String>): Boolean = when (routeKey) {
-        MEMORY, "Memory" -> MEMORY in areas
-        PROVIDERS, "ModelsParity", "Providers", "Models", "AddProvider" -> PROVIDERS in areas
-        PHONE_OPS, "PhoneControl", "PhoneOps", "AppAccess" -> PHONE_OPS in areas
+        MEMORY, "Memory", "MemoryFolder" -> MEMORY in areas
+        PROVIDERS, "ModelsParity", "Providers", "Models", "AddProvider", "VendorDetail", "VendorForm" -> PROVIDERS in areas
+        PHONE_OPS, "PhoneControl", "PhoneOps", "AppPace", "AppAccess" -> PHONE_OPS in areas
         BACKUP, "Backup & data", "Portable backup" -> BACKUP in areas
         else -> false
     }
+
+    /**
+     * Pure prompt-state decision for [AppLockGateHost]: given whether the lock
+     * applies, whether the system credential intent is available, and how many
+     * prompts this mount has already shown (and been cancelled), decide what
+     * to render. Kept pure so the cancel/retry branch is JVM-testable without
+     * Android: the first mount always prompts when available; a cancel stays
+     * locked but offers an explicit retry instead of a dead-end placeholder.
+     */
+    fun promptState(applies: Boolean, intentAvailable: Boolean, attempts: Int): PromptState = when {
+        !applies -> PromptState.UNLOCKED
+        !intentAvailable -> PromptState.UNAVAILABLE
+        attempts <= 0 -> PromptState.PROMPT
+        else -> PromptState.RETRY
+    }
+
+    enum class PromptState { UNLOCKED, UNAVAILABLE, PROMPT, RETRY }
 }
 
 object AppLockGate {
@@ -102,38 +119,73 @@ object AppLockGate {
 @Composable
 fun AppLockGateHost(
     areaKey: String,
+    onBack: (() -> Unit)? = null,
     onUnavailable: (String) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { AppLockPrefs(context) }
     var unlocked by remember(areaKey) { mutableStateOf(false) }
+    var attempts by remember(areaKey) { mutableStateOf(0) }
     val enabled = prefs.enabled
     val protectedArea = Area.isProtected(areaKey, prefs.areas)
-    val needsLock = enabled && protectedArea && !unlocked
+    val applies = enabled && protectedArea && !unlocked
+    val intent = if (applies) {
+        AppLockGate.confirmIntent(context, "Unlock Shiina", "Confirm your device credential to view ${Area.label(areaKey)}.")
+    } else {
+        null
+    }
+    val state = Area.promptState(applies, intent != null, attempts)
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        attempts++
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             unlocked = true
         }
     }
 
-    if (needsLock) {
-        val intent = AppLockGate.confirmIntent(context, "Unlock Shiina", "Confirm your device credential to view ${Area.label(areaKey)}.")
-        if (intent == null) {
+    when (state) {
+        Area.PromptState.UNLOCKED -> content()
+        Area.PromptState.UNAVAILABLE -> {
             // Honest fallback: no secure lock screen — do not fake a prompt.
             androidx.compose.runtime.LaunchedEffect(areaKey) { onUnavailable("No secure lock screen is set — set a PIN, pattern, or fingerprint in system Security settings to enable App Lock.") }
             content()
-        } else {
-            androidx.compose.runtime.LaunchedEffect(areaKey) { launcher.launch(intent) }
-            // Locked placeholder (no sensitive data composed yet).
-            androidx.compose.material3.Text(
-                "Locked — confirm your device credential to continue.",
-                style = com.example.shiina.ui.theme.ShiinaType.Body,
-                color = com.example.shiina.ui.theme.LocalShiinaColors.current.ink2,
-            )
         }
-    } else {
-        content()
+        Area.PromptState.PROMPT -> {
+            androidx.compose.runtime.LaunchedEffect(areaKey) { if (intent != null) launcher.launch(intent) }
+            // Locked placeholder (no sensitive data composed yet).
+            LockedPlaceholder(onBack)
+        }
+        Area.PromptState.RETRY -> {
+            LockedPlaceholder(onBack, retry = {
+                attempts++
+                if (intent != null) launcher.launch(intent)
+            })
+        }
+    }
+}
+
+/** Locked gate surface: cancel leaves this (with a Retry affordance), never sensitive content. */
+@Composable
+private fun LockedPlaceholder(onBack: (() -> Unit)?, retry: (() -> Unit)? = null) {
+    androidx.compose.foundation.layout.Column(
+        modifier = androidx.compose.ui.Modifier.padding(horizontal = com.example.shiina.ui.theme.ShiinaSpacing.xl).padding(top = com.example.shiina.ui.theme.ShiinaSpacing.xxl),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(com.example.shiina.ui.theme.ShiinaSpacing.md),
+    ) {
+        androidx.compose.material3.Text(
+            "Locked — confirm your device credential to continue.",
+            style = com.example.shiina.ui.theme.ShiinaType.Body,
+            color = com.example.shiina.ui.theme.LocalShiinaColors.current.ink2,
+        )
+        if (retry != null) {
+            androidx.compose.material3.TextButton(onClick = retry) {
+                androidx.compose.material3.Text("Retry")
+            }
+        }
+        if (onBack != null) {
+            androidx.compose.material3.TextButton(onClick = onBack) {
+                androidx.compose.material3.Text("Go back")
+            }
+        }
     }
 }

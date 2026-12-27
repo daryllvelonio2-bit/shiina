@@ -274,7 +274,7 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
             ListRow(
                 title = option.label,
                 subtitle = when (option) {
-                    AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> "Numbers that are not on your listed rules."
+                    AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> "Numbers that are not on your listed rules and not saved Contacts."
                     AnswerPolicyStore.AutoAnswerWho.LISTED -> "Only numbers matching your listed rules below."
                     AnswerPolicyStore.AutoAnswerWho.ALL -> "Every identified caller (never withheld numbers)."
                     AnswerPolicyStore.AutoAnswerWho.NONE -> "Never auto-answer; every call rings."
@@ -318,7 +318,7 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
             label = "Listed numbers (one rule per line)",
             value = listedText,
             onChange = { listedText = it },
-            hint = "Prefixes or substrings of the normalised number. Used by “Listed numbers only” and to exclude from “Unknown numbers”.",
+            hint = "End-of-number rules of at least 7 digits (country codes are ignored). Used by “Listed numbers only” and to exclude from “Unknown numbers”.",
             onCommit = { AnswerPolicyStore.setListedRules(appContext, it.lines()) },
         )
         // IMP-180: contact-group rules.

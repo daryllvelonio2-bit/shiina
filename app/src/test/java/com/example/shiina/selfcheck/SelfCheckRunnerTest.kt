@@ -1,5 +1,6 @@
 package com.example.shiina.selfcheck
 
+import com.example.shiina.core.device.shell.KeyInjection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -155,6 +156,19 @@ class SelfCheckRunnerTest {
         assertEquals(SelfCheckStatus.SKIPPED, SelfCheckRunner.exactAlarmStatus(supported = false, exact = false))
         assertEquals(SelfCheckStatus.PASS, SelfCheckRunner.exactAlarmStatus(supported = true, exact = true))
         assertEquals(SelfCheckStatus.FAIL, SelfCheckRunner.exactAlarmStatus(supported = true, exact = false))
+    }
+
+    @Test
+    fun keyInjectionStatusNeverPassesWithoutEvidence() {
+        // IMP-147 regression: null (helper absent/unreadable) was PASS.
+        assertEquals(SelfCheckStatus.SKIPPED, SelfCheckRunner.keyInjectionStatus(null))
+        assertEquals(SelfCheckStatus.PASS, SelfCheckRunner.keyInjectionStatus(KeyInjection.OK))
+        assertEquals(SelfCheckStatus.SKIPPED, SelfCheckRunner.keyInjectionStatus(KeyInjection.UNKNOWN))
+        assertEquals(SelfCheckStatus.PARTIAL, SelfCheckRunner.keyInjectionStatus(KeyInjection.DENIED))
+        assertEquals(SelfCheckStatus.PARTIAL, SelfCheckRunner.keyInjectionStatus(KeyInjection.NOT_GRANTED))
+        // Any other held non-OK/non-UNKNOWN state is a refusal, not a guessed pass.
+        assertEquals(SelfCheckStatus.PARTIAL, SelfCheckRunner.keyInjectionStatus(99))
+        assertEquals(SelfCheckStatus.PARTIAL, SelfCheckRunner.keyInjectionStatus(-1))
     }
 
     @Test

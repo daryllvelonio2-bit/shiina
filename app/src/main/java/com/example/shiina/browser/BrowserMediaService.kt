@@ -50,8 +50,8 @@ class BrowserMediaService : Service() {
         super.onTrimMemory(level)
         // Under critical memory pressure, release the foreground rank instead
         // of fighting the system for RAM (the keeper restarts us if media is
-        // still playing once pressure eases).
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+        // still playing once pressure eases; onDestroy clears its flag).
+        if (BrowserTrimPolicy.shouldStopOnTrim(level)) {
             DiagLog.warn(TAG, "Low-memory trim level=$level: stopping browser media service.")
             stopSelf()
         }
@@ -112,4 +112,17 @@ class BrowserMediaService : Service() {
 
         fun startIntent(context: Context): Intent = Intent(context, BrowserMediaService::class.java)
     }
+}
+
+/**
+ * IMP-120 pure trim-memory decision for [BrowserMediaService.onTrimMemory]:
+ * stop only at RUNNING_CRITICAL (15) or above, so ordinary background
+ * trims never kill playing browser media. Kept pure for JVM tests; the
+ * service routes its check through here so the rule is exercised, not
+ * just mirrored.
+ */
+object BrowserTrimPolicy {
+    const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+
+    fun shouldStopOnTrim(level: Int): Boolean = level >= TRIM_MEMORY_RUNNING_CRITICAL
 }

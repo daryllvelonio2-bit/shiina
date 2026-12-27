@@ -192,7 +192,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             },
         )
         Spacer(Modifier.height(4.dp))
-        FooterNote("Copy puts the device facts (incl. Key injection), the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Export redacted diagnostics .zip shares device facts, self-check, both logs and the last failed run (all secrets redacted). Clear deletes both in-memory rings and their files.")
+        FooterNote("Copy puts the device facts (incl. Key injection), the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Export diagnostics bundle shares device facts, self-check, both logs, the rotated diag generation and the last failed run trace (all secrets, tokens and OTPs redacted). Clear deletes both in-memory rings and their files.")
     }
 
     if (confirmClear) {

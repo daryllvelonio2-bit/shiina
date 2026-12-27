@@ -48,4 +48,47 @@ class StorageQuotaTest {
         assertEquals("2 MB", StorageBreakdown.humanBytes(2L * 1024 * 1024))
         assertEquals("2 GB", StorageBreakdown.humanBytes(2L * 1024 * 1024 * 1024))
     }
+
+    @Test
+    fun clearableKeysAreRegenerableOnly() {
+        assertTrue(StorageBreakdown.Category("runs", "Run recordings", null, 1, 1).clearable)
+        assertTrue(StorageBreakdown.Category("source-pixels", "Source pixels", null, 1, 1).clearable)
+        assertTrue(StorageBreakdown.Category("browser-cache", "Browser cache", null, 1, 1).clearable)
+        assertTrue(StorageBreakdown.Category("cached-apks", "Cached APKs", null, 1, 1).clearable)
+        assertTrue(!StorageBreakdown.Category("sandbox", "Sandbox rootfs", null, 1, 1).clearable)
+        assertTrue(!StorageBreakdown.Category("voice-packs", "Voice packs", null, 1, 1).clearable)
+    }
+
+    @Test
+    fun clearContentsDeletesOnlyContentsAndSparesDir() {
+        val root = Files.createTempDirectory("quota-clear").toFile()
+        try {
+            val cache = File(root, "cache").apply { mkdirs() }
+            val updates = File(cache, "updates").apply { mkdirs() }
+            File(updates, "ready.apk").writeBytes(ByteArray(50))
+            File(cache, "junk.tmp").writeBytes(ByteArray(30))
+            val sub = File(cache, "web").apply { mkdirs() }
+            File(sub, "page.html").writeBytes(ByteArray(20))
+
+            // Browser-cache clear spares cacheDir/updates/ (ready APK survives).
+            val freed = StorageBreakdown.clearContents(cache, root = root, spareDir = updates)
+            assertEquals(50L, freed)
+            assertTrue(cache.exists())
+            assertTrue(File(updates, "ready.apk").exists())
+            assertTrue(!File(cache, "junk.tmp").exists())
+            assertTrue(!File(sub, "page.html").exists())
+
+            // Out-of-root dirs are refused.
+            val outside = Files.createTempDirectory("quota-outside").toFile()
+            try {
+                File(outside, "keep.bin").writeBytes(ByteArray(10))
+                assertEquals(0L, StorageBreakdown.clearContents(outside, root = root))
+                assertTrue(File(outside, "keep.bin").exists())
+            } finally {
+                outside.deleteRecursively()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

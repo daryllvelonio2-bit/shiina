@@ -88,6 +88,8 @@ import com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost
 import com.example.shiina.cap.phone.vdisplay.virtualScreenPort
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
+import com.example.shiina.core.run.takeoverFractionPoint
+import com.example.shiina.core.run.takeoverSwipeDurationMs
 import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
@@ -1198,12 +1200,11 @@ fun InteractiveOperationScreen(
                 if (injectingNow) return
                 injecting = true
                 val (port, wPx, hPx) = previewPortAndSize()
-                fun px(fx: Float) = (fx.coerceIn(0f, 1f) * wPx).roundToInt().coerceIn(0, (wPx - 1).coerceAtLeast(0))
-                fun py(fy: Float) = (fy.coerceIn(0f, 1f) * hPx).roundToInt().coerceIn(0, (hPx - 1).coerceAtLeast(0))
-                val x1 = px(fx1); val y1 = py(fy1); val x2 = px(fx2); val y2 = py(fy2)
-                val distPx = hypot((fx2 - fx1) * wPx, (fy2 - fy1) * hPx)
-                val estMs = if (velocityPx > 1f) (distPx / velocityPx * 1000f).toLong() else DEFAULT_SWIPE_MS_VALUE
-                val durationMs = estMs.coerceIn(MIN_SWIPE_MS_VALUE, MAX_SWIPE_MS_VALUE)
+                val (x1, y1) = takeoverFractionPoint(fx1, fy1, wPx, hPx)
+                val (x2, y2) = takeoverFractionPoint(fx2, fy2, wPx, hPx)
+                val durationMs = takeoverSwipeDurationMs(
+                    fx1, fy1, fx2, fy2, wPx, hPx, velocityPx, DEFAULT_SWIPE_MS,
+                )
                 scope.launch {
                     val r = m.userInput(s) { port.swipe(x1, y1, x2, y2, durationMs) }
                     resultLine = manualResultLine(r,
@@ -1528,9 +1529,6 @@ private fun manualResultLine(
     is ActionResult.Failed -> failedLine(result)
 }
 
-// IMP-181 takeover swipe bounds: the a11y port coerces swipe durations
-// to 50..5000 ms, so clamping here keeps every port (virtual stroke,
-// browser touch, a11y gesture) dispatched once with an in-range value.
-private const val DEFAULT_SWIPE_MS_VALUE = DEFAULT_SWIPE_MS
-private const val MIN_SWIPE_MS_VALUE = 50L
-private const val MAX_SWIPE_MS_VALUE = 5_000L
+
+// (IMP-181 swipe bounds/default live in core TakeoverGestures.kt:
+// TAKEOVER_SWIPE_MIN_MS..TAKEOVER_SWIPE_MAX_MS and DEFAULT_SWIPE_MS.)

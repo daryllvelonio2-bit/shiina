@@ -133,6 +133,8 @@ fun PermissionsRoot(
     }
     val essential = rows.filter { it.requirement.group == AccessGroup.Essential }
     val phoneData = rows.filter { it.requirement.group == AccessGroup.PhoneData }
+    // IMP-113: Partial (selected-photos-only media) counts as ready, like On.
+    val readyCount = rows.count { it.state == AccessState.On || it.state == AccessState.Partial }
     var focusY by remember { mutableStateOf<Float?>(null) }
     PlainPage(title = "Permissions", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         Text(
@@ -140,7 +142,7 @@ fun PermissionsRoot(
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         Text(
-            "${rows.count { it.state == AccessState.On }} of ${rows.size} ready",
+            "$readyCount of ${rows.size} ready",
             style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         GroupLabel("Shiina needs these to work")
@@ -187,7 +189,12 @@ fun PermissionsRoot(
 
 @Composable
 private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focusKey: String? = null, onFocusPosition: (Float) -> Unit = {}, onClick: () -> Unit) {
-    val on = row.state == AccessState.On
+    // IMP-113: Partial (selected-photos-only media) shows "Partial", not "Off".
+    val (value, tone) = when (row.state) {
+        AccessState.On -> "On" to ValueTone.Ok
+        AccessState.Partial -> "Partial" to ValueTone.Ok
+        else -> "Off" to ValueTone.Warn
+    }
     // IMP-075: exact match only — previously every row anchored (the last one
     // won), so ?focus=screen_off_alarm scrolled to the bottom row, not Exact alarms.
     val focusTarget = when (row.requirement.id) {
@@ -208,8 +215,8 @@ private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focusKey: 
         ListRow(
             title = row.requirement.title,
             subtitle = row.requirement.subtitle,
-            value = if (on) "On" else "Off",
-            valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+            value = value,
+            valueTone = tone,
             first = first,
         ) { onClick() }
     }

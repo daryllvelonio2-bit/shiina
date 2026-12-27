@@ -47,9 +47,54 @@ class Imp165166167Test {
     }
 
     @Test
+    fun altBranchesWithAlternativeKeepsAskByDefault() {
+        val orig = Turn("q", "a1", "succeeded")
+        assertEquals("a2", AltBranches.withAlternative(orig, "a2").outcome)
+        assertEquals("q", AltBranches.withAlternative(orig, "a2").userText)
+        val edited = AltBranches.withAlternative(orig, "a2", "q2")
+        assertEquals("q2", edited.userText)
+        assertEquals("a2", edited.outcome)
+    }
+
+    @Test
+    fun altBranchesShownTurnsOutOfRangeClampsAndSkipsMissing() {
+        val turns = listOf(Turn("q0", "a0", "succeeded"), Turn("q1", "a1", "succeeded"))
+        // Sibling index past the end is filtered out of the group (no crash,
+        // origin stays shown).
+        val byTurn = mapOf(0 to listOf(9))
+        assertEquals(turns, AltBranches.shownTurns(turns, byTurn, mapOf(0 to 4)))
+        // Duplicate sibling indices collapse to one alternative.
+        assertEquals(2, AltBranches.alternativesOf(turns, mapOf(0 to listOf(1, 1)), 0).size)
+    }
+
+    @Test
     fun altBranchesSameAsk() {
         assertTrue(AltBranches.sameAsk(Turn("q", "a", "succeeded"), Turn("q", "b", "succeeded")))
         assertTrue(!AltBranches.sameAsk(Turn("q", "a", "succeeded"), Turn("x", "b", "succeeded")))
+    }
+
+    @Test
+    fun altBranchesGroupOfResolvesOriginAndSibling() {
+        val byTurn = mapOf(0 to listOf(1, 3))
+        assertEquals(0 to 0, AltBranches.groupOf(byTurn, 0))
+        assertEquals(0 to 1, AltBranches.groupOf(byTurn, 1))
+        assertEquals(0 to 2, AltBranches.groupOf(byTurn, 3))
+        assertNull(AltBranches.groupOf(byTurn, 2))
+        assertNull(AltBranches.groupOf(emptyMap(), 0))
+    }
+
+    @Test
+    fun altBranchesShownTurnsKeepsOnePerGroup() {
+        val turns = (0..3).map { Turn("q$it", "a$it", "succeeded") }
+        val byTurn = mapOf(0 to listOf(1, 3))
+        // Unset selection shows the origin; a selection shows that sibling.
+        assertEquals(listOf(turns[0], turns[2]), AltBranches.shownTurns(turns, byTurn, emptyMap()))
+        assertEquals(listOf(turns[1], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 1)))
+        assertEquals(listOf(turns[3], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 2)))
+        // Out-of-range selections clamp to the last alternative.
+        assertEquals(listOf(turns[3], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 9)))
+        // No branches: every turn stays, order preserved.
+        assertEquals(turns, AltBranches.shownTurns(turns, emptyMap(), emptyMap()))
     }
 
     // ---- IMP-166 artifacts ----
@@ -90,6 +135,110 @@ class Imp165166167Test {
         assertTrue(doc.contains("a&lt;b"))
         assertTrue(doc.contains("c&amp;d"))
         assertTrue(artifactDocument("svg", "<svg></svg>").contains("<svg></svg>"))
+    }
+
+    @Test
+    fun artifactKindCoversAliasesAndCase() {
+        // Language tags are case-insensitive on the fence info string.
+        assertEquals("html", artifactKind("HTML", "<p>x</p>"))
+        assertEquals("html", artifactKind("htm", "<p>x</p>"))
+        assertEquals("svg", artifactKind("SVG", "<svg></svg>"))
+        assertEquals("mermaid", artifactKind("Mermaid", "graph TD"))
+        assertEquals("mermaid", artifactKind("mmd", "graph TD"))
+        // A known language tag wins over a body sniff that disagrees.
+        assertEquals("html", artifactKind("html", "<svg></svg>"))
+        assertEquals("svg", artifactKind("svg", "<p>x</p>"))
+        assertEquals("csv", artifactKind("csv", "a,b"))
+        assertEquals("csv", artifactKind("CSV", "a,b"))
+        // Unknown/other languages stay non-artifacts even with artifact bodies.
+        assertNull(artifactKind("kotlin", "<svg></svg>"))
+        assertNull(artifactKind("python", "graph TD"))
+    }
+
+    @Test
+    fun artifactKindSniffsUntaggedBodies() {
+        assertEquals("html", artifactKind("", "<html><body>x</body></html>"))
+        assertEquals("html", artifactKind("", "<!doctype html><p>x</p>"))
+        // A bare fragment with no lang/doctype/html root stays plain code:
+        // it needs the explicit ```html label to become an artifact.
+        assertNull(artifactKind("", "<div>hi</div>"))
+        assertEquals("svg", artifactKind("", "<?xml version=\"1.0\"?>\n<svg></svg>"))
+        assertEquals("svg", artifactKind("", "\n\n<svg viewBox=\"0 0 1 1\"></svg>"))
+        assertEquals("mermaid", artifactKind("", "graph TD\nA-->B"))
+        assertEquals("mermaid", artifactKind("", "flowchart LR\nA-->B"))
+        assertEquals("mermaid", artifactKind("", "sequenceDiagram\nA->>B"))
+        assertEquals("csv", artifactKind("", "a,b,c\n1,2,3"))
+        assertEquals("csv", artifactKind("", "\"a,b\",c\n1,2"))
+        // Plain text that merely contains commas mid-sentence is not CSV.
+        assertNull(artifactKind("", "hello, world, this is prose"))
+        assertNull(artifactKind("", "just some prose without commas"))
+        assertNull(artifactKind("", ""))
+        assertNull(artifactKind("", "   \n  "))
+    }
+
+    @Test
+    fun artifactFileNameDefaultsAndUnknown() {
+        assertEquals("artifact.txt" to "text/plain", artifactFileName("txt"))
+        assertEquals("artifact.txt" to "text/plain", artifactFileName(""))
+        assertEquals("artifact.txt" to "text/plain", artifactFileName("kotlin"))
+        // Case-insensitive like the fence language.
+        assertEquals("artifact.html" to "text/html", artifactFileName("HTML"))
+        assertEquals("artifact.svg" to "image/svg+xml", artifactFileName("SVG"))
+        assertEquals("data.csv" to "text/csv", artifactFileName("CSV"))
+    }
+
+    @Test
+    fun csvParsesEdgeCases() {
+        // CRLF line endings and a trailing newline: no phantom empty row.
+        val crlf = parseCsv("a,b\r\n1,2\r\n")
+        assertEquals(2, crlf.size)
+        assertEquals(listOf("a", "b"), crlf[0])
+        assertEquals(listOf("1", "2"), crlf[1])
+        // Escaped quotes inside a quoted field.
+        val quoted = parseCsv("name,\"say \"\"hi\"\"\"\nplain,x")
+        assertEquals("say \"hi\"", quoted[0][1])
+        // Ragged rows keep their own widths.
+        val ragged = parseCsv("a,b,c\n1\n1,2,3,4")
+        assertEquals(listOf("a", "b", "c"), ragged[0])
+        assertEquals(listOf("1"), ragged[1])
+        assertEquals(listOf("1", "2", "3", "4"), ragged[2])
+        // Single column, no commas at all.
+        assertEquals(listOf(listOf("only")), parseCsv("only"))
+        // Blank lines between rows are skipped.
+        assertEquals(listOf(listOf("a", "b")), parseCsv("\n\na,b\n\n"))
+        // Empty cells survive.
+        val empties = parseCsv("a,,c\n,2,")
+        assertEquals(listOf("a", "", "c"), empties[0])
+        assertEquals(listOf("", "2", ""), empties[1])
+    }
+
+    @Test
+    fun artifactDocumentShapesPerKind() {
+        // html passes the body through untouched (full document as-is).
+        val html = artifactDocument("html", "<html><body>hi</body></html>")
+        assertTrue(html.contains("<body>hi</body>"))
+        // html fragment gets wrapped so the WebView renders it as a page.
+        val frag = artifactDocument("html", "<p>fragment</p>")
+        assertTrue(frag.contains("<p>fragment</p>"))
+        assertTrue(frag.contains("</html>"))
+        // svg always gets a document shell so standalone svg renders.
+        val svg = artifactDocument("svg", "<svg viewBox=\"0 0 1 1\"></svg>")
+        assertTrue(svg.contains("<svg viewBox=\"0 0 1 1\"></svg>"))
+        assertTrue(svg.contains("</html>"))
+        assertTrue(svg.contains("<!doctype html>"))
+        // mermaid source is escaped into a source-view page (no renderer
+        // is bundled, so the preview states that explicitly).
+        val mmd = artifactDocument("mermaid", "graph TD; A-->B")
+        assertTrue(mmd.contains("graph TD; A--&gt;B"))
+        assertTrue(mmd.contains("No offline Mermaid renderer"))
+        // csv becomes an escaped table; quotes in cells are escaped.
+        val csv = artifactDocument("csv", "a\"b,c\n1,2")
+        assertTrue(csv.contains("&quot;"))
+        assertTrue(csv.contains("<table"))
+        // unknown kind falls back to wrapping the body as-is.
+        val other = artifactDocument("kotlin", "fun main() {}")
+        assertTrue(other.contains("fun main() {}"))
+        assertTrue(other.contains("</html>"))
     }
 
     // ---- IMP-167 slash query ----

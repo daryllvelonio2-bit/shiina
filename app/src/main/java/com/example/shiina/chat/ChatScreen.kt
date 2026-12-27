@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.shiina.settings.ProviderModelFactory
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.snapshotFlow
@@ -301,6 +302,13 @@ fun ChatScreen(
         filesLauncher.launch(arrayOf("*/*"))
     }
 
+    /** IMP-192: attach the live clipboard image (sheet stays open so the attachment chips can follow in one more tap). */
+    fun attachClipboardImage(picked: PickedFile) {
+        if (state.attachments.any { AttachmentMeta.of(it)?.uri == picked.uri }) return
+        if (AttachmentNames.remaining(state.attachments.size) == 0) { composerNote = fullNote; return }
+        AttachmentPicker.attach(state, picked)
+    }
+
     /** In-app recent photo tap: detach it when already attached, otherwise attach the really-queried file (sheet stays open). */
     fun toggleRecent(picked: PickedFile) {
         val existing = state.attachments.firstOrNull { AttachmentMeta.of(it)?.uri == picked.uri }
@@ -491,6 +499,9 @@ fun ChatScreen(
         }
     }
     // IMP-164: matching turns in visible order for the search bar jumps.
+    // A blank query has no matches (ChatPins.matchingIndices already
+    // returns empty), so the bar reads "No matches" rather than a count
+    // of every visible row.
     val searchMatches = remember(visibleItems, chatSearchQuery, pinnedIds) {
         val pairs = visibleItems.map { item ->
             when (item) {
@@ -542,10 +553,28 @@ fun ChatScreen(
         }
     }
     fun jumpToPinned() {
-        val pinnedIndex = visibleItems.indexOfFirst {
+        // Resolve against the list the grid will show after any in-flight
+        // pinned-only toggle (the search-bar chip flips chatPinnedOnly and
+        // jumps in the same click, before visibleItems recomputes), so the
+        // scroll index and highlight id name the first pinned turn in the
+        // list actually on screen. Mirrors the visibleItems filter above.
+        val items = if (chatPinnedOnly) {
+            val q = chatSearchQuery.trim()
+            state.items.filter { item ->
+                (item is ChatItem.Msg && ChatPins.isPinnedVisible(item.msg.id, pinnedIds)) ||
+                    (item is ChatItem.Task && ChatPins.isVisible(item.card.id, item.card.title, q, pinnedIds) && q.isNotEmpty())
+            }
+        } else visibleItems
+        val pinnedIndex = items.indexOfFirst {
             it is ChatItem.Msg && it.msg.id in pinnedIds
         }
-        if (pinnedIndex >= 0) jumpToMatch(pinnedIndex)
+        if (pinnedIndex < 0) return
+        val pinnedItem = items[pinnedIndex]
+        chatSearchIndex = pinnedIndex
+        chatHighlightedId = (pinnedItem as? ChatItem.Msg)?.msg?.id
+        scope.launch {
+            runCatching { listState.animateScrollToItem(pinnedIndex) }
+        }
     }
     // IMP-011: precomputed per-visible-row derivations, keyed in the same
     // pass as the search filter so indices always refer to visibleItems
@@ -647,7 +676,7 @@ fun ChatScreen(
 
     Box(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         if (state.items.isEmpty() && !state.thinking) {
-            EmptyChat(state)
+            EmptyChat(state, onGuideToModels = { onMenuAction("Models") })
         } else {
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(1),
@@ -844,20 +873,7 @@ fun ChatScreen(
                     // measure lands the reserve is 0 and this is 48dp.
                     .padding(bottom = with(density) { (composerReservePx.toDp() + 12.dp) }).size(48.dp)
                     .testTag("chat/scroll-bottom")
-                    .semantics { role = androidx.compose.ui.semantics.Role.Button }
-                    // Offset trick: anchor the tail item's END to the viewport
-                    // bottom — a plain animateScrollToItem parks its head at
-                    // the top and leaves the end below the fold.
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                        scope.launch {
-                            runCatching {
-                                listState.animateScrollToItem(
-                                    state.items.lastIndex + if (state.thinking) 1 else 0,
-                                    10_000_000,
-                                )
-                            }
-                        }
-                    },
+                    .semantics { role = androidx.compose.ui.semantics.Role.Button },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(ShiinaIcons.ChevronDown, contentDescription = "Scroll to bottom", tint = c.ink, modifier = Modifier.size(20.dp))
@@ -923,7 +939,7 @@ fun ChatScreen(
                         Surface(
                             color = if (chatPinnedOnly) c.accentSoft else c.fill,
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("chat/pinned-chip")
+                            modifier = Modifier.testTag("chat/pinned-filter")
                                 .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                     chatPinnedOnly = !chatPinnedOnly
                                     chatSearchIndex = -1
@@ -1189,6 +1205,7 @@ fun ChatScreen(
             onRemoveHistoryEntry = { removeClipboardHistoryEntry(it) },
             onSaveClipboardToHistory = { saveClipboardToHistory(it) },
             onAskAboutAttachments = { quickAskAttachments(it) },
+            onAttachClipboardImage = { attachClipboardImage(it) },
             onFillDraft = { text -> fillDraftGuarded(text) },
         )
     }
@@ -1332,7 +1349,7 @@ private fun ChatHeader(
         modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassBlock {
+        GlassBlock(glassBackdrop = glassBackdrop) {
             Box {
                 HeaderIcon(ShiinaIcons.MenuLines, "Menu", onOpenDrawer)
                 if (hasRunningOtherChats) {
@@ -1451,7 +1468,7 @@ private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmptyChat(state: ChatState) {
+private fun EmptyChat(state: ChatState, onGuideToModels: (() -> Unit)? = null) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val hour = remember(state.conversationId) { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
@@ -1464,8 +1481,24 @@ private fun EmptyChat(state: ChatState) {
     // back with the closing animation instead of a beat after it.
     val keyboardStaying = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     val typing = state.focused && keyboardStaying
+    // IMP-200: sample-prompt gallery (category chips below), dismissed keys
+    // stay hidden across launches, and a no-model tap guides to model setup
+    // instead of filling. Visible always (not only pre-setup) so the gallery
+    // previews phone control / browsing / sandbox / scheduling after setup too.
+    val tourPrefs = remember(context) { com.example.shiina.setup.OnboardingTourPrefs(context) }
+    var dismissed by remember(context) { mutableStateOf(tourPrefs.dismissed) }
+    val modelConfigured = remember(context) {
+        runCatching { com.example.shiina.settings.ProviderStore.loadMainModel(context) != null }
+            .getOrDefault(false)
+    }
+    val samplePrompts = com.example.shiina.setup.SamplePrompts.visible(
+        modelConfigured = modelConfigured, dismissed = dismissed,
+    )
+    val scrollState = rememberScrollState()
+    var maxSampleH by remember { mutableStateOf(0.dp) }
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1480,24 +1513,53 @@ private fun EmptyChat(state: ChatState) {
             style = EmptyGreeting,
             color = c.ink, textAlign = TextAlign.Center,
         )
-        // IMP-200: first-run sample prompts fill the composer (never auto-send).
-        // Shown only before a model is configured; dismissed keys stay hidden.
-        val modelConfigured = remember(context) {
-            runCatching { com.example.shiina.settings.ProviderStore.loadMainModel(context) != null }
-                .getOrDefault(false)
-        }
-        if (!modelConfigured) {
+        // IMP-200: sample-prompt gallery — category chips that preview what
+        // Shiina can do. Tap fills the composer (never auto-sends) when a
+        // model exists, else guides to model setup; the × dismisses for good.
+        if (samplePrompts.isNotEmpty()) {
             Column(
-                Modifier.padding(top = 26.dp),
+                Modifier.padding(top = 26.dp)
+                    .onSizeChanged { maxSampleH = maxOf(maxSampleH, it.height.dp) },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                com.example.shiina.setup.SamplePrompts.visible(modelConfigured = false, dismissed = emptySet())
-                    .forEach { sample ->
-                        EmptyIdeaChip(
-                            Idea(sample.key, sample.title, sample.prompt, com.example.shiina.ui.theme.ShiinaIcons.Sparkles),
-                        ) { state.requestFillDraft(sample.prompt) }
+                // Grouped by category so each capability reads as its own row.
+                com.example.shiina.setup.SamplePrompts.byCategory(samplePrompts)
+                    .forEach { (category, prompts) ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            prompts.forEach { sample ->
+                                EmptyIdeaChip(
+                                    Idea(sample.key, sample.title, sample.prompt, com.example.shiina.ui.theme.ShiinaIcons.Sparkles),
+                                    onDismiss = {
+                                        tourPrefs.dismiss(sample.key)
+                                        dismissed = tourPrefs.dismissed
+                                    },
+                                ) {
+                                    when (com.example.shiina.setup.SamplePrompts.onTap(modelConfigured)) {
+                                        com.example.shiina.core.chat.SamplePrompts.TapAction.FILL_COMPOSER ->
+                                            state.requestFillDraft(sample.prompt)
+                                        com.example.shiina.core.chat.SamplePrompts.TapAction.GUIDE_TO_MODEL_SETUP ->
+                                            onGuideToModels?.invoke()
+                                    }
+                                }
+                            }
+                        }
+                        if (category == "Chat" && samplePrompts.size > 1) {
+                            Text(
+                                "Try a sample — tap to fill, × to dismiss.",
+                                style = ShiinaType.Caption, color = c.ink3, textAlign = TextAlign.Center,
+                            )
+                        }
                     }
+                if (com.example.shiina.setup.SamplePrompts.needsModelHint(modelConfigured)) {
+                    Text(
+                        "Connect a model in Settings › Models to send a sample prompt.",
+                        style = ShiinaType.Caption, color = c.ink3, textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         AnimatedVisibility(
@@ -1538,7 +1600,7 @@ private val EmptyIdeaText = ShiinaType.Body.copy(fontSize = 14.sp, lineHeight = 
 
 /** One example: a thin-outline pill, a grey line icon on the left, one line of words that ellipsizes. */
 @Composable
-private fun EmptyIdeaChip(idea: Idea, onClick: () -> Unit) {
+private fun EmptyIdeaChip(idea: Idea, onDismiss: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     val shape = RoundedCornerShape(19.dp)
     Row(
@@ -1551,6 +1613,15 @@ private fun EmptyIdeaChip(idea: Idea, onClick: () -> Unit) {
         Icon(idea.icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.ink3)
         Spacer(Modifier.width(8.dp))
         Text(idea.title, style = EmptyIdeaText, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (onDismiss != null) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                ShiinaIcons.Close, contentDescription = "Dismiss ${idea.title}",
+                modifier = Modifier.size(14.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss() },
+                tint = c.ink3,
+            )
+        }
     }
 }
 
@@ -1725,15 +1796,17 @@ fun TaskQueueSheet(
                                         Text("Promote", color = c.accent)
                                     }
                                 }
-                                IconButton(onClick = {
-                                    val ok = if (entry.paused) state.resumeQueuedEntry(entry) else state.pauseQueuedEntry(entry)
-                                    if (ok) refresh() else note = "Could not change pause — it may have just started."
-                                }) {
-                                    Icon(
-                                        if (entry.paused) ShiinaIcons.Play else ShiinaIcons.Pause,
-                                        contentDescription = if (entry.paused) "Resume queued task" else "Pause queued task",
-                                        tint = if (entry.paused) c.accent else c.ink2,
-                                    )
+                                if (canPause) {
+                                    IconButton(onClick = {
+                                        val ok = if (entry.paused) state.resumeQueuedEntry(entry) else state.pauseQueuedEntry(entry)
+                                        if (ok) refresh() else note = "Could not change pause — it may have just started."
+                                    }) {
+                                        Icon(
+                                            if (entry.paused) ShiinaIcons.Play else ShiinaIcons.Pause,
+                                            contentDescription = if (entry.paused) "Resume queued task" else "Pause queued task",
+                                            tint = if (entry.paused) c.accent else c.ink2,
+                                        )
+                                    }
                                 }
                                 IconButton(onClick = {
                                     if (state.cancelQueuedEntry(entry)) refresh()

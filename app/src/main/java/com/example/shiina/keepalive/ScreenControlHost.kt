@@ -5,6 +5,7 @@ import com.example.shiina.a11y.AnyAppScreenPort
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.ScreenControl
 import com.example.shiina.core.run.controlPoint
+import com.example.shiina.core.run.isLongPress
 import com.example.shiina.core.screen.uistate.ActionResult
 
 /**
@@ -77,6 +78,10 @@ class A11yScreenControl(
         return manualControl.userInput(session) {
             val result = if (swipe) {
                 port.swipe(ix1, iy1, ix2, iy2, durationMs.coerceAtLeast(1L))
+            } else if (ix1 == ix2 && iy1 == iy2 && isLongPress(durationMs)) {
+                // IMP-140: a stationary held touch is a long-press, not an
+                // 80ms tap — dispatch longPressXY with the real hold time.
+                port.longPressXY(ix1, iy1, durationMs.coerceAtLeast(1L))
             } else {
                 port.tapXY(ix1, iy1)
             }

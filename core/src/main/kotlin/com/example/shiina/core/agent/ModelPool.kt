@@ -213,6 +213,15 @@ class GroupPool(
 
     override val name: String get() = groupName
 
+    // IMP-159: a pool-level governor key must not collapse to the group
+    // name — bypass calls (titling, classification) go through this
+    // ChatModel directly, so its [rateLimitKey] is the bare group name
+    // when [providerName] is blank. Tag it with the group identity so a
+    // 429 recorded against the pool never bleeds into an unrelated model
+    // that happens to share the group name. Member-level keys (the normal
+    // ModelCaller path) key by each member's own (provider, model).
+    override val providerName: String get() = "group:$groupName"
+
     override val capabilities: Capabilities = Capabilities(
         toolCalls = members.isNotEmpty() && members.all { it.model.capabilities.toolCalls },
         contextTokens = members.minOfOrNull { it.model.capabilities.contextTokens } ?: 0,

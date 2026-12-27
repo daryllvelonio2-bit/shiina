@@ -3,6 +3,10 @@
   API 31+ backup / transfer rules; API 30 and below read res/xml/backup_rules.xml
   (same exclusions, kept in sync by hand).
 
+  Defense in depth only: the manifest sets android:allowBackup="false"
+  (IMP-111), so cloud backup never runs; device-to-device transfer still
+  reads this file, so every secret store stays excluded from both.
+
   Secrets leave neither cloud backup nor device-to-device transfer:
 
   - file/memory        sealed blobs (memory.bin + profile.bin, AES-256-GCM,
@@ -12,6 +16,16 @@
                        legacy root-level memory.db is excluded explicitly
                        until its one-time move into memory/ completes.
   - file/task_memory   task_memory.bin: same cipher and alias (A43).
+  - file/settings      env.json / websearch.json: sealed env values and
+                       web-search API keys (IMP-111); whole directory excluded.
+  - file/mcp           servers.json (sealed MCP headers + OAuth token),
+                       relay.json (sealed pair token), companion.json (sealed
+                       companion token), token-clients.json (token digests),
+                       remote-oauth.bin (encrypted OAuth grants) — IMP-111.
+  - file/channels      channels.json + *-state.json: channel tokens, sealed
+                       at rest but keystore-bound (IMP-111).
+  - file/projects      shiina-projects.json: project env values, sealed in
+                       the envSealed field but keystore-bound (IMP-111).
   - sharedpref/shiina_providers.xml       provider metadata; each API key inside
                        is sealed with the keystore alias "shiina-provider-keys"
                        (A41).
@@ -20,16 +34,21 @@
                        labels (phone numbers / handles).
   - sharedpref/shiina_mcp.xml             MCP endpoint URLs, which may embed an
                        access token in the query string.
+  - sharedpref/shiina_memory.xml          sealed memory items (textSealed
+                       fields, keystore-bound).
   - sharedpref/shiina_accounts.xml        OAuth account tokens (IMP-111).
   - sharedpref/shiina_phone_ops_prefs.xml lock-screen PIN credential (IMP-111).
   - sharedpref/shiina_remote_unlock_prefs.xml remote-unlock material (IMP-111).
   - sharedpref/shiina_media_keys.xml and sharedpref/shiina_voice.xml
                        media service keys and voice settings (IMP-111).
-  - file/settings/env.json and file/settings/websearch.json
-                       sealed env values and web-search API keys (IMP-111).
+  - sharedpref/shiina_calls.xml           call credentials/personas/records
+                       (sealed fields, keystore-bound).
+  - sharedpref/builtin_helper.xml         one-time helper handover passwords
+                       (nonce slots) — device-bound by design.
 
   Everything else is still backed up: conversations
   (file/conversations/shiina-chat.json), skills, theme, appearance.
+  With allowBackup="false" cloud backup copies nothing regardless.
 -->
 <data-extraction-rules>
     <cloud-backup>
@@ -39,16 +58,30 @@
         <exclude domain="file" path="memory.db-shm" />
         <exclude domain="file" path="memory.db-journal" />
         <exclude domain="file" path="task_memory" />
+        <exclude domain="file" path="settings" />
         <exclude domain="file" path="settings/env.json" />
         <exclude domain="file" path="settings/websearch.json" />
+        <exclude domain="file" path="mcp" />
+        <exclude domain="file" path="mcp/servers.json" />
+        <exclude domain="file" path="mcp/relay.json" />
+        <exclude domain="file" path="mcp/companion.json" />
+        <exclude domain="file" path="mcp/token-clients.json" />
+        <exclude domain="file" path="mcp/remote-oauth.bin" />
+        <exclude domain="file" path="channels" />
+        <exclude domain="file" path="channels/channels.json" />
+        <exclude domain="file" path="projects" />
+        <exclude domain="file" path="projects/shiina-projects.json" />
         <exclude domain="sharedpref" path="shiina_providers.xml" />
         <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_mcp.xml" />
+        <exclude domain="sharedpref" path="shiina_memory.xml" />
         <exclude domain="sharedpref" path="shiina_accounts.xml" />
         <exclude domain="sharedpref" path="shiina_phone_ops_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_remote_unlock_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_media_keys.xml" />
         <exclude domain="sharedpref" path="shiina_voice.xml" />
+        <exclude domain="sharedpref" path="shiina_calls.xml" />
+        <exclude domain="sharedpref" path="builtin_helper.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="memory" />
@@ -57,15 +90,29 @@
         <exclude domain="file" path="memory.db-shm" />
         <exclude domain="file" path="memory.db-journal" />
         <exclude domain="file" path="task_memory" />
+        <exclude domain="file" path="settings" />
         <exclude domain="file" path="settings/env.json" />
         <exclude domain="file" path="settings/websearch.json" />
+        <exclude domain="file" path="mcp" />
+        <exclude domain="file" path="mcp/servers.json" />
+        <exclude domain="file" path="mcp/relay.json" />
+        <exclude domain="file" path="mcp/companion.json" />
+        <exclude domain="file" path="mcp/token-clients.json" />
+        <exclude domain="file" path="mcp/remote-oauth.bin" />
+        <exclude domain="file" path="channels" />
+        <exclude domain="file" path="channels/channels.json" />
+        <exclude domain="file" path="projects" />
+        <exclude domain="file" path="projects/shiina-projects.json" />
         <exclude domain="sharedpref" path="shiina_providers.xml" />
         <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_mcp.xml" />
+        <exclude domain="sharedpref" path="shiina_memory.xml" />
         <exclude domain="sharedpref" path="shiina_accounts.xml" />
         <exclude domain="sharedpref" path="shiina_phone_ops_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_remote_unlock_prefs.xml" />
         <exclude domain="sharedpref" path="shiina_media_keys.xml" />
         <exclude domain="sharedpref" path="shiina_voice.xml" />
+        <exclude domain="sharedpref" path="shiina_calls.xml" />
+        <exclude domain="sharedpref" path="builtin_helper.xml" />
     </device-transfer>
 </data-extraction-rules>

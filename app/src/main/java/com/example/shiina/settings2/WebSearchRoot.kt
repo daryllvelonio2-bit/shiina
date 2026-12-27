@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.search.DeepSeekSearch
 import com.example.shiina.core.search.DirectFetch
@@ -376,6 +377,11 @@ fun WebSearchRoot(onBack: () -> Unit) {
                         ShiinaTextField(
                             value = searchKey, onValueChange = { searchKey = it; savedNote = null },
                             monospace = true, secret = !showKey,
+                            // IMP-112: password keyboard for the API key.
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                            ),
                             placeholder = "Paste the provider key",
                             modifier = Modifier.fillMaxWidth(),
                         )

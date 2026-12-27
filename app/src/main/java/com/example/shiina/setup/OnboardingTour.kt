@@ -2,18 +2,20 @@ package com.example.shiina.setup
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.example.shiina.chat.Idea
-import com.example.shiina.ui.theme.ShiinaIcons
 
 /**
- * IMP-200 onboarding tour + sample prompts.
+ * IMP-200 onboarding tour + sample prompts (app shell).
  *
  * The tour is a short card sequence (chat, phone control, memory, model
  * groups) shown after setup; state is a boolean + step index in the same
  * prefs file style as onboarding. Sample prompts are first-run cards on
- * the empty chat: tapping one fills the composer (never sends), and each
- * prompt is shown only while it is still relevant (no model configured
- * prompts disappear once a model is saved).
+ * the empty chat: tapping one fills the composer (never sends), each
+ * prompt is shown only while it is not dismissed, and when no model is
+ * configured the tap guides to model setup instead of filling.
+ *
+ * The pure rules (gallery, categories, visibility, tour steps) live in
+ * `:core` `SamplePrompts` so they stay JVM-testable; this file only owns
+ * the Android prefs storage.
  */
 class OnboardingTourPrefs(context: Context) {
     private val prefs: SharedPreferences =
@@ -27,54 +29,50 @@ class OnboardingTourPrefs(context: Context) {
         get() = prefs.getInt(KEY_STEP, 0)
         set(v) { prefs.edit().putInt(KEY_STEP, v.coerceAtLeast(0)).apply() }
 
+    /** Keys the user dismissed on the empty chat; they never reappear. */
+    val dismissed: Set<String>
+        get() = prefs.getStringSet(KEY_DISMISSED, emptySet()).orEmpty()
+
+    fun dismiss(key: String) {
+        val next = dismissed + key
+        prefs.edit().putStringSet(KEY_DISMISSED, next).apply()
+    }
+
+    fun isDismissed(key: String): Boolean = key in dismissed
+
     companion object {
         const val FILE = "shiina_onboarding_tour"
         private const val KEY_DONE = "done"
         private const val KEY_STEP = "step"
+        private const val KEY_DISMISSED = "dismissed_prompts"
     }
 }
 
-data class TourStep(val title: String, val body: String, val actionLabel: String)
+/** App aliases over the pure `:core` tour/sample rules (single source of truth). */
+typealias SamplePrompt = com.example.shiina.core.chat.SamplePrompts.SamplePrompt
+typealias TourStep = com.example.shiina.core.chat.SamplePrompts.TourStep
 
 object OnboardingTour {
-    val steps: List<TourStep> = listOf(
-        TourStep(
-            "Say it in chat",
-            "Type what you want done. Shiina plans, uses your apps with permission, and shows its work. Try a sample prompt below to start.",
-            "Got it",
-        ),
-        TourStep(
-            "Phone control",
-            "Optional: connect wireless debugging or Shizuku so Shiina can act on this phone. You can skip it and chat-only still works.",
-            "Got it",
-        ),
-        TourStep(
-            "Memory & groups",
-            "Memory remembers facts you approve. Model groups let several models back each other up — benchmark them any time in Settings › Models.",
-            "Finish tour",
-        ),
-    )
+    val steps: List<TourStep> = com.example.shiina.core.chat.SamplePrompts.steps
 
-    fun nextStep(current: Int): Int = (current + 1).coerceAtMost(steps.lastIndex)
-    fun isLast(current: Int): Boolean = current >= steps.lastIndex
+    fun nextStep(current: Int): Int = com.example.shiina.core.chat.SamplePrompts.nextStep(current)
+    fun isLast(current: Int): Boolean = com.example.shiina.core.chat.SamplePrompts.isLast(current)
 }
 
-/** First-run sample prompt cards (fill composer, never auto-send). */
-data class SamplePrompt(val key: String, val title: String, val prompt: String)
-
+/** First-run sample prompt cards (fill composer, never auto-send). Delegates to `:core`. */
 object SamplePrompts {
-    val all: List<SamplePrompt> = listOf(
-        SamplePrompt("hello", "Say hello", "Hi! What can you help me with today?"),
-        SamplePrompt("summarize", "Summarize a page", "Summarize the page I have open"),
-        SamplePrompt("remind", "Set a reminder", "Remind me tomorrow at 9 am to check my messages"),
-        SamplePrompt("photo", "Take a photo", "Open the camera and take a photo"),
-    )
+    val all: List<SamplePrompt> = com.example.shiina.core.chat.SamplePrompts.all
+    val categories: List<String> = com.example.shiina.core.chat.SamplePrompts.categories
 
-    fun visible(modelConfigured: Boolean, dismissed: Set<String>): List<SamplePrompt> {
-        val base = all.filter { it.key !in dismissed }
-        // The setup hint is only relevant until a model exists.
-        return if (modelConfigured) base.filter { it.key != "hello" } else base
-    }
+    fun visible(modelConfigured: Boolean, dismissed: Set<String>): List<SamplePrompt> =
+        com.example.shiina.core.chat.SamplePrompts.visible(modelConfigured, dismissed)
 
-    fun needsModelHint(modelConfigured: Boolean): Boolean = !modelConfigured
+    fun needsModelHint(modelConfigured: Boolean): Boolean =
+        com.example.shiina.core.chat.SamplePrompts.needsModelHint(modelConfigured)
+
+    fun byCategory(prompts: List<SamplePrompt>): List<Pair<String, List<SamplePrompt>>> =
+        com.example.shiina.core.chat.SamplePrompts.byCategory(prompts)
+
+    fun onTap(modelConfigured: Boolean): com.example.shiina.core.chat.SamplePrompts.TapAction =
+        com.example.shiina.core.chat.SamplePrompts.onTap(modelConfigured)
 }

@@ -699,41 +699,47 @@
   - **Test (`IMP-099`):** Grant **Exact alarms** from Plans Readiness and return; submit an invalid plan. **Expected:** Readiness flips to `"On"` automatically and errors are plain English. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
   - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; tasks/Plans.kt only): Plain-English errors were already landed in 139b18b (core `planValidationMessage` for all 13 `PlanValidation` values + both `Plans.kt` call sites preview/save) — re-verified, stale KDoc corrected; fixed now — (a) Material3 pickers: `PlanFirstAtPickerDialog` (DatePicker + TimePicker, UTC-millis in / `yyyy-MM-dd HH:mm` out via core `parsePlanEditorTime`/`formatPlanEditorTime`) behind “Pick date & time” on Once/Interval first-run, `PlanClockPickerDialog` (“Add a time…”, appends via core `normalizedClockText`, sorted/deduped) for Daily/Weekly clocks, `PlanTimePickerDialog` for Custom window From/To (typing “24:00” stays possible), and `PlanZonePickerDialog` (search over `ZoneId.getAvailableZoneIds()` + “Use this device” + current-zone marker) for Timezone and Window timezone — every text field stays editable as fallback, Cancel never writes; (b) `PlansRoot` ON_RESUME refresh (`DisposableEffect` + `LifecycleEventObserver` bumping `tick`, mirroring `KeepAliveRoot`/`PluginRegistryRoot`) with readiness now `remember(tick) { PlanReadiness.rows(context) }`, so granting Exact alarms in Settings flips the row to “On” on return.  
 
-- [ ] **IMP-100** — **Surface `ImportCandidate.warnings` (secrets/`sensitive`) & `too_many_files` error in `SkillImportScreen`**  
+- [~] **IMP-100** targeted by worker-b100 2026-12-24 18:21 — **Surface `ImportCandidate.warnings` (secrets/`sensitive`) & `too_many_files` error in `SkillImportScreen`**  
   - **Where:** `skills/SkillImportScreen.kt:212-265,298-302`, `core/learn/skills/SkillDiscovery.kt:253-270`  
   - **Problem:** `SkillImportScreen` hides `warnings` (including `"sensitive"` leaked API keys/passwords) and `fixes`, and lacks `too_many_files` copy.  
   - **Improvement:** Display warning badges on candidate rows (especially `sensitive`), expandable `fixes` notes, and clear `too_many_files` limit copy.  
   - **Test (`IMP-100`):** Paste a skill containing `sk-1234567890abcdef1234567890abcdef` into **Import › Paste text**. **Expected:** Prominent sensitive-content warning banner appears before adding. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `skills/SkillImportScreen.kt` + `res/values/strings.xml` + `core/learn/skills/SkillDiscovery.kt` + new `core/src/test/.../SkillImportNotesTest.kt`): added pure `ImportCandidateNotes` in :core; red `badSoft` banner "Sensitive content found…" above "Found N skill(s)" when any candidate warning is `sensitive`; candidate rows show warning pill badges (red if sensitive, amber otherwise) plus a Details/Hide-details toggle expanding warning details and, when present, "What Shiina changed while importing" fix notes; `too_many_files` blocked copy now reads "limit 1000, including SKILL.md" (and `too_large` the 10 MB limit), unknown/future codes fall back to readable code text; 28 new `skill_import_*` keys in strings.xml (English-only; values-fil/ar/fa fall back to en). New JVM test pins sensitive flag/`hasSensitive`, label/detail/fix mapping, blocked-limit copy, `sk-1234…` paste → `sensitive` via `SkillDiscovery`, and MAX_FILES attachments → `too_many_files`. No new deps; :core remains Android-free.
 
-- [ ] **IMP-101** — **Add Pause/Resume & per-step Delete/Annotate review to `TeachScreen`**  
+- [~] **IMP-101** targeted by worker-b101 2026-12-24 18:21 — **Add Pause/Resume & per-step Delete/Annotate review to `TeachScreen`**  
   - **Where:** `skills/TeachScreen.kt:183,378-466`, `core/learn/teach/Teach.kt:132-160,296-305`  
   - **Problem:** Users can't pause or remove noisy taps/annotate steps even though `TeachTrace.remove()` and `annotate()` exist in `:core`.  
   - **Improvement:** Wire Pause/Resume on the floating Learning bar and add a post-recording step editor with Delete & Annotate before saving.  
   - **Test (`IMP-101`):** Record 4 taps in **Teach Shiina**, pause/resume, delete step 2, and annotate step 3. **Expected:** Saved skill reflects the 3 edited steps and annotation. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `skills/TeachScreen.kt` + new `core/src/test/kotlin/com/example/shiina/core/learn/teach/TeachTrace101Test.kt`): already partial (9c7e8ea). Fixed remaining gaps: session phase now Paused on pause / Recording on resume so `TeachTrace.reduce` gates collection instead of appending taps while paused; per-step Delete calls `TeachTrace.remove()` (renumbers + clears note) with raw-copy fallback; annotate field initializes from persisted `correction`/`explanation`, trims/drops empty notes, warns inline via `SensitiveFilter.classify()` rather than silently dropping sensitive notes at save; `save()` mirrors only core-accepted notes back to `annotations`. New JVM test: 4 taps → delete step 2 → 3 renumbered steps + annotate step 3 folds into route; Paused blocks `reduce()`, Recording collects; sensitive note refused (`Secret`). No new deps; `:core` Android-free; no core main change. Local Gradle not run; CI/device pending — record 4 taps, pause/resume, delete step 2, annotate step 3, save.
 
-- [ ] **IMP-102** — **Add port editor, live LAN IPv4 URL, 1-tap connect command/QR, & BuildConfig `REPO_URL` in `CompanionRoot`**  
+- [~] **IMP-102** targeted by worker-b102 2026-12-24 18:21 — **Add port editor, live LAN IPv4 URL, 1-tap connect command/QR, & BuildConfig `REPO_URL` in `CompanionRoot`**  
   - **Where:** `companion/CompanionRoot.kt:75-182`, `companion/CompanionPrefs.kt:183-191`  
   - **Problem:** Port 8765 isn't editable; LAN IP isn't shown when LAN access is ON; no 1-tap connect command/QR exists; `REPO_URL` is hardcoded to a personal fork.  
   - **Improvement:** Add port input (1024–65535), show active Wi-Fi IPv4 URL(s), add Copy-connect-command + QR payload, and move `REPO_URL` to `BuildConfig`.  
   - **Test (`IMP-102`):** Enable **LAN access** on Wi-Fi in **CLI companion**. **Expected:** Phone's real LAN IP URL, port editor, and copyable connect command appear. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `companion/CompanionRoot.kt` + `companion/CompanionPrefs.kt` + `app/build.gradle.kts` + `CompanionPrefsTest` only): already landed in 5153d9b (port editor validated 1024..65535 + restart, live LAN URL row from active-network link IPv4, Copy connect command) — re-traced, not assumed. Fixed remaining gaps: (a) **multiple LAN IPv4s** — `lanIpv4s(context)` returns every non-loopback/non-link-local IPv4 on the active network (deduped) and the LAN URL row lists all `http://<ip>:<port>`; the buttons use the first; (b) **QR payload** — pure `CompanionInstall.qrPayload(host, port, token)` = `shiina://connect?url=<encoded http://host:port>&token=<encoded token>`, plus `CompanionInstall.connectCommand(host, port, token)` shared by the existing Copy connect command button, and a new **Copy QR payload** button beside it (clipboard + token-private notice); (c) **BuildConfig `REPO_URL`** — added `buildConfigField("String", "REPO_URL", "\"https://github.com/daryllvelonio2-bit/shiina\"")` in `app/build.gradle.kts`; `CompanionInstall.REPO_URL` now reads `BuildConfig.REPO_URL` instead of a hardcoded const (install/update command strings unchanged); (d) new JVM test `connectCommandAndQrPayloadCarryLanUrlAndToken` pins both builders with/without token and the repo URL. Scoped to companion files; no new deps, no persistence format change, no core change. Local Gradle not run; CI/device verification pending — enable LAN access on Wi-Fi in **CLI companion**, check LAN URL/port editor/Copy connect command/Copy QR payload.
 
-- [ ] **IMP-103** — **Add FTS5 cross-session search, Pin/Unpin, & auto-save toggle to `MemoryScreen`; fix `SavedTasks` blank-fill Run**  
+- [~] **IMP-103** targeted by worker-b103 2026-12-24 18:24 — **Add FTS5 cross-session search, Pin/Unpin, & auto-save toggle to `MemoryScreen`; fix `SavedTasks` blank-fill Run**  
   - **Where:** `memory/MemoryScreen.kt:150-240,327-360`, `tasks/SavedTasks.kt:488-502,530-541`  
   - **Problem:** `MemoryScreen` only searches Global in-memory without Pin/Unpin, folder link, or auto-save toggle; tapping **Run** on a `{{blank}}` saved task opens `TaskFillDialog` which only fills the draft instead of running!  
   - **Improvement:** Wire FTS5 search across Global + Sessions, add Pin/Unpin + Folder link + Auto-save switch, and track `fillForRun` in `SavedTasksRoot` so **Run** actually executes after filling blanks.  
   - **Test (`IMP-103`):** Tap **Run** on a `{{topic}}` saved task, fill blank, and confirm; search a session memory in **Memory**. **Expected:** Task runs immediately; session memory appears in search. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `memory/MemoryScreen.kt` + `tasks/SavedTasks.kt` + `chat/ChatModels.kt` + `core/learn/memory/MemoryStoreDb.kt` + tests): MemoryScreen now runs an FTS5 search effect over Global+Sessions (or selected scope, rerun on pin) with a new session-hit section (grouped by category, snippet/meta/folder link/Pin button); main rows gained Pin/Unpin (`store().setPinned` + `storeDb().setPinned(Global)`) and auto-save `ShiinaSwitch` backed by `MemoryAutoSavePrefs` (default ON); `MemoryStoreDb.SearchHit.folder` populated in the FTS5 query; `rememberPark` returns null when auto-save is OFF so timeout denies instead of parking. `SavedTasks` adds `FillOutcome`/`resolveFillOutcome` and `fillForRun`: tapping a row still only drafts, while **Run** on a `{{blank}}` task confirms into `onRunTask(task.copy(instructions=filled))` (host fills draft, pops to chat, sends); cancel clears intent. Tests: `MemoryStoreDbTest.searchHitCarriesScopeAndFolder`, `BlanksEngineTest.resolveFillOutcomeSplitsDraftFromRunNow`, `SqliteMemoryPersistenceTest.pinSurvivesSqliteRoundTrip`, new `MemoryScreenImp103Test`. `:core` stays Android-free, no new deps.
 
-- [ ] **IMP-104** — **Surface specific network failure subtypes (`Dns`/`Timeout`/`Tls`/`Refused`), multi-provider cost tariffs, & live `ModelFacts` refresh**  
+- [~] **IMP-104** targeted by worker-b104 2026-12-24 18:25 — **Surface specific network failure subtypes (`Dns`/`Timeout`/`Tls`/`Refused`), multi-provider cost tariffs, & live `ModelFacts` refresh**  
   - **Where:** `core/agent/FailureCode.kt:76,134-165`, `core/model/usage/Pricing.kt:51-53,80-95`, `core/model/ModelFacts.kt:17-97`  
   - **Problem:** All network errors collapse into `"Network connection failed"`; `Tariffs.all` only prices DeepSeek; `ModelFacts` is static at build time.  
   - **Improvement:** Preserve `NetworkFailureKind` in `FailureCode.Network`, register OpenAI/Anthropic/Gemini/OpenRouter/xAI tariffs, and support cached remote `catalog.json` refresh + O(1) index.  
   - **Test (`IMP-104`):** Simulate DNS vs TLS failure; run an OpenAI/Anthropic task and check Run Detail cost. **Expected:** Distinct actionable network error messages and estimated cost displayed. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `core/model/ModelError.kt` + `core/agent/FailureCode.kt` + `app/settings/ProviderModelFactory.kt` + `core/model/usage/Pricing.kt` + new `core/model/usage/ProviderPricing.kt` + `core/model/ModelFacts.kt` + new `core/model/ModelFactsCatalogRefresh.kt` + `app/ShiinaApplication.kt` + tests): (a) new `NetworkFailureKind` (`Dns`/`Timeout`/`Tls`/`Refused`/`Other`) classified from `ModelError.Network` exception chain (explicit kind also accepted); `FailureCode.Network(kind)` carries it and `FailureTexts.fallback` returns distinct actionable sentences; `ProviderModelFactory.probeReason` maps each subtype distinctly. (b) `Tariffs.all` now registers `OpenAiTariff`, `AnthropicTariff`, `GeminiTariff`, `XaiTariff`, `OpenRouterTariff` alongside DeepSeek as static per-million-token USD tables (official HTTPS+host+port 443 only; relays rejected; unknown models null ⇒ partial estimate; OpenRouter maps vendor/model to family, `:free` = 0). (c) `ModelFacts` now has a volatile installable `Snapshot` with prebuilt O(1) by-id index (`installCatalog`/`clearInstalledCatalog`/`usingInstalledCatalog`, invalid payloads rejected) and `ModelFactsCatalogRefresh` fetches a `catalog.json` (2.5s timeout, 6h max-age, persists last good copy, `loadCached()` offline) wired at process start in `ShiinaApplication` from the repo-hosted raw `catalog.json` with bundled fallback. Tests: `ModelErrorReasonTest` subtypes + wrapped cause, new `ProviderPricingTest` tables/cost totals/mixed-currency partial, `ModelFactsTest.installedCatalogReplacesBundledFactsAndConsensusUsesNewIndex`, new `ModelFactsCatalogRefreshTest` (MockWebServer cache/maxAge/invalid/offline). `:core` remains Android-free, no new deps.
 
-- [ ] **IMP-105** — **Show sub-progress for `spawn_agent` batches, retries, & failovers in live `TaskState.Running`**  
+- [~] **IMP-105** targeted by worker-b105 2026-12-24 18:29 — **Show sub-progress for `spawn_agent` batches, retries, & failovers in live `TaskState.Running`**  
   - **Where:** `core/agent/AgentLoop.kt:660-665,754-790`, `core/general/SpawnAgent.kt:80-100`  
   - **Problem:** Task card freezes on outer tool name during `spawn_agent`, `find_visually`, or `ModelCaller` retry/failover countdowns.  
   - **Improvement:** Emit lightweight sub-status updates (`"2/4 subtasks done"`, `"Retrying (1/3) in 2s…"`) on `TaskState.Running`.  
   - **Test (`IMP-105`):** Run a 4-task `spawn_agent` batch and a forced-retry call. **Expected:** Live task card shows `"2/4 subtasks done"` and retry countdown. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `core/agent/TaskState.kt` + `core/tool/ToolContext.kt` + `core/general/SpawnAgent.kt` + `core/agent/ModelCaller.kt` + `core/agent/AgentLoop.kt` + `AgentLoopBatch.kt` + `AgentLoopFinish.kt` + `app/chat/ChatModels.kt` + `app/task/TaskNotifications.kt` + `app/chat/ChatLoopRunner.kt` + `app/capsule/CapsuleStateHolder.kt` + tests): new `TaskState.SubStatus` (`SubtasksDone`, `Retrying`, `SwitchingModel`, `Raw`) + pure `SubStatusText` formatter and nullable `TaskState.Running.subStatus`; `ToolContext` thread-safe `setSubStatus` hook; multi-goal `spawn_agent` publishes `0/total`→`N/total subtasks done` (cleared in `finally`; single goal unchanged); `ModelCaller` publishes retry `Retrying (attempt/maxRetries, wait)` before backoff and `SwitchingModel` before chain/group failover, cleared in `ask()` finally; `AgentLoop` wires both with stale-step guard and preserves same-step sub-status through model-phase `Running` rebuilds. UI prefers sub-status in live task card label (`thinkingNow` excludes it), notifications, capsule chip label, and capsule `progressFraction` maps `SubtasksDone` to done/total. Tests: new `SubStatusTest`, additions to `ChildRunsTest` (batch), `ModelCallerRetryWaitTest` (retry), `ModelCallerChainTest` (failover). `:core` stays pure JVM, no new deps. Not hooked: `find_visually` (single locate call) and foreground `RetryingChatModel` (no `TaskState` there).
 
 ---
 
@@ -778,19 +784,28 @@
   - **Where:** `AndroidManifest.xml:72-74`, `res/xml/backup_rules.xml`, `data_extraction_rules.xml`, `AccountStore.kt`, `PhoneOpsPrefs.kt`, `EnvVarsRoot.kt`, `WebSearchRoot.kt`, `MediaServiceKeys.kt`, `VoicePrefs.kt`, `RemoteUnlockStore.kt`  
   - **Problem:** `backup_rules.xml` & `data_extraction_rules.xml` omit `shiina_accounts`, `shiina_phone_ops_prefs` (device PIN!), `shiina_remote_unlock_prefs`, `env.json`, `websearch.json`, `shiina_media_keys`, and `shiina_voice`.  
   - **Improvement:** Set `android:allowBackup="false"` (relying on encrypted `BackupEngine`) or switch to a strict allowlist excluding all secret stores.  
-  - **Test (`IMP-111`):** Inspect `dumpsys backup` / `bmgr backupnow com.example.shiina`. **Expected:** Zero secret prefs or `files/settings/` are included in system backup. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-111`):** Inspect `dumpsys backup` / `bmgr backupnow com.example.shiina`. **Expected:** Zero secret prefs or `files/settings/` are included in system backup. **Result:** `[ ] PASS  
+
+[tool argument clipped when replayed: middle omitted]
+
+ckup`/`data_extraction_rules.xml` exclude `settings/`, `mcp/`, `channels/`, `projects/shiina-projects.json`, `shiina_memory.xml`, `shiina_calls.xml`, `builtin_helper.xml`. Added `BackupRules111Test.kt` (source-scan); XML well-formed; zero missing exclusions.
 
 - [~] **IMP-112** targeted by worker-b112 2026-12-24 18:36 — **SECURITY: Replace global `usesCleartextTraffic="true"` with `network_security_config.xml` & mask secret inputs**  
   - **Where:** `AndroidManifest.xml:77,90`, `PhoneOpsScreen.kt:224-232`, `WebSearchRoot.kt:349`, `ModelsParityRoot.kt:296,527`  
   - **Problem:** Global `usesCleartextTraffic="true"` allows plaintext HTTP everywhere; Auto-unlock PIN, WebSearch API key, and Pooled/Decision keys render in plaintext.  
   - **Improvement:** Add `network_security_config.xml` restricting cleartext to `127.0.0.1`/`localhost`, and apply `PasswordVisualTransformation` + `KeyboardType.Password`/`NumberPassword` on all secret fields.  
   - **Test (`IMP-112`):** Enter a PIN in **Auto-unlock credential** and an `http://example.com` provider URL. **Expected:** PIN characters are masked and non-local cleartext HTTP is blocked. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; `res/xml/network_security_config.xml`, `ui/components/Controls.kt`, `settings2/WebSearchRoot.kt`, new `NetworkSecurity112Test.kt`): manifest already referenced `@xml/network_security_config` with no global cleartext (1168d06); PIN and Pooled/Decision/WebSearch keys were already masked (2e678f7). Removed the invalid CIDR `192.168.0.0/16` domain-config (Android `<domain>` has no CIDR syntax) so only loopback (`localhost`, `127.0.0.1`, emulator `10.0.2.2`) permits cleartext; `SecretField` and the WebSearch API key now also use `KeyboardType.Password` with autocorrect off. Added source-scan JVM test. LAN `http://192.168.x.x` provider URLs remain blocked by design (use HTTPS or loopback).
 
 - [~] **IMP-113** targeted by worker-b113 2026-12-24 18:36 — **BUG: Add `<queries>` for launcher apps & handle API 34+ `READ_MEDIA_VISUAL_USER_SELECTED`**  
   - **Where:** `AndroidManifest.xml:30,58-67`, `settings/PhoneOpsStores.kt:158-172`, `permissions2/PermissionExplainer.kt`, `setup/AccessRequirements.kt:149-159`  
   - **Problem:** Missing `ACTION_MAIN`/`CATEGORY_LAUNCHER` `<queries>` makes `InstalledApps.list()` nearly empty on Android 11+; partial photo selection leaves Media permission showing `"Off"`.  
   - **Improvement:** Declare launcher `<intent>` in `<queries>`, add `READ_MEDIA_VISUAL_USER_SELECTED` to `SPECS`, and show `"Partial"`/`"On"` when selected photos are granted.  
-  - **Test (`IMP-113`):** Open **App access** on Android 14+ and grant "Select photos and videos". **Expected:** Installed apps populate and Media row reflects granted state. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-113`):** Open **App access** on Android 14+ and grant "Select photos and videos". **Expected:** Installed apps populate and Media row reflects granted state. **Result:** `[ ] PASS  [ ] 
+
+[tool argument clipped when replayed: middle omitted]
+
+s selected-grant-aware; partial photos maps to `Partial` (counts ready) not `Off`. Added partial-media tests. Manifest launcher `<queries>` already in HEAD. Not device-verified.
 
 - [~] **IMP-114** targeted by main-agent 2026-12-24 11:00 — **BUG: Render Browser JS `alert()`/`confirm()`/`prompt()`/`beforeunload` dialogs instead of freezing pages**  
   - **Where:** `browser/WebViewHost.kt:291-336`, `browser/BrowserScreen.kt:322-375`  
@@ -913,77 +928,126 @@ ritical trim → `stopSelf()` → `onDestroy()` → `markServiceStopped()` clear
   - **Test (`IMP-130`):** Open Capsule card → tap input; revoke overlay permission while running. **Expected:** Keyboard opens and accepts text; revoking permission stops service cleanly. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
   - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; already-landed verified this pass: `cycleResize` Card clears `FLAG_NOT_FOCUSABLE` + `FLAG_NOT_TOUCH_MODAL` with `SOFT_INPUT_ADJUST_RESIZE`, Compact/Arc restore `FLAG_NOT_FOCUSABLE` (8e45341); `onStartCommand` denied-start does not publish `Closed` and both denied/valid starts reset stale `Closed`→`Idle` before attach (2e678f7); attach `addView` failure already detaches + `stopSelf` with `START_NOT_STICKY`; fixed-now in `capsule/CapsuleService.kt` only: runtime `updateViewLayout` sites (`onConfigurationChanged`/`setRegionIme`/`moveWindow`/`cycleResize`) routed through new `updateViewLayoutOrStop` catching `WindowManager.BadTokenException`/`SecurityException` → `onOverlayWindowDead` (log, `publishServiceRunning(false)`, honest note, `detachOverlay()` + `stopSelf()`) instead of swallowed `runCatching` zombie; attach-failure path also publishes `serviceRunning=false`. Card keyboard open + revoke-while-running stop still need device verification.)  
 
-- [ ] **IMP-131** — **BUG: Fix `CapsuleTileService` background `startService` crash & false `STATE_ACTIVE` on Android 8+**  
+- [~] **IMP-131** targeted by worker-b131 2026-12-24 18:49 — **BUG: Fix `CapsuleTileService` background `startService` crash & false `STATE_ACTIVE` on Android 8+**  
   - **Where:** `capsule/CapsuleTileService.kt:23-39`  
   - **Problem:** Cold-process QS tile tap calls `startService` from background (fails on API 26+) and marks tile `STATE_ACTIVE` even if overlay permission is missing.  
   - **Improvement:** Check `DeviceAccess.overlayGranted`, open Settings via `PendingIntent` if missing, and only persist `STATE_ACTIVE` when `CapsuleService` actually starts.  
   - **Test (`IMP-131`):** Force-stop Shiina and tap the Quick Settings Capsule tile on Android 13–15. **Expected:** Capsule appears (or opens overlay settings) and tile state is accurate. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only, CI/device pending): trampoline activity for cold tile taps, `CapsuleTilePolicy` derives tile state, `STATE_ACTIVE` only after service attaches. Tests added; not device-verified.
 
-- [ ] **IMP-132** — **DATA BUG: Fix `RunRecordStore.recordRun()` reversing history & deleting newest records past 200**  
+[tool argument clipped when replayed: middle omitted]
+
+`CapsuleTilePolicy`; added `CapsuleTilePolicyTest` and updated `CapsuleStateHolderTest`. No new deps; not device-verified.
+
+- [~] **IMP-132** targeted by worker-b132 2026-12-24 18:50 — **DATA BUG: Fix `RunRecordStore.recordRun()` reversing history & deleting newest records past 200**  
   - **Where:** `runrecords/RunRecordStore.kt:117,125-134`  
   - **Problem:** `recordRun()` appends to `load()` (which is already `.reversed()`), flipping the whole list on every write and evicting the *newest* records with `.takeLast(200)`.  
   - **Improvement:** Add `loadOldestFirst()` for `recordRun()` and reverse only in `load()`.  
   - **Test (`IMP-132`):** Unit-test `recordRun` for R1..R205. **Expected:** `load()` returns `[R205, R204, ..., R6]` in strict reverse-chronological order. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; no code change — already fixed in HEAD `2e678f7`): `RunRecordStore.recordRun()` appends to `loadOldestFirst(context)` + `.takeLast(200)`; `load()` = `loadOldestFirst().takeLast(200).reversed()`. Existing Robolectric test `RunRecordStoreTest.recordRunKeepsNewestFirstStrictOrderPastTheCap` (R1..R205 → size 200, head R205, tail R6, full order, `loadOldestFirst`=[R6..R205]). Not executed locally.
 
-- [ ] **IMP-133** — **DATA-LOSS BUG: Synchronize `.tmp` file writes & quarantine corrupt JSON in `ConversationStore`, `ProjectStore`, & `MediaHistoryStore`**  
+- [~] **IMP-133** targeted by worker-b133 2026-12-24 18:54 — **DATA-LOSS BUG: Synchronize `.tmp` file writes & quarantine corrupt JSON in `ConversationStore`, `ProjectStore`, & `MediaHistoryStore`**  
   - **Where:** `chat/ConversationStore.kt:226-247`, `chat/ProjectStore.kt:158-174`, `media/MediaPorts.kt:350-417`  
   - **Problem:** Unlocked concurrent writes race on shared `.tmp` files, and decode failures silently overwrite `shiina-chat.json` with empty data.  
   - **Improvement:** Guard serialization + `AtomicFiles.write` with a `writeLock` + monotonic generation check, and rename unreadable files to `.corrupt-<ts>` before resetting.  
-  - **Test (`IMP-133`):** Stress-test `ConversationStore` from 10 concurrent threads × 100 mutations. **Expected:** Zero lost turns and valid JSON at rest. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-133`):** Stress-test `ConversationStore` from 10 concurrent threads × 100 mutations. **Expected:** Zero lost turns and valid JSON at rest. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-134** — **BUG: Prevent `TaskService.onDestroy()` cancelling channel delivery & prevent `awaitServiceClaim` duplicate runs**  
+[tool argument clipped when replayed: middle omitted]
+
+blank files no longer quarantined; `MediaHistoryStore` uses fsynced `AtomicFiles`. Added `StoreQuarantine133Test.kt` (concurrency, corrupt quarantine, clear). Not executed locally.
+
+- [~] **IMP-134** targeted by worker-b134 2026-12-24 18:57 — **BUG: Prevent `TaskService.onDestroy()` cancelling channel delivery & prevent `awaitServiceClaim` duplicate runs**  
   - **Where:** `task/TaskService.kt:325-343,491-505`, `chat/ChatModels.kt:2743-2776`  
   - **Problem:** `stopSelf()` runs immediately after launching `deliverChannelResult` (killing delivery mid-flight) without `startId`; >3s cold-start grace causes both direct runner and `TaskService` to run the same goal twice.  
   - **Improvement:** Track `pendingDeliveries` + `stopSelfResult(lastStartId)` in `TaskService`, and pass a `runToken` checked against a withdrawn-tombstone set.  
   - **Test (`IMP-134`):** Delay `deliverChannelResult` 1s and delay `onStartCommand` 4s. **Expected:** Channel delivery completes and only one runner executes the goal. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): pending-delivery tracking + `stopSelfResult` already in HEAD; `ChatRunSpec.runToken`/`PendingChatRuns.isWithdrawnToken` stop a late `createRunner` from claiming a withdrawn run. `PendingChatRuns134Test.kt` added; not device-verified.
 
-- [ ] **IMP-135** — **BUG: Wire `modelFallbacks`, `router`, `speedFlags`, `PhoneSeats` gate, & virtual-display cleanup into `ChildAgentRunner`**  
+[tool argument clipped when replayed: middle omitted]
+
+`TaskService.hostPort` whose `createRunner` now returns `null` for a withdrawn run token. Audit: pending-delivery tracking + `stopSelfResult` in `TaskService` already landed in HEAD. Added `PendingChatRuns134Test.kt`; not device/CI-verified.
+
+- [~] **IMP-135** targeted by worker-b135 2026-12-24 19:00 — **BUG: Wire `modelFallbacks`, `router`, `speedFlags`, `PhoneSeats` gate, & virtual-display cleanup into `ChildAgentRunner`**  
   - **Where:** `chat/ChatLoopRunner.kt:813-851`  
   - **Problem:** Child agents get no router/fallbacks/seat-lock/cleanup, so 429s abort children and parallel children collide on the virtual display.  
   - **Improvement:** Pass `agentFallbacks`, `router`, `speedFlags`, `trace`, and `phoneSeats` `gate` into child `AgentLoop`s, and clean up `childVport` marks on exit.  
   - **Test (`IMP-135`):** Force HTTP 429 on primary model during a `spawn_agent` child run. **Expected:** Child fails over to fallback chain instead of aborting. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): `ChildAgentRunner` wires `modelFallbacks`/router/speed flags, shares `PhoneSeats` (released last via `ResourceScope.onClose`), cleans trace/display; parallel children get `isolated` virtual port. Core tests added; not device-verified.
 
-- [ ] **IMP-136** — **BUG: Fix `SourcePixelStore` cross-run frame collisions, FIFO eviction, & `clear()` disk-writer race**  
+[tool argument clipped when replayed: middle omitted]
+
+parallel children now isolated from the single virtual display, and trace/display cleanup runs via `ResourceScope.onClose`; child gets `modelFallbacks`, router, speed flags, shared `PhoneSeats` release last. Added core tests; not device-verified.
+
+- [~] **IMP-136** targeted by worker-b136 2026-12-24 19:03 — **BUG: Fix `SourcePixelStore` cross-run frame collisions, FIFO eviction, & `clear()` disk-writer race**  
   - **Where:** `chat/ChatLoopRunner.kt:1221-1222`, `chat/SourcePixelStore.kt:132-137,196-265`, `chat/SourceScreen.kt:112`  
   - **Problem:** Duplicate unscoped `put(mediaId, png)` halves budgets and overwrites older runs' frame #1; `diskIndex` never updates on read (FIFO, not LRU); async `diskWriter` resurrects frames after `clear()`.  
   - **Improvement:** Scope all `SourceScreen` calls by `runId`, update `diskIndex` on read for true LRU, and serialize `clearDisk()` on `diskWriter` with a generation check.  
-  - **Test (`IMP-136`):** Run two screenshot tasks back-to-back and inspect Run #1's sources. **Expected:** Run #1 retains its own screenshots without being overwritten by Run #2. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-136`):** Run two screenshot tasks back-to-back and inspect Run #1's sources. **Expected:** Run #1 retains its own screenshots without being overwritten by Run #2. **Result:** `[ ] PASS  [ ] FAIL  [ ]
 
-- [ ] **IMP-137** — **BUG: Fix `learnAftermath()` mislabeling `goal` as `"assistant"` & Capsule stuck in `NeedsYou` on exception**  
+[tool argument clipped when replayed: middle omitted]
+
+uncher), LRU-on-read disk reindex, and `clear()` disk-writer serialization + in-lock generation recheck. Added 3 `SourcePixelStoreTest` cases; not device-verified.
+
+- [~] **IMP-137** targeted by worker-b137 2026-12-24 19:06 — **BUG: Fix `learnAftermath()` mislabeling `goal` as `"assistant"` & Capsule stuck in `NeedsYou` on exception**  
   - **Where:** `chat/ChatLoopRunner.kt:1425,1502`  
   - **Problem:** `learnAftermath()` feeds `("assistant" to goal)` instead of `end.answer`; uncaught exceptions call `publishNeedsYou()` after the run died, leaving the capsule permanently orange.  
   - **Improvement:** Pass `end.answer` in `learnAftermath()`, and clear `NeedsYou` → `Idle` with error note in `catch`.  
-  - **Test (`IMP-137`):** Force a network exception while Capsule is visible. **Expected:** Capsule returns to Idle with error note instead of staying orange in `NeedsYou`. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-137`):** Force a network exception while Capsule is visible. **Expected:** Capsule returns to Idle with error note instead of staying orange in `NeedsYou`. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-138** — **BUG: Fix `KeepAliveService.onTrimMemory` killing itself on `TRIM_MEMORY_UI_HIDDEN` (pressing Home)**  
+[tool argument clipped when replayed: middle omitted]
+
+`buildRunTail`; `learnAftermath` catch now clears `NeedsYou`, publishes Idle and an error note; memory tail no longer mislabels goal as assistant. Tests added; not device-verified.
+
+- [~] **IMP-138** targeted by worker-b138 2026-12-24 19:10 — **BUG: Fix `KeepAliveService.onTrimMemory` killing itself on `TRIM_MEMORY_UI_HIDDEN` (pressing Home)**  
   - **Where:** `keepalive/KeepAliveService.kt:91-99`  
   - **Problem:** `level >= TRIM_MEMORY_RUNNING_CRITICAL (15)` matches `TRIM_MEMORY_UI_HIDDEN (20)` every time the user leaves the app, immediately stopping KeepAlive!  
   - **Improvement:** Only stop on `level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_COMPLETE`, track live state via `MutableStateFlow`, and guard `ForegroundServiceStartNotAllowedException`.  
-  - **Test (`IMP-138`):** Enable **Keep-alive**, press Home, wait 5s, and check `dumpsys activity services KeepAliveService`. **Expected:** Service stays alive in background. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-138`):** Enable **Keep-alive**, press Home, wait 5s, and check `dumpsys activity services KeepAliveService`. **Expected:** Service stays alive in background. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-139** — **CRITICAL BUG: Fix `AccessibilityNodeInfo` use-after-recycle & double-recycle in `AnyAppScreenPort`**  
+[tool argument clipped when replayed: middle omitted]
+
+gService` now distinguishes critical/complete trims from UI_HIDDEN; added live `running` StateFlow and FGS-start guard. Extended `KeepAliveServiceTest`; not device-verified.
+
+- [~] **IMP-139** targeted by worker-b139 2026-12-24 19:14 — **CRITICAL BUG: Fix `AccessibilityNodeInfo` use-after-recycle & double-recycle in `AnyAppScreenPort`**  
   - **Where:** `a11y/AnyAppScreenPort.kt:104-105,143-151,186-215,422,1030`  
   - **Problem:** `treeNode()` calls `node.recycle()` at L191 *before* reading `isPassword`/`roleOf`/`isClickable` on L192–214, and double-recycles child/root nodes (causing `IllegalStateException` and empty `windows` on Android ≤33).  
   - **Improvement:** Read all node properties before recycling, enforce single-owner `try/finally { node.recycle() }`, and reuse `rootNode.packageName`.  
   - **Test (`IMP-139`):** Run `AnyAppScreenPort.snapshot()` on Android 11–13. **Expected:** Non-empty `windows` with valid attributes and zero `IllegalStateException` logs. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): `AnyAppScreenPort.snapshot()` captures root package before `walk()` and no longer double-recycles root; `walk()`/`treeNode()` read all properties before one `finally` recycle; `buildWindows()` reads `w.root` once. `AnyAppRecall139Test.kt` added; not device-verified.
 
-- [ ] **IMP-140** — **BUG: Enforce `snapshotId` in `AnyAppScreenPort.resolveBounds`, detect `FLAG_SECURE`, & fix `A11yScreenControl` long-press**  
+[tool argument clipped when replayed: middle omitted]
+
+ecycle; `walk()`/`treeNode()` read all properties before a single `finally` recycle; `buildWindows()` reads `w.root` once. Added `AnyAppRecall139Test.kt`; not device-verified.
+
+- [~] **IMP-140** targeted by worker-b140 2026-12-24 19:20 — **BUG: Enforce `snapshotId` in `AnyAppScreenPort.resolveBounds`, detect `FLAG_SECURE`, & fix `A11yScreenControl` long-press**  
   - **Where:** `a11y/AnyAppScreenPort.kt:330-333,1094,1221`, `keepalive/ScreenControlHost.kt:60-85`  
   - **Problem:** Stale `snapshotId`s silently tap wrong elements on new screens; `isProtected()` always returns `false`; `A11yScreenControl` turns long-presses into 80ms taps; `setWheel` overshoot guard is dead code.  
   - **Improvement:** Reject stale `snapshotId`s with `ref_expired`, detect `FLAG_SECURE` via `MainShot.Secure`, dispatch `longPressXY` when `durationMs >= longPressTimeout`, and reverse `setWheel` on overshoot.  
-  - **Test (`IMP-140`):** Tap a ref with an expired `snapshotId`, and perform a 700ms long-press in Takeover. **Expected:** Stale ref returns `ref_expired` and long-press opens context menu. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-140`):** Tap a ref with an expired `snapshotId`, and perform a 700ms long-press in Takeover. **Expected:** Stale ref returns `ref_expired` and long-press opens context menu. **Result:** `[ ] PASS  [ ] FA
 
-- [ ] **IMP-141** — **BUG: Fix `ShiinaInCallService` multi-call state corruption, epoch-vs-duration bug, & missing audio controls**  
+[tool argument clipped when replayed: middle omitted]
+
+`wheelPassedTarget`; `A11yScreenControl.touchScreen` dispatches `longPressXY` with the real hold when duration ≥ timeout; `isProtected()` detects `MainShot.Secure` or an all-black frame. Added `RefFreshnessTest`, `A11yScreenControlLongPressTest`, and `ScreenControlTest` additions; not device-verified.
+
+- [~] **IMP-141** targeted by worker-b141 2026-12-24 19:24 — **BUG: Fix `ShiinaInCallService` multi-call state corruption, epoch-vs-duration bug, & missing audio controls**  
   - **Where:** `calls/ShiinaInCallService.kt:35-85,145-175`, `calls/CallStateHolder.kt:88-134`  
   - **Problem:** Single `liveTelecomCall` overwrites call 1 on call waiting; `connectDurationMillis` stores epoch ms instead of elapsed ms; no `setMuted`/`setAudioRoute` support.  
   - **Improvement:** Track calls in a `Map<String, LiveCall>`, compute `now - connectTimeMillis`, and expose `CallAudioState` + `setMuted`/`setAudioRoute`/`hold`.  
-  - **Test (`IMP-141`):** Place two simultaneous calls (call waiting) and hang up the first. **Expected:** Call 1 history keeps its own number/duration and Call 2 retains working Mute/Speaker. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-141`):** Place two simultaneous calls (call waiting) and hang up the first. **Expected:** Call 1 history keeps its own number/duration and Call 2 retains working Mute/Speaker. **Result:** `[ ] PASS  [ ] FA
 
-- [ ] **IMP-142** — **BUG: Fix `AnswerPolicy` number-format mismatch, Contacts blind spot, & short substring matching**  
+[tool argument clipped when replayed: middle omitted]
+
+eMap` keyed per call, `connectDurationMillis` computed as `now - connectTimeMillis`, per-call audio/mute/hold state; adding `MultiCallRegistry` tests. Not device-verified.
+
+- [~] **IMP-142** targeted by worker-b142 2026-12-24 19:28 — **BUG: Fix `AnswerPolicy` number-format mismatch, Contacts blind spot, & short substring matching**  
   - **Where:** `calls/AnswerPolicy.kt:97-125`, `calls/ShiinaInCallService.kt:107-120`  
   - **Problem:** `0917...` fails to match `+63917...` in `"Always answer myself"`, Contacts aren't queried for `"Unknown numbers"` (auto-answering saved contacts!), and 1-digit rules match everyone.  
   - **Improvement:** Use `PhoneNumberUtils.areSamePhoneNumber`/`compare`, query `PhoneLookup` when `READ_CONTACTS` is granted, and require ≥3 digits for partial rules.  
-  - **Test (`IMP-142`):** Add `5551234` to *Always answer myself* and test `+15551234` + a saved Contact under *Unknown numbers*. **Expected:** Neither is auto-answered by AI. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-142`):** Add `5551234` to *Always answer myself* and test `+15551234` + a saved Contact under *Unknown numbers*. **Expected:** Neither is auto-answered by AI. **Result:** `[ ] PASS  [ ] FA
+
+[tool argument clipped when replayed: middle omitted]
+
+nContacts` query now runs unconditionally in `ShiinaInCallService`; UNKNOWN excludes saved contacts (`inContacts != true`), ≥7-digit suffix matching for listed/always-mine. Added 5 tests to `AnswerPolicyTest`; not device-verified.
 
 - [~] **IMP-143** targeted by main-agent 2026-12-24 12:00 — **SAFETY/BUG: Use `TelephonyManager.isEmergencyNumber`, wire `callTemplates()`, & fix `FileUriExposedException` in `CallHistoryRoot`**  
   - **Where:** `remoteapp/TelecomCallPort.kt:166-184`, `calls/OutgoingCallRoot.kt:151,303`, `calls/CallHistoryRoot.kt:141`  
@@ -1003,7 +1067,11 @@ ritical trim → `stopSelf()` → `onDestroy()` → `markServiceStopped()` clear
   - **Where:** `keepalive/AppMuter.kt:230,275`, `chat/ChatLoopRunner.kt:745,1510-1535`, `keepalive/TaskUnlockPolicy.kt:31-54`  
   - **Problem:** `AppMuter.check` & `releaseShownOnMain` have 0 callers; cancelling a task skips `AppsAfterTaskEnd.finish` (throwing `CancellationException` before `restoreAll`); `TaskUnlockPolicy` is unwired.  
   - **Improvement:** Run a 3s `AppMuter` watchdog during virtual-display tasks, wrap `finally` teardown in `withContext(NonCancellable)`, and wire `TaskUnlockPolicy.authorization` + `TaskRelockHost.onUnlocked()`.  
-  - **Test (`IMP-145`):** Cancel a media-playing virtual-display task mid-run, and test an unlock-gated task with *Screen wake and unlock* OFF. **Expected:** App closes & unmutes cleanly; locked task refuses unlock when OFF. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-145`):** Cancel a media-playing virtual-display task mid-run, and test an unlock-gated task with *Screen wake and unlock* OFF. **Expected:** App closes & unmutes cleanly; locked task refuses unlock when OFF. **Result:** `[ ] PASS  [ ] 
+
+[tool argument clipped when replayed: middle omitted]
+
+and watchdog stop, `restoreAll` and `ManualControl.close()` all run under `NonCancellable` during teardown; `muterWatchdog` checks real display ID. Added `AppMuterTest` display-ID case; not device-verified.
   - **Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; media-cancel and unlock-OFF device test outstanding):** Already landed (verified by tracing live code, not assumed): (1) `AppMuter.check()` watchdog — `PhoneScreenPort.startMuterFeed()` (`chat/PhoneToolsHost.kt:2344-2354`, `PLAYBACK_CHECK_MS=3_000` at `:2602`) ticks `muter.check(-1)` every 3s on a SupervisorJob+IO scope, started for the main run at `ChatLoopRunner.kt` `buildMainDispatcher` (`PhoneScreenPort(...).also { it.startMuterFeed(); ... }`) and stopped in `teardownRun` before `restoreAll`; `check()` itself had exactly this one production caller (plus tests). (2) `AppsAfterTaskEnd.finish()` + `restoreAll()` ordering — `teardownRun` (finally of `awaitRunTerminal`) already sorted the display via `host.finishCurrentAtTaskEnd { AppsAfterTaskEnd.finish(shell, id, cfg.afterTask) }` BEFORE unmuting, and `restoreAll()` was already `withContext(NonCancellable)`. (3) `TaskUnlockPolicy` gate — `ChatLoopRunner` `gate` already calls `TaskUnlockPolicy.authorization(context, origin, peer, channelUnlock)`, attempts `unlockLocal`/`unlock` only when authorized AND `Attendance.Unattended`, and fires `onTaskUnlocked()` only on `result.performedUnlock`; `TaskService.onCreate` binds that seam to `TaskRelockHost.onUnlocked()` and `ChatModels.kt` forwards it, so the relock obligation arms only after a real unlock and *Screen wake and unlock* OFF (or no sealed credential) refuses it. Fixed now (both in `chat/ChatLoopRunner.kt` only, plus KDoc pointers in `keepalive/AppMuter.kt`/`keepalive/TaskUnlockPolicy.kt`; no behavior change elsewhere): (a) **NonCancellable task-end disposition** — `finishCurrentAtTaskEnd` suspends (`withContext(Dispatchers.IO)` in `VirtualDisplayHost.kt:890`), so a cancelled run threw `CancellationException` before `AppsAfterTaskEnd.finish` ran and stranded the agent display's apps; the whole disposition block (finish + `lastLine` logging + `discardAfterTaskMarks`) now runs under `withContext(NonCancellable)`, matching the already-NonCancellable `restoreAll()` below it (finish-before-unmute order unchanged). (b) **`releaseShownOnMain()` runner watchdog** — it had 0 production callers (tests only), so a muted app the user visibly opened on the main screen stayed muted until task end; the run now launches a child `muterWatchdog` Job (3s `PLAYBACK_CHECK_MS`, `Dispatchers.IO`) that ticks `releaseShownOnMain()` then `check(VirtualDisplayHost.displayId.value)` — the real virtual-display id, so audible newcomers on the agent display are discovered (the port feed's `check(-1)` only verifies already-muted keys) — and `teardownRun` cancels it beside `stopMuterFeed()` before `restoreAll`. Child `ResourceScope.onClose` finishes were left plain: `ResourceScope.close()` already runs every release under `NonCancellable`, so wrapping would be a no-op. No change to `AppMuter` logic, `TaskUnlockPolicy` rules, `PhoneScreenPort` feed cadence, or the unlock gate; the 3s cadence is shared (`PhoneScreenPort.PLAYBACK_CHECK_MS`). Watchdog flow: `start()` launch → `muterWatchdog` (3s: release shown-on-main, then check live display id) + main port feed (3s: `check(-1)`) → cancel mid-run → `awaitRunTerminal` finally → `teardownRun`: NonCancellable `finish` sorts/closes, stop feeds, cancel watchdog, NonCancellable `restoreAll` unmutes. Teardown flow: success/failure/cancel all reach the same finally. Unlock flow: locked device → `Held(locked)` → `authorization` (Ui needs switch+credential, Trigger authorized by core, Channel via per-channel producer, Mcp via switch) → unattended-only attempt → `performedUnlock` → `onTaskUnlocked` → `TaskRelockHost.onUnlocked` arms relock; OFF/refused → no attempt, `awaitUnlocked` parks.
 
 - [~] **IMP-146** targeted by main-agent 2026-12-24 12:00 — **SECURITY/BUG: Fix `HelperHub` empty directory sync, Binder-under-lock, `usb` nonce exposure, & `workspaceFile` prefix bypass**  
@@ -1018,19 +1086,31 @@ ritical trim → `stopSelf()` → `onDestroy()` → `markServiceStopped()` clear
   - **Problem:** `rec.release()` is called on UI thread while IO thread is in `rec.read()` (native UAF crash); `keyInjection` marks `state == null` as `PASS`; `TeachCaptureSection` leaks `capture.observe`.  
   - **Improvement:** Only call `rec.stop()` on stop and release solely in `readLoop`'s `finally`; return `SKIPPED` when `state == null`; cancel `observeJob` in `finish()`/`onDispose`.  
   Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; VendorMicRecorder: stop()/cancel() detach+stop only, readLoop try/finally sole release+close (incl. the old non-local return skipping it on detach); StandardAudioPipeline.stopCapture stop+cancel only, capture finally sole stop/release (+clears audioRecord); SelfCheckRunner.keyInjection null->SKIPPED already landed, verified unchanged; TeachCaptureSection: finish() cancel already landed, onDispose rekeyed to Unit+rememberUpdatedState so a relaunch no longer cancels the new collector).  
-  - **Test (`IMP-147`):** Run **Self-check** without helper connected, and rapidly start/stop mic in **Call audio check**. **Expected:** Helper check reports `Skipped` and zero native AudioHAL crashes. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-147`):** Run **Self-check** without helper connected, and rapidly start/stop mic in **Call audio check**. **Expected:** Helper check reports `Skipped` and zero native AudioHAL crashes. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-148** — **DATA/SECURITY: Stop `CallStores` & `VoicePrefs` wiping secrets to `""` on Keystore errors & use atomic writes**  
+[tool argument clipped when replayed: middle omitted]
+
+on` wrapping `readLoop(gen)`/generation guard in `VendorAsrSession`; `SelfCheckRunner.keyInjection` no longer reports PASS without evidence (null/UNKNOWN → SKIPPED). Added `SelfCheckRunnerTest` case; not device-verified.
+
+- [~] **IMP-148** targeted by worker-b148 2026-12-24 19:32 — **DATA/SECURITY: Stop `CallStores` & `VoicePrefs` wiping secrets to `""` on Keystore errors & use atomic writes**  
   - **Where:** `calls/CallStores.kt:31-33,110,186,219,336`, `voice/VoicePrefs.kt:32-35`  
   - **Problem:** Catching Keystore exceptions returns `""`, overwriting saved API keys/personas/call transcripts with empty strings, and `writeText()` is non-atomic.  
   - **Improvement:** Fail writes closed (preserve previous file on seal error) and write via temp-file + atomic rename on IO.  
-  - **Test (`IMP-148`):** Simulate a Keystore exception during save in a unit test. **Expected:** Existing sealed personas/keys on disk remain intact. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-148`):** Simulate a Keystore exception during save in a unit test. **Expected:** Existing sealed personas/keys on disk remain intact. **Result:** `[ ] PASS  [ ] 
 
-- [ ] **IMP-149** — **CRITICAL BUG: Fix double-auth & Relay WS 1008 breaking OAuth 2.1 web AI connections over Tailscale & Relay**  
+[tool argument clipped when replayed: middle omitted]
+
+abort the write entirely; all writes go through atomic temp-file + rename via core `AtomicFiles`; added `CallStores148Test` and `VoicePrefs148Test` (flaky-cipher tests). Not executed locally.
+
+- [~] **IMP-149** targeted by worker-b149 2026-12-24 19:36 — **CRITICAL BUG: Fix double-auth & Relay WS 1008 breaking OAuth 2.1 web AI connections over Tailscale & Relay**  
   - **Where:** `remoteapp/RemoteHostHolder.kt:112-131,253-284`, `core/remote/RemoteHost.kt:36`, `core/remote/RelayClient.kt:116,174`  
   - **Problem:** `RelayClient` rejects `/.well-known/oauth-*` and `/oauth/*` with WS 1008; `RemoteHost` re-authenticates already-OAuth-verified requests with `oauth = null`, returning HTTP 401!  
   - **Improvement:** Allow `RemoteOAuth.owns(path)` + `PUT`/form headers in `RelayClient`, and dispatch pre-authenticated requests directly to `endpoints.handle(...)`.  
-  - **Test (`IMP-149`):** Run OAuth discovery + PKCE + `/mcp` `tools/list` over Tailscale and Relay. **Expected:** Returns HTTP 200 (not 1008 or 401). **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Test (`IMP-149`):** Run OAuth discovery + PKCE + `/mcp` `tools/list` over Tailscale and Relay. **Expected:** Returns HTTP 200 (not 1008 or 401). **Result:** `[ ] PASS  [ ] FA
+
+[tool argument clipped when replayed: middle omitted]
+
+teHost.handle()` now routes OAuth paths first and then the single RemoteAccess door. Updated `ChatRemoteTasks` old token-only host as `oauth = null`. Added `RelayOAuth149Test.kt`; live Tailscale/Relay E2E not run.
 
 - [~] **IMP-150** targeted by main-agent 2026-12-24 12:20 — **CRITICAL BUG: Stop `PlanAlarmReceiver` 0ms wakeup storm, wire `rezone()`, & evaluate `conditionGoal`**  
   - **Where:** `tasks/PlanScheduler.kt:190-204,244-288`, `keepalive/TriggerRuntime.kt:183-188`  
@@ -1047,6 +1127,11 @@ gs; shared alarm PendingIntent respected. Added `ConditionStorm150Test` (retry f
   - **Problem:** `memory.db` is plaintext despite UI saying `"encrypted"`; `records_fts` lacks `AFTER UPDATE`/`DELETE` triggers (corrupting FTS); global `id` PK overwrites Global records from Session scopes; `wipeAll()` leaves `identity` table intact and UI stale; `null` binds turn into `""`.  
   - **Improvement:** Seal sensitive columns with `SecretEnvelope` (or SQLCipher), add FTS5 update/delete triggers, key PK by `(scope, id)`, wipe `identity` + emit `emptyList()` in `wipeAll()`, and bind SQL `null` properly.  
   - **Test (`IMP-151`):** Save `user.city` in Global and Session, edit/delete a memory + FTS search old text, then tap **Clear all memory**. **Expected:** Both scopes coexist, 0 stale FTS hits, and UI + `identity` clear immediately. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): composite `(scope,id)` PK, split FTS triggers, unified bind dispatch for null/typed binds, `wipeAll()` clears the live store and emits empty list; `AndroidMemoryBindTest` and `MemoryStoreDbTest` cases added. Not device-verified.
+
+[tool argument clipped when replayed: middle omitted]
+
+ the live store instance, clears rows + FTS + identity and publishes an empty list. Added `AndroidMemoryBindTest` and more `MemoryStoreDbTest` cases; not device-verified.
 
 - [~] **IMP-152** targeted by worker-b152 2026-12-24 19:49 — **BUG: Fix `"New folder"` in `MemoryFolderScreen` moving all root memories into the new folder**  
   - **Where:** `memory/MemoryFolderScreen.kt:265-272`, `core/learn/memory/MemoryStoreDb.kt:319-335`  
@@ -1090,11 +1175,12 @@ to `RemoteHost`; MCP Edit masks headers and OAuth token (`••••••`), 
 
 pped/retry-after aware delivery backoff; added `ChannelStoreTest` updates. Not device-verified.
 
-- [ ] **IMP-156** — **BUG: Fix YAML front-matter injection in `TeachScreen`/`SkillsScreen`, `AppKnowledgeFiles.putUserNote` silent failure, & `ProactiveRuntime` ignored rules**  
+- [~] **IMP-156** targeted by worker-b156 2026-12-24 20:12 — **BUG: Fix YAML front-matter injection in `TeachScreen`/`SkillsScreen`, `AppKnowledgeFiles.putUserNote` silent failure, & `ProactiveRuntime` ignored rules**  
   - **Where:** `skills/TeachScreen.kt:67-95`, `skills/SkillsScreen.kt:173-181`, `skills/AppKnowledgeFiles.kt:85-98`, `notifications/ProactiveRuntime.kt:475-533`, `settings2/ProactiveRoots.kt:55-97`  
   - **Problem:** Unescaped colons/newlines in skill titles corrupt YAML; writing a 2nd note for an app fails silently (`revises = null`); `ProactiveRuntime` ignores `NotificationRules` (muted apps/keywords/quiet hours), sets `BlockedApps.blocked = emptySet()`, and toggling ON with `runtime == null` does nothing until restart!  
   - **Improvement:** Use `SkillYaml.render`, populate `revises` in `putUserNote`, enforce `NotificationRulesStore` + `BlockedApps` in `ProactiveRuntime`, and call `ProactiveRuntime.ensureStarted(context)` when toggled ON.  
   - **Test (`IMP-156`):** Save a skill titled `Work: "Daily" #1`, add a 2nd note for an app, and toggle **Read notifications** ON from cold off-state with a muted app. **Expected:** Valid YAML, 2nd note saves, proactive starts immediately, and muted app is ignored. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Fixed 2026-12-24 (this pass, code-only, no local Gradle, CI/device verification pending; already landed in HEAD — verified by tracing current code, no code change needed for IMP-156):** `TeachScreen`/`SkillsScreen` render front matter via core `SkillYaml.render` (SnakeYAML block; colons/quotes/newlines escaped), `AppKnowledgeFiles.putUserNote` sets `revises` and surfaces refusal via `noteError`, and `ProactiveRuntime` gates on `AppAccessStore.blocked`, `NotificationRulesStore` muted packages/keywords, and quiet hours (wired in `ProactiveRoots` toggle-ON). Device Test not run.
 
 - [~] **IMP-157** targeted by worker-b157 2026-12-24 20:18 — **BUG: Fix `LlmBrain.run()` streaming space-injection (`"Hel lo"`) & silent exit after `maxToolRounds`**  
   - **Where:** `core/frontdesk/DeskBrain.kt:205-238,274-284`  
@@ -1381,35 +1467,41 @@ and overflow paths; added `Imp160`… No. Wait — IMP-158 worker: already lande
   - Fixed (code-only): digest prefs, slot math, alarm delivery, settings UI, and tests already landed in `6a409c9`; added since-last-delivery windowing and exactly-once slot claim shared by alarm, catch-up, and manual deliver, off-main manual post, and 3 new `ProactiveDigestTest` cases. Not device-verified.
   - Fixed (verify) 2026-12-25: re-verified digest; moved the alarm receiver work off the broadcast thread (goAsync) and routed cold-start records through dedup + NoticeFilter.sanitize so raw listener text caps/strips like the live inbox. Already-landed bullets confirmed in code; not device-verified.
 
-- [ ] **IMP-195** — **One-Click Diagnostics Bundle Export (Redacted Logs + Device State + Last Failed Run)**  
+- [~] **IMP-195** targeted by worker-b195 2026-12-25 00:15 — **One-Click Diagnostics Bundle Export (Redacted Logs + Device State + Last Failed Run)**  
   - **Where:** `diagnostics/DiagnosticsSheetRoot.kt`, `runrecords/RunRecordsRoot.kt`  
   - **Expansion:** Add `"Export redacted diagnostics .zip"` combining device facts, self-check results, `DiagLog`, `AgentScreenLog`, and the latest redacted run trace for easy bug reporting.  
   - **Test (`IMP-195`):** Tap **Export diagnostics bundle** in **Diagnostics** and inspect the ZIP. **Expected:** All logs present and all API keys/tokens/OTPs are `[redacted]`. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): diagnostics ZIP export, redaction, and sheet button already landed; added `BundleRedactor` (JSON-colon key shapes, JWT, bot tokens, OTPs), fixed ZIP entry order, rotated diag JSON entry, structured last-failed-run summary with events, and redaction/order tests. Not device-verified.
 
-- [ ] **IMP-196** — **One-Tap Shizuku & Wireless ADB Auto-Reconnect Watchdog**  
+- [~] **IMP-196** targeted by worker-b196 2026-12-25 00:22 — **One-Tap Shizuku & Wireless ADB Auto-Reconnect Watchdog**  
   - **Where:** `cap/phone/setup/`, `keepalive/`  
   - **Expansion:** Add a smart reconnect banner/watchdog when Wi-Fi changes or Shizuku binder drops, offering 1-tap re-attach without re-entering setup.  
   - **Test (`IMP-196`):** Toggle Wi-Fi off/on with Wireless ADB helper active. **Expected:** Helper reconnects automatically or surfaces 1-tap Reconnect chip. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): reconnect banner/watchdog and engine Wi-Fi/Shizuku hooks already landed in `6a409c9`; aligned `shouldAutoRetryOnWifi()` with the engine's real `wifiAvailable()` gate (NoWifi/WifiNotAllowed/WirelessDebuggingOff only), added banner copy for Shizuku/wireless/USB/root states, and updated `ReconnectWatchdogTest`. Not device-verified.
 
-- [ ] **IMP-197** — **App-Level Biometric / PIN Lock for Sensitive Settings & Memory**  
+- [~] **IMP-197** targeted by worker-b197 2026-12-25 00:28 — **App-Level Biometric / PIN Lock for Sensitive Settings & Memory**  
   - **Where:** `MainActivity.kt`, `memory/MemoryScreen.kt`, `settings/`  
   - **Expansion:** Add an optional `BiometricPrompt` lock protecting **Memory**, **Providers/Keys**, **Phone Operations**, and **Backup Export** on shared phones.  
   - **Test (`IMP-197`):** Enable App Lock in **Security/Advanced** and open **Memory** or **Providers**. **Expected:** Prompts fingerprint/device credential before revealing data. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): App Lock prefs, Security UI, device-credential gate, and existing Providers/PhoneOps/Memory/Backup gates already landed; this pass added gates on MemoryFolder, Vendor pages, PhoneControl/AppAccess, pure `Area.isProtected`/`promptState` with a Retry/Go-back affordance after cancel, and 3 `AppLockTest` cases. Not device-verified.
 
-- [ ] **IMP-198** — **Automated Accessibility & Screenshot Regression CI Job**  
+- [~] **IMP-198** targeted by worker-b198 2026-12-25 00:35 — **Automated Accessibility & Screenshot Regression CI Job**  
   - **Where:** `.github/workflows/build.yml`, `app/src/androidTest/`  
   - **Expansion:** Add a CI job running `:core:test` and headless Compose UI / Robolectric screenshot + `EvalHarnessTest` checks on PRs so regressions (like `LanguagePickerPage` crash or `FreeDownloadPage` deadlock) are caught automatically.  
   - **Test (`IMP-198`):** Open a test PR on GitHub Actions. **Expected:** CI runs unit + Compose UI tests and reports pass/fail on the PR. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): `a11y-screenshot` emulator job, golden diff helper, and UI smoke tests already landed in `6a409c9`; added golden seeding from `assets/screenshots/` before tests, `.gitkeep` baselines dir, removed the never-populated screenshot artifact path, and corrected the workflow README. Not CI/emulator-verified.
 
-- [ ] **IMP-199** — **Storage Quota & One-Tap Cache/Media Cleanup Manager**  
+- [~] **IMP-199** targeted by worker-b199 2026-12-25 00:42 — **Storage Quota & One-Tap Cache/Media Cleanup Manager**  
   - **Where:** `settings/FeaturePages.kt` (`BackupPage` / Storage), `files/FileLibraryScreen.kt`  
   - **Expansion:** Add a **Storage & Cache** card showing exact breakdown (Sandbox rootfs, Voice packs, Cached APKs, Browser cache, Run recordings, `source-pixels/`) with per-category `"Clear"` buttons.  
   - **Test (`IMP-199`):** Open **Storage & Cache** and tap **Clear** on Browser cache and Run frames. **Expected:** Frees space immediately and updates displayed MB totals. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): Storage & cache now measures sandbox rootfs, run recordings, source-pixels, browser cache (sparing `updates/`), cached APKs, and voice packs with quota %; per-row Clear (regenerable rows only) on IO with confirm, freed bytes reported, and refresh. `StorageQuotaTest` cases added; not device-verified.
 
-- [ ] **IMP-200** — **Interactive In-App Onboarding Tour & Sample Prompts Gallery**  
+- [~] **IMP-200** targeted by worker-b200 2026-12-25 00:50 — **Interactive In-App Onboarding Tour & Sample Prompts Gallery**  
   - **Where:** `chat/ChatScreen.kt` (empty state), `setup/Onboarding.kt`  
   - **Expansion:** Enhance the empty-state chat screen with 4–6 category-based interactive starter chips (*"Control an app"*, *"Browse & summarize"*, *"Run in Linux sandbox"*, *"Schedule a check"*) that preview what Shiina can do even before configuring paid APIs.  
   - **Test (`IMP-200`):** Launch fresh install to Chat empty state and tap a starter chip. **Expected:** Populates/runs the example cleanly or guides to model setup if unconfigured. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - Fixed (code-only): added pure `SamplePrompts` in `:core` (category starter chips with pre-model guidance), empty-chat chips that fill a draft or route to model setup, persistent dismiss in `OnboardingTour` prefs, gallery tour with tap-to-fill/guide, new `Route.Tour` wiring, and `SamplePromptsTest`/`OnboardingTourTest`. Not device-verified.
 
 
 ---

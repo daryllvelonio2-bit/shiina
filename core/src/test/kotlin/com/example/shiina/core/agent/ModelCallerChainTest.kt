@@ -82,6 +82,24 @@ class ModelCallerChainTest {
         assertEquals(1, backup.calls)
     }
 
+    @Test fun failoverPublishesSwitchingModelSubStatus() = runTest {
+        // IMP-105: a failover that switches models publishes "Switching model
+        // to <next>" through the sub-status hook before the switch.
+        RateLimitGovernor.reset()
+        val seen = mutableListOf<SubStatus?>()
+        val main = Scripted("main-failover-substatus", ModelError.QuotaExceeded())
+        val backup = Scripted("backup-failover-substatus", null)
+        val caller = ModelCaller(
+            main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, RetryPolicy.NONE, {},
+            { 0 }, fallbacks = listOf(backup), subStatus = { seen += it },
+        ).also { it.reset("") }
+        caller.ask(history, emptyList(), step = 1)
+        val switch = seen.filterIsInstance<SubStatus.SwitchingModel>().firstOrNull()
+        assertTrue("expected a SwitchingModel publish, got $seen", switch != null)
+        assertEquals("backup-failover-substatus", switch!!.toModel)
+        assertEquals(null, seen.last()) // cleared on success
+    }
+
     @Test fun rateLimitWithFallbackDoesNotWaitForTheFullRetryAfter() = runTest {
         RateLimitGovernor.reset()
         val main = Scripted("main-rate-limit-fallback", ModelError.RateLimited(30_000L))

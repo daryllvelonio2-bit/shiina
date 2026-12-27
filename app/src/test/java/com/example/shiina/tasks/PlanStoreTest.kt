@@ -174,6 +174,20 @@ class PlanStoreTest {
     }
 
     @Test
+    fun oneShotSkipLabelSaysItWillBeSkippedNotDueNow() {
+        // IMP-183: a one-shot SKIP_MISSED plan overdue by minutes must say
+        // it will be skipped (skipMissedAdvance disables it on wake),
+        // never the misleading "Due now" / "Overdue by N min".
+        val due = planDueState(
+            plan(definition(nextAtMs = 1_000_000L, catchUpPolicyId = "skip")),
+            nowMs = 1_000_000L + 5 * 60_000L,
+        )
+        assertTrue(due.overdue)
+        assertEquals(1L, due.missedSlots)
+        assertEquals("Overdue — 1 missed · will be skipped", due.label)
+    }
+
+    @Test
     fun calendarPlanReportsOneMissedSlotInsideTwoHours() {
         val due = planDueState(
             plan(definition(nextAtMs = 1_000_000L, calendarTime = "09:00", calendarZone = "UTC")),

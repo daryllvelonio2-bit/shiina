@@ -630,12 +630,14 @@ class ProactiveRuntime(
      * IMP-194 runtime due-check: when the digest is enabled and a morning/
      * evening slot is due (passed its time, not yet delivered today), post
      * one grouped card (honest empty card when nothing is queued) for the
-     * low-priority inbox records and stamp the delivered day. Runs on the
-     * serial ingest scope after each admitted record, so a slot missed
-     * while the process was dead is delivered at the next admitted record
-     * (or by the alarm receiver) instead of never. The alarm remains the
-     * primary trigger; this is the in-process catch-up, sharing the same
-     * dueSlot + day-mark rules so a slot fires exactly once per day.
+     * low-priority inbox records posted since the last delivery, and stamp
+     * the delivered day + window start. Runs on the serial ingest scope
+     * after each admitted record, so a slot missed while the process was
+     * dead is delivered at the next admitted record (or by the alarm
+     * receiver) instead of never. The alarm remains the primary trigger;
+     * this is the in-process catch-up. Exactly once: the slot is claimed
+     * ([DigestPrefs.tryClaimSlot]) BEFORE its card posts, under the shared
+     * delivery lock, so alarm + runtime + manual can never double-post.
      * Flagged hint keys stay out (low-priority only); records stay in the
      * inbox until the user opens/dismisses them.
      */
@@ -648,13 +650,21 @@ class ProactiveRuntime(
                 now, digestPrefs.morning, digestPrefs.evening,
                 digestPrefs.lastMorningDay, digestPrefs.lastEveningDay,
             ) ?: return
+            val day = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            // Window opens at the PREVIOUS delivery; read it before the
+            // claim rewrites the mark to now.
+            val sinceMs = digestPrefs.lastDeliveredMs
+            // Claim first: the stamp lands before the post, so a crash
+            // mid-post can lose one card but can never duplicate it.
+            if (!digestPrefs.tryClaimSlot(slot, day, now)) return
             val flagged = hintBoard.state.value.list.filter { !it.seen }.map { it.key }.toSet()
-            val records = ProactiveDigest.lowPriority(inbox.snapshot().records, flagged)
+            val records = ProactiveDigest.since(
+                ProactiveDigest.lowPriority(inbox.snapshot().records, flagged),
+                sinceMs,
+            )
             val text = ProactiveDigest.compose(slot, records, ::appLabel)
                 ?: ProactiveDigest.emptyCard(slot)
             NoticeTalks(app).post(text, slot.label, now)
-            val day = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
-            if (slot == ProactiveDigest.Slot.MORNING) digestPrefs.lastMorningDay = day else digestPrefs.lastEveningDay = day
         }
     }
 

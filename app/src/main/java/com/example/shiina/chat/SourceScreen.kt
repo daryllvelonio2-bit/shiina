@@ -170,6 +170,18 @@ internal fun sourceThumbKeyString(runId: String?, mediaId: Int, targetPx: Int): 
     "${runId ?: ""}|$mediaId|$targetPx"
 
 /**
+ * Default [SourcePixelStore] resolver for [SourceScreen]/[SourceList]
+ * (IMP-136): scoped by [runId] when the caller knows it, so a run's rows
+ * never resolve another run's frame #1 (core media ids restart at 1 per
+ * run). A null [runId] keeps the legacy unscoped (null-run) key for
+ * genuinely run-less callers / pre-scoping persisted frames.
+ */
+internal fun scopedSourceResolver(
+    runId: String?,
+    resolver: (String?, Int) -> ByteArray?,
+): (Int) -> ByteArray? = { id -> resolver(runId, id) }
+
+/**
  * Decoded source thumbnail/state for ([runId], [mediaId]) at [targetPx],
  * resolved + decoded entirely off-Main ([Dispatchers.IO] does the
  * `SourcePixelStore.get` copy/disk read plus the `BitmapFactory` decode),
@@ -249,15 +261,19 @@ fun SourceScreen(
     onZoomSource: ((AnswerSource) -> Unit)? = null,
     modifier: Modifier = Modifier,
     excerpts: Map<Int, String> = emptyMap(),
-    resolvePng: (Int) -> ByteArray? = { SourcePixelStore.get(it) },
+    resolvePng: ((Int) -> ByteArray?)? = null,
     runId: String? = null,
 ) {
+    // IMP-136: default resolution is scoped by [runId] (null = legacy
+    // unscoped); an explicit [resolvePng] still wins.
+    val effectiveResolvePng: (Int) -> ByteArray? =
+        resolvePng ?: scopedSourceResolver(runId) { rid, id -> SourcePixelStore.get(rid, id) }
     val c = LocalShiinaColors.current
     // Zoom targets an id (resolved off-Main by SourceZoomDialog), never a
     // ByteArray captured during composition.
     var zoomedSourceId by remember { mutableStateOf<Int?>(null) }
     var zoomedPng by remember { mutableStateOf<ByteArray?>(null) }
-    val zoomResolveNow by rememberUpdatedState(resolvePng)
+    val zoomResolveNow by rememberUpdatedState(effectiveResolvePng)
     // Re-read the store when a frame lands while this list is composed.
     val pixelVersion by SourcePixelStore.version.collectAsState()
     if (sources.isEmpty()) return
@@ -275,7 +291,7 @@ fun SourceScreen(
             // bytes resolved (even if undecodable) so the excerpt rule and
             // tap affordance match the pre-change behaviour.
             val mediaIds = src.mediaIds.distinct()
-            val resolveNow by rememberUpdatedState(resolvePng)
+            val resolveNow by rememberUpdatedState(effectiveResolvePng)
             val resolvedIds by produceState<Set<Int>>(
                 initialValue = emptySet(), mediaIds, pixelVersion, runId,
             ) {
@@ -489,7 +505,7 @@ fun SourceList(
     sources: List<AnswerSource>,
     onZoomSource: ((AnswerSource) -> Unit)? = null,
     excerpts: Map<Int, String> = emptyMap(),
-    resolvePng: (Int) -> ByteArray? = { SourcePixelStore.get(it) },
+    resolvePng: ((Int) -> ByteArray?)? = null,
     runId: String? = null,
 ) {
     GroupLabel("Sources")

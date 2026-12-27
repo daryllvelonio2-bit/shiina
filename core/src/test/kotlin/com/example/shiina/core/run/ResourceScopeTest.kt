@@ -125,4 +125,35 @@ class ResourceScopeTest {
         assertSame(r, scope.acquire(Dispatchers.IO, Res::release) { r })
         scope.close()
     }
+
+    /** IMP-135: [ResourceScope.onClose] callbacks run in reverse registration order, exactly once, during [close]; one registered after close runs immediately. */
+    @Test
+    fun onCloseCallbacksRunInReverseOrderOnceAndLateRunsImmediately() = runBlocking {
+        val scope = ResourceScope()
+        val seen = CopyOnWriteArrayList<String>()
+        scope.onClose { seen += "first" }
+        scope.onClose { seen += "second" }
+        scope.close()
+        scope.close()
+        assertEquals(listOf("second", "first"), seen)
+        scope.onClose { seen += "late" }
+        assertEquals(listOf("second", "first", "late"), seen)
+    }
+
+    /** IMP-135: a failing [onClose] callback does not skip the rest; the first error surfaces after all run. */
+    @Test
+    fun onCloseFailureDoesNotSkipOthers() = runBlocking {
+        val scope = ResourceScope()
+        val seen = CopyOnWriteArrayList<String>()
+        scope.onClose { seen += "a" }
+        scope.onClose { throw IllegalStateException("boom") }
+        scope.onClose { seen += "c" }
+        try {
+            scope.close()
+            fail("onClose failure should surface")
+        } catch (e: IllegalStateException) {
+            assertEquals("boom", e.message)
+        }
+        assertEquals(listOf("c", "a"), seen)
+    }
 }

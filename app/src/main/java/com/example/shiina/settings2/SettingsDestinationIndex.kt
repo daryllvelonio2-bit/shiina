@@ -199,6 +199,9 @@ internal fun searchHostTarget(destination: SettingsSearchDestination): String =
         SettingsSearchDestination.Skills -> "Route.Feature:${com.example.shiina.settings.Feature.SKILLS}"
         SettingsSearchDestination.Proxy -> "Route.Feature:${com.example.shiina.settings.Feature.PROXY}"
         SettingsSearchDestination.About -> "Route.About"
+        // IMP-163: Readiness is its own wizard route (setup/ReadinessWizardRoot),
+        // not the SelfCheck settings page the entry previously pointed at.
+        SettingsSearchDestination.Readiness -> "Route.Readiness"
     }
 
 /** Real placeholder titles grepped from SettingsScreens.kt/ShiinaApp.kt today.
