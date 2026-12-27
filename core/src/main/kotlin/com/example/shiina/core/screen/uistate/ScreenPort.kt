@@ -189,7 +189,6 @@ sealed interface ActionResult {
         fun wheelPassedTarget(value: Double, target: Double, down: Boolean): Boolean =
             if (down) value > target else value < target
     }
-}
     /**
      * The action was issued. The remaining fields are facts the port verified afterwards; null/false means not verified or not applicable:
      * [changed] whether the UI changed across the action; [appSwitched] the current package when the foreground is no longer the target app;
