@@ -100,7 +100,7 @@ object DiagnosticsBundle {
                 val body = entries[name]
                 if (body != null) name to body else null
             } +
-                entries.filterKeys { it !in ENTRY_NAMES }.entries
+                entries.filterKeys { it !in ENTRY_NAMES }.map { (k, v) -> k to v }
             for ((name, body) in ordered) {
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(redact(body).toByteArray(Charsets.UTF_8))
