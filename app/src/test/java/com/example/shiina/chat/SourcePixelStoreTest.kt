@@ -102,10 +102,13 @@ class SourcePixelStoreTest {
     fun oldestFramesAreEvictedPastEntryCap() {
         for (id in 0 until 60) SourcePixelStore.put(id, byteArrayOf(id.toByte()))
         assertEquals(48, SourcePixelStore.size())
-        assertFalse(SourcePixelStore.has(0))
-        assertFalse(SourcePixelStore.has(11))
-        assertTrue(SourcePixelStore.has(12))
-        assertTrue(SourcePixelStore.has(59))
+        // Memory view only: evicted frames may still resolve from disk
+        // (has() is disk-aware), so pin eviction via the in-memory ids.
+        val held = SourcePixelStore.mediaIds()
+        assertFalse(0 in held)
+        assertFalse(11 in held)
+        assertTrue(12 in held)
+        assertTrue(59 in held)
     }
 
     @Test
@@ -113,9 +116,12 @@ class SourcePixelStoreTest {
         for (id in 0 until 48) SourcePixelStore.put(id, byteArrayOf(1))
         SourcePixelStore.put(0, byteArrayOf(2))
         SourcePixelStore.put(48, byteArrayOf(3))
-        assertTrue(SourcePixelStore.has(0))
-        assertFalse(SourcePixelStore.has(1))
-        assertTrue(SourcePixelStore.has(48))
+        // Memory view (see oldestFramesAreEvictedPastEntryCap): has() is
+        // disk-aware and must not resurrect evicted frames here.
+        val held = SourcePixelStore.mediaIds()
+        assertTrue(0 in held)
+        assertFalse(1 in held)
+        assertTrue(48 in held)
     }
 
     @Test

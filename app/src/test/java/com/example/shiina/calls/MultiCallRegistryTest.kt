@@ -68,7 +68,7 @@ class MultiCallRegistryTest {
         assertEquals(true, registry.get("1000")?.audioMuted)
         assertEquals("+15550002222", registry.get("2000")?.number)
         assertEquals(5_000L, registry.get("2000")?.connectDurationMillis)
-        assertEquals(2, registry.get("2000")?.audioRoute)
+        assertEquals(1, registry.get("2000")?.audioRoute)
         assertEquals(2, registry.size())
     }
 

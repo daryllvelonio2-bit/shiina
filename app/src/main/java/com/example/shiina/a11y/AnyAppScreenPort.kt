@@ -92,7 +92,7 @@ open class AnyAppScreenPort(context: Context) : ScreenPort {
      * that only need dimensions. Returns 0x0 when the manager/size is
      * unavailable; callers fail closed on non-positive size.
      */
-    fun screenSize(): Pair<Int, Int> {
+    open fun screenSize(): Pair<Int, Int> {
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             ?: return 0 to 0
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

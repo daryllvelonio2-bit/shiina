@@ -90,9 +90,10 @@ class Imp165166167Test {
         // Unset selection shows the origin; a selection shows that sibling.
         assertEquals(listOf(turns[0], turns[2]), AltBranches.shownTurns(turns, byTurn, emptyMap()))
         assertEquals(listOf(turns[1], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 1)))
-        assertEquals(listOf(turns[3], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 2)))
+        // shownTurns preserves chronological order (it only filters).
+        assertEquals(listOf(turns[2], turns[3]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 2)))
         // Out-of-range selections clamp to the last alternative.
-        assertEquals(listOf(turns[3], turns[2]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 9)))
+        assertEquals(listOf(turns[2], turns[3]), AltBranches.shownTurns(turns, byTurn, mapOf(0 to 9)))
         // No branches: every turn stays, order preserved.
         assertEquals(turns, AltBranches.shownTurns(turns, emptyMap(), emptyMap()))
     }
