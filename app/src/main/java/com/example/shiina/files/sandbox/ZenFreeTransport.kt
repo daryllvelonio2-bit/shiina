@@ -23,6 +23,16 @@ import java.io.InputStreamReader
 class ZenFreeUnavailable(message: String) : Exception(message)
 
 /**
+ * User-visible setup state for the Free provider's sandbox CLI: where the
+ * automatic first-use install (and the "Downloading resources…" popup shown
+ * when the user selects Free) is. [Idle] until the first start,
+ * [Downloading] while the sandbox runtime prepares and/or the CLI installs,
+ * [Ready] once the forwarder is up and the CLI is present, [Failed] when
+ * setup threw (the next attempt retries the same install).
+ */
+enum class FreeSetupState { Idle, Downloading, Ready, Failed }
+
+/**
  * The in-sandbox Bun forwarder for Zen's free tier — Luna's proven method, run inside
  * Shiina's Linux sandbox instead of as a desktop sidecar.
  *
@@ -36,11 +46,14 @@ class ZenFreeUnavailable(message: String) : Exception(message)
  * loopback port exactly like any OpenAI-compatible endpoint, and its own agent loop,
  * tools, and streaming stay in control.
  *
- * The forwarder needs the `opencode` binary inside the sandbox (it borrows its Bun
- * runtime; the bundled rootfs does not ship one). Detection is runtime and honest: when
- * the binary is absent, [ensureStarted] throws [ZenFreeUnavailable] with install
- * guidance instead of faking a route. The process is tied to the sandbox tree lease, so
- * it dies with the sandbox/app rather than outliving them.
+ * The forwarder needs the CLI binary inside the sandbox (it borrows its Bun
+ * runtime; the bundled rootfs does not ship one). First use installs it
+ * automatically: [installCli] downloads one pinned, SHA-256-verified package
+ * tarball (see [CLI_PACKAGE_SHA256]) into `~/.opencode/bin` — selecting Free
+ * in Settings triggers the same install behind a "Downloading resources…"
+ * popup. Failures throw [ZenFreeUnavailable] with a plain reason; nothing is
+ * faked. The forwarder process is tied to the sandbox tree lease, so it dies
+ * with the sandbox/app rather than outliving them.
  */
 object ZenFreeTransport {
 
@@ -131,13 +144,23 @@ object ZenFreeTransport {
 
     /**
      * User-visible download state for the Free provider: null when nothing is
-     * downloading, otherwise the plain line to show ("Downloading sandbox…").
+     * downloading, otherwise the plain line to show ("Downloading resources…").
      * Set while the sandbox runtime prepares and while the CLI installs;
      * cleared once the forwarder is up or startup fails. Never carries the
-     * CLI binary name (visuals say "sandbox" only).
+     * CLI binary name (visuals say "resources"/"sandbox" only).
      */
     private val _downloadState = MutableStateFlow<String?>(null)
     val downloadState: StateFlow<String?> = _downloadState.asStateFlow()
+
+    /**
+     * Popup/row state for the automatic install: [FreeSetupState.Idle] until
+     * the first start, then [FreeSetupState.Downloading] while
+     * [ensureStarted] prepares the sandbox / installs the CLI, ending at
+     * [FreeSetupState.Ready] or [FreeSetupState.Failed]. The popup shown when
+     * the user selects Free keys off this flow.
+     */
+    private val _setupState = MutableStateFlow(FreeSetupState.Idle)
+    val setupState: StateFlow<FreeSetupState> = _setupState.asStateFlow()
 
     /** Whether the sandbox CLI is already present (checked on the last transport start). */
     @Volatile
@@ -165,23 +188,30 @@ object ZenFreeTransport {
      */
     suspend fun ensureStarted(): String = lock.withLock {
         val ctx = appContext
-            ?: throw ZenFreeUnavailable("Free is not ready yet. Open Settings › Model › Providers and tap Free again.")
+            ?: run {
+                _setupState.value = FreeSetupState.Failed
+                throw ZenFreeUnavailable("Free is not ready yet. Open Settings › Model › Providers and tap Free again.")
+            }
         val box = sandbox ?: SandboxPortImpl(ctx).also { sandbox = it }
 
-        _downloadState.value = "Downloading sandbox…"
+        _downloadState.value = "Downloading resources…"
+        _setupState.value = FreeSetupState.Downloading
         try {
             ensureReadyAndCli(box)
         } catch (e: ZenFreeUnavailable) {
             _downloadState.value = null
+            _setupState.value = FreeSetupState.Failed
             throw e
         } catch (e: Exception) {
             _downloadState.value = null
+            _setupState.value = FreeSetupState.Failed
             throw ZenFreeUnavailable("Could not set up the sandbox for Free: ${e.message ?: e.javaClass.simpleName}")
         }
 
         val live = process
         if (live != null && port != null && activeSecret != null && live.awaitExit(0L) == null) {
             _downloadState.value = null
+            _setupState.value = FreeSetupState.Ready
             return loopbackBaseUrl(port!!)
         }
         runCatching { live?.close() }
@@ -192,7 +222,11 @@ object ZenFreeTransport {
         activeSecret = null
 
         val binary = opencodePath
-            ?: throw ZenFreeUnavailable("Free could not start in the sandbox. Try again in a moment.")
+            ?: run {
+                _downloadState.value = null
+                _setupState.value = FreeSetupState.Failed
+                throw ZenFreeUnavailable("Free could not start in the sandbox. Try again in a moment.")
+            }
 
         // Per-launch secret (IMP-122): the forwarder refuses every request
         // without it, so no other app on this device can use the loopback
@@ -207,6 +241,7 @@ object ZenFreeTransport {
             )
         } catch (e: Exception) {
             _downloadState.value = null
+            _setupState.value = FreeSetupState.Failed
             throw ZenFreeUnavailable("Could not start Free in the sandbox: ${e.message ?: e.javaClass.simpleName}")
         }
 
@@ -229,6 +264,7 @@ object ZenFreeTransport {
         } ?: run {
             runCatching { started.close() }
             _downloadState.value = null
+            _setupState.value = FreeSetupState.Failed
             throw ZenFreeUnavailable("Free did not start in the sandbox in time. Try again in a moment.")
         }
 
@@ -249,6 +285,7 @@ object ZenFreeTransport {
         port = boundPort
         activeSecret = secret
         _downloadState.value = null
+        _setupState.value = FreeSetupState.Ready
         loopbackBaseUrl(boundPort)
     }
 
@@ -268,19 +305,20 @@ object ZenFreeTransport {
         }
     }
 
-    /** Install the sandbox CLI the forwarder borrows its runtime from; throws a plain reason on failure. */
+    /**
+     * Install the sandbox CLI the forwarder borrows its runtime from; throws a
+     * plain reason on failure. Downloads ONE pinned, versioned package
+     * tarball (the sandbox rootfs is Alpine 3.22 / musl / arm64-v8a, so the
+     * `linux-arm64-musl` build), verifies its SHA-256 against
+     * [CLI_PACKAGE_SHA256] with `sha256sum -c` before anything is unpacked or
+     * executed, then installs `package/bin/opencode` to `~/.opencode/bin`.
+     * The moving upstream installer script is deliberately not used: pinning
+     * the exact bytes keeps the install reproducible and integrity-checked.
+     * The rootfs ships `curl`, `tar` and `sha256sum`, and runs under `sh`
+     * (no bash), so the script stays POSIX-only.
+     */
     private suspend fun installCli(box: SandboxPort) {
-        // IMP-122 integrity: download the installer, verify its SHA-256
-        // against the pinned digest before executing anything. With no pin
-        // published (INSTALLER_SHA256 empty) the honest plain reason below
-        // is thrown — unverified bytes are never piped into a shell. Once a
-        // release pin exists it is set here and verified on every install.
-        if (INSTALLER_SHA256.isBlank()) {
-            throw ZenFreeUnavailable("Could not verify the sandbox download for Free (no pinned installer digest in this build). Try again after updating Shiina.")
-        }
-        val script = "curl -fsSL -o /tmp/shiina-install.sh https://opencode.ai/install && " +
-            "printf '%s  %s\\n' '${INSTALLER_SHA256}' '/tmp/shiina-install.sh' | sha256sum -c - && " +
-            "sh /tmp/shiina-install.sh"
+        val script = buildInstallScript()
         val result = runCatching {
             box.run(
                 workspace = WORKSPACE,
@@ -302,6 +340,15 @@ object ZenFreeTransport {
         opencodePath = found
         cliPresent = true
     }
+
+    /** The exact shell script [installCli] runs: download → SHA-256 verify → unpack → install. Pure (JVM-testable). */
+    internal fun buildInstallScript(): String =
+        "mkdir -p ~/.opencode/bin /tmp/shiina-cli && " +
+            "curl -fsSL -o /tmp/shiina-cli/cli.tgz $CLI_PACKAGE_URL && " +
+            "printf '%s  %s\\n' '$CLI_PACKAGE_SHA256' '/tmp/shiina-cli/cli.tgz' | sha256sum -c - && " +
+            "tar -xzf /tmp/shiina-cli/cli.tgz -C /tmp/shiina-cli && " +
+            "cp /tmp/shiina-cli/package/bin/opencode ~/.opencode/bin/opencode && " +
+            "chmod 755 ~/.opencode/bin/opencode"
 
     /**
      * Resolve the opencode binary inside the sandbox (`command -v`, then the well-known
@@ -336,14 +383,21 @@ object ZenFreeTransport {
     private const val MAX_STARTUP_LINES = 50
 
     /**
-     * IMP-122: pinned SHA-256 of the opencode installer
-     * (`https://opencode.ai/install`). Empty until a release publishes the
-     * digest: with no pin, [installCli] REFUSES to download at all and
-     * throws a plain reason - unverified bytes are never executed, and
-     * never even fetched. Set this to the published digest to enable
-     * Free installs (download, `sha256sum -c` verify, then run).
+     * Pinned sandbox CLI package (version 2.7.0, `linux-arm64-musl` — the
+     * bundled rootfs is Alpine 3.22 / musl on arm64-v8a). [CLI_PACKAGE_SHA256]
+     * is the SHA-256 of the exact tarball at [CLI_PACKAGE_URL], computed from
+     * the npm registry artefact; [installCli] verifies it with
+     * `sha256sum -c` before unpacking anything. Bump the version, URL and
+     * digest together when updating the pinned CLI.
      */
-    internal const val INSTALLER_SHA256 = ""
+    internal const val CLI_PACKAGE_VERSION = "2.7.0"
+    internal const val CLI_PACKAGE_URL =
+        "https://registry.npmjs.org/@opencode/cli-linux-arm64-musl/-/cli-linux-arm64-musl-$CLI_PACKAGE_VERSION.tgz"
+    internal const val CLI_PACKAGE_SHA256 =
+        "5c938221b3a8734a66d79f5bdc48e8e82b9eaa776f7761194a2c13399464f662"
+
+    /** Back-compat alias: the pinned digest [installCli] verifies against (was the installer-script pin). */
+    internal const val INSTALLER_SHA256 = CLI_PACKAGE_SHA256
 
     /**
      * Inline Bun script run under `BUN_BE_BUN=1 <opencode-bin> -e …`: loopback HTTP server

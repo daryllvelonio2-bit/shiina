@@ -1,11 +1,16 @@
 package com.example.shiina.settings2
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -15,9 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.shiina.core.model.ZenFreeCatalog
 import com.example.shiina.files.SandboxPortImpl
+import com.example.shiina.files.sandbox.FreeSetupState
 import com.example.shiina.files.sandbox.ZenFreeTransport
 import com.example.shiina.settings.ProviderInfo
 import com.example.shiina.settings.ProviderModelFactory
@@ -27,6 +35,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,11 +52,15 @@ import kotlinx.coroutines.launch
  *
  * After: the provider is saved immediately — its model list is the bundled
  * static ZenFreeCatalog, not a fetch (ProviderModelFactory.fetchModels
- * returns it with no network call for KIND_ZEN_FREE) — and the sandbox
- * download runs in a detached scope, so it truly outlives this page,
- * exactly as the copy promises. The next chat call retries the same
- * ensureStarted() lazily (ZenFreeModel.delegate), so an offline first
- * download never blocks saving Free.
+ * returns it with no network call for KIND_ZEN_FREE) — and a
+ * "Downloading resources…" popup covers the one-time sandbox setup
+ * (runtime ready + pinned CLI install + forwarder start), which runs in a
+ * detached scope, so it truly outlives this page, exactly as the copy
+ * promises. The popup shows a live progress line while [FreeSetupState]
+ * is Downloading and a Close button once setup is Ready (or dismissible
+ * on failure). The next chat call retries the same ensureStarted()
+ * lazily (ZenFreeModel.delegate), so an offline first download never
+ * blocks saving Free.
  *
  * Same payload, same route, same transport: name "Free", base URL
  * ZEN_FREE_BASE_URL, empty key, kind ZenFree, models = ZenFreeCatalog.ids.
@@ -62,11 +75,12 @@ object FreeDownloadStarter {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * Kick the one-time sandbox setup (runtime ready + CLI install +
+     * Kick the one-time sandbox setup (runtime ready + pinned CLI install +
      * forwarder start). Serialized by ZenFreeTransport's own lock, so a
      * retry or a concurrent chat call coalesces instead of double-downloading.
-     * Failures surface on the page while it is open, and again — honestly —
-     * as a plain error on the next chat attempt; nothing is hidden here.
+     * Failures surface on the page while it is open (popup + row), and again
+     * — honestly — as a plain error on the next chat attempt; nothing is
+     * hidden here.
      */
     fun start(context: android.content.Context, onFailure: (String) -> Unit) {
         scope.launch {
@@ -100,19 +114,37 @@ fun FreeDownloadRoot(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
-    // Live download line from the transport ("Downloading sandbox…" … null).
+    // Live download line from the transport ("Downloading resources…" … null).
     val download by ZenFreeTransport.downloadState.collectAsState()
+    // Automatic-install state for the popup: shown while Downloading, and
+    // kept (with a Close button) once Ready, or dismissible on failure.
+    val setup by ZenFreeTransport.setupState.collectAsState()
+    var popupDismissed by remember { mutableStateOf(false) }
+    val showPopup = !popupDismissed &&
+        (setup == FreeSetupState.Downloading || setup == FreeSetupState.Ready || failed)
 
     fun run() {
         failed = false
+        popupDismissed = false
         FreeDownloadStarter.start(context.applicationContext) { failed = true }
     }
 
     // Save first (the model list is local and static), then download in the
-    // background. The save no longer waits on — or dies with — the download.
+    // background behind the popup. The save no longer waits on — or dies
+    // with — the download.
     LaunchedEffect(Unit) {
         onSaved(freeProviderInfo())
         run()
+    }
+
+    if (showPopup) {
+        FreeDownloadingResourcesDialog(
+            downloading = setup == FreeSetupState.Downloading && !failed,
+            failed = failed,
+            downloadLine = download,
+            onClose = { popupDismissed = true },
+            onRetry = { run() },
+        )
     }
 
     PlainPage(title = ProviderModelFactory.FREE_PROVIDER_NAME, onBack = onBack) {
@@ -159,4 +191,85 @@ fun FreeDownloadRoot(
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Done", onDone)
     }
+}
+
+/**
+ * The "Downloading resources…" popup shown when the user selects Free.
+ *
+ * While the automatic install runs ([downloading]) it shows the title,
+ * the live [downloadLine] ("Downloading resources…") and an indeterminate
+ * progress bar, with no dismiss button — the install cannot be cancelled
+ * from here; leaving the page is harmless (the download is detached).
+ * Once setup finishes successfully the same dialog switches to a ready
+ * message with a single Close button. On failure it shows a plain reason,
+ * a Try again button, and Close.
+ */
+@Composable
+private fun FreeDownloadingResourcesDialog(
+    downloading: Boolean,
+    failed: Boolean,
+    downloadLine: String?,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val title = when {
+        failed -> "Couldn't set up Free"
+        downloading -> "Downloading resources…"
+        else -> "Resources ready"
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = {
+            Text(title, style = ShiinaType.Title, color = c.ink, textAlign = TextAlign.Center)
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    failed -> Text(
+                        "Check your connection, then tap Try again. Your saved Free provider stays — the next chat retries the setup.",
+                        style = ShiinaType.Caption,
+                        color = c.ink3,
+                    )
+                    downloading -> {
+                        Text(
+                            downloadLine ?: "Downloading resources…",
+                            style = ShiinaType.Caption,
+                            color = c.ink3,
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = c.accent,
+                        )
+                        Text(
+                            "This finishes on its own. You can leave this page — the download keeps going in the background.",
+                            style = ShiinaType.Caption,
+                            color = c.ink3,
+                        )
+                    }
+                    else -> Text(
+                        "Free is ready in your Linux sandbox. Nothing else to set up.",
+                        style = ShiinaType.Caption,
+                        color = c.ink3,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (failed) {
+                TextButton(onClick = onRetry) { Text("Try again", color = c.accent) }
+            } else if (!downloading) {
+                TextButton(onClick = onClose) { Text("Close", color = c.accent) }
+            }
+        },
+        dismissButton = if (failed || !downloading) {
+            { TextButton(onClick = onClose) { Text("Close", color = c.ink3) } }
+        } else {
+            null
+        },
+    )
 }
