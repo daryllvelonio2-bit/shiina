@@ -683,7 +683,9 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                 value = if (decisionPick == null) "Off" else null,
             ) { onOpenRole("Decision model") }
         }
-        ModelProfilesSection(onApplied = { state.refreshFromStore(appContext) })
+        // Profiles removed from the Models form (clean list): the
+        // Coding/Fast/Deep/Privacy presets no longer mount here. The
+        // ModelProfiles store/API stays for stored data compatibility.
         GroupLabel("Generate")
         GroupCard {
             // A38: generation is real when a model is configured — ChatLoopRunner
