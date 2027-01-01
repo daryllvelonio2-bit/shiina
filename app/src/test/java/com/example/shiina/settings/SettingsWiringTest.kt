@@ -6,9 +6,9 @@ import org.junit.Test
 
 /**
  * JVM tests for the settings data wiring: the provider capability line derived
- * from the provider kind, the role-picker model choices built from the real
- * providers plus the static catalog, and the rule that [SettingsState] starts
- * with no placeholder provider at all.
+ * from the provider kind, the grouped role-picker model choices built only
+ * from real providers, and the rule that [SettingsState] starts with no
+ * placeholder provider at all.
  */
 class SettingsWiringTest {
 
@@ -51,22 +51,26 @@ class SettingsWiringTest {
         assertTrue(SettingsState().providers.isEmpty())
     }
 
-    // --- role picker choices ---
+    // --- role picker choices (grouped by provider, saved models only) ---
 
     @Test
-    fun rolePickerChoicesPutProviderModelsFirstThenCatalog() {
+    fun rolePickerChoicesGroupByProviderWithSavedModelsOnly() {
         val providers = listOf(
             ProviderInfo("NVIDIA NIM", listOf("nvidia/llama-3.1-nemotron-ultra-253b-v1"), kind = ProviderModelFactory.KIND_NVIDIA_NIM),
         )
-        val choices = rolePickerChoices(providers, catalog)
+        val groups = rolePickerChoices(providers, catalog)
 
+        assertEquals(1, groups.size)
+        assertEquals("NVIDIA NIM", groups.single().provider)
         assertEquals(
-            listOf("nvidia/llama-3.1-nemotron-ultra-253b-v1", "gpt-5-mini", "meta/llama-3.3-70b-instruct"),
-            choices.map { it.id },
+            listOf("nvidia/llama-3.1-nemotron-ultra-253b-v1"),
+            groups.single().models.map { it.id },
         )
         // a provider model missing from the catalog is labelled with its provider
-        assertEquals("NVIDIA NIM", choices.first().provider)
-        assertEquals("From NVIDIA NIM", choices.first().tags)
+        assertEquals("NVIDIA NIM", groups.single().models.first().provider)
+        assertEquals("From NVIDIA NIM", groups.single().models.first().tags)
+        // catalog ghosts (unconfigured) never appear
+        assertTrue(groups.flatMap { it.models }.none { it.id == "gpt-5-mini" })
     }
 
     @Test
@@ -75,16 +79,21 @@ class SettingsWiringTest {
             ProviderInfo("OpenAI", listOf("gpt-5-mini", "gpt-5-mini", "nvidia/llama-3.1-nemotron-ultra-253b-v1"), kind = ProviderModelFactory.KIND_OPENAI_RESPONSES),
             ProviderInfo("Broken", listOf("", "  ")),
         )
-        val choices = rolePickerChoices(providers, catalog)
+        val groups = rolePickerChoices(providers, catalog)
 
-        assertEquals(listOf("gpt-5-mini", "nvidia/llama-3.1-nemotron-ultra-253b-v1", "meta/llama-3.3-70b-instruct"), choices.map { it.id })
-        // the id already in the catalog keeps the catalog's provider + tags
-        assertEquals("OpenAI", choices.first().provider)
-        assertEquals("Tools · Reasoning · 400K", choices.first().tags)
+        assertEquals(1, groups.size)
+        assertEquals(
+            listOf("gpt-5-mini", "nvidia/llama-3.1-nemotron-ultra-253b-v1"),
+            groups.single().models.map { it.id },
+        )
+        // the id already in the catalog keeps the catalog's tags
+        assertEquals("OpenAI", groups.single().models.first().provider)
+        assertEquals("Tools · Reasoning · 400K", groups.single().models.first().tags)
     }
 
     @Test
-    fun rolePickerChoicesWithNoProvidersAreJustTheCatalog() {
-        assertEquals(catalog, rolePickerChoices(emptyList(), catalog))
+    fun rolePickerChoicesWithNoProvidersAreEmpty() {
+        assertTrue(rolePickerChoices(emptyList(), catalog).isEmpty())
+        assertTrue(rolePickerChoices(listOf(ProviderInfo("Broken", listOf("", "  "))), catalog).isEmpty())
     }
 }

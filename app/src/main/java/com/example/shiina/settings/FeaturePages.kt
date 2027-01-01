@@ -756,36 +756,16 @@ private fun AdvancedModelPage(
                 first = true,
             ) { onOpenPersona() }
         }
-        GroupLabel("Models")
-        GroupCard {
-            // Vision: same live value/display as the Models hub row.
-            if (state.visionChoice == "None" || state.visionChoice == "Use main model" || state.visionChoice.isBlank()) {
-                ListRow("Vision model", icon = ShiinaIcons.Visibility, value = state.visionChoice.ifBlank { "Use main model" }, first = true) { onOpenRole?.invoke("Vision model") }
-            } else {
-                ListRow("Vision model", subtitle = state.visionChoice, icon = ShiinaIcons.Visibility, first = true) { onOpenRole?.invoke("Vision model") }
-            }
-            // Light: SettingsPrefs.lightModel (no SettingsState field);
-            // null = follow main, shown exactly as RolePickerPage does.
-            val lightPick = SettingsPrefs.getLightModel(context)
-            ListRow(
-                "Light model",
-                subtitle = "Fast, cheap tasks (routing, summaries)",
-                icon = ShiinaIcons.Sparkles,
-                value = lightPick ?: "Use main model",
-            ) { onOpenRole?.invoke("Light model") }
-        }
+        // Vision/Light duplicates removed: ModelsHub + RolePickerPage own them.
         GroupLabel("Operating pace")
         GroupCard {
             listOf("Standard", "Careful", "Slow").forEachIndexed { idx, p ->
                 RadioRow(p, null, selected = pace == p, plain = true, first = idx == 0) { pace = p; SettingsPrefs.setOperatingPace(context, p); state.operatingPace = p }
             }
         }
-        FooterNote("Saved on this device. ChatLoopRunner does not read pace yet, so it does not change run speed today.")
+        FooterNote("Saved on this device.")
         // P58 global thinking effort: the default every chat follows; the
-        // in-chat dialog (+ sheet) overrides it for the next task only.
-        // Checklist #56 precedence (stated on the page before merging):
-        // per-chat choice > this global default > model's own default;
-        // per-role effort (Vision/Light pickers) overrides for that role.
+        // in-chat picker overrides it for the next task only.
         GroupLabel("Thinking effort")
         GroupCard {
             val levels = listOf<String?>(
@@ -804,19 +784,7 @@ private fun AdvancedModelPage(
                 }
             }
         }
-        FooterNote(
-            "Precedence: this chat's pick (from the + sheet) wins for its next task only, " +
-                "then this global default applies; with neither set, the model uses its own default. " +
-                "Vision and Light use the effort set in their model pickers. " +
-                "Applies to the main model by default; Anthropic/Gemini models only take levels their provider declares."
-        )
-        GroupCard {
-            ListRow(
-                "Temperature · light/backup models",
-                subtitle = "Not in SettingsPrefs and not consumed by ProviderModelFactory.build, so no toggles are shown for them.",
-                chevron = false, first = true,
-            )
-        }
+        FooterNote("Chat pick wins for its next task; otherwise this default applies.")
     }
 }
 

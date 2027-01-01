@@ -2294,6 +2294,9 @@ object ChatModelChoice {
 /** One selectable model: the id the provider really saved, its provider tag (kept for callers), and its declared context window (0 = unknown). */
 data class ModelOption(val model: String, val provider: String, val contextTokens: Int = 0)
 
+/** One configured provider in the modular picker: display name + its models (name + context window only). */
+data class ProviderOption(val name: String, val models: List<ModelOption>)
+
 /**
  * P58 global thinking effort (Settings › Advanced model): the persisted
  * main-model effort every chat follows until it picks its own. Null = no
@@ -2447,32 +2450,35 @@ val contextWindowPresets: List<Int> = listOf(32_000, 64_000, 128_000, 200_000, 2
 /** The thinking-effort levels the redesigned sheet offers, in order (no Off/Default rows). */
 val sheetEffortLevels: List<String> = listOf("minimal", "low", "medium", "high", "xhigh", "max")
 
-/** Which step of the redesigned sheet is showing: the clean model list, or the effort list opened by picking a model. */
-enum class NextTurnStep { Models, Effort }
+/** Which step of the modular sheet is showing. */
+enum class NextTurnStep { Providers, Models, Effort }
 
 /**
- * Step transition for the redesigned sheet (pure, JVM-tested): tapping a model
- * row picks it and opens the effort step; [NextTurnStep.Effort] has no
- * transition back (picking an effort dismisses; backing out of the sheet
- * via its drag handle simply closes it).
+ * Step transitions for the modular sheet (pure, JVM-tested): tapping a
+ * provider opens its models; tapping a model picks it and opens the
+ * effort popup; any other step stays.
  */
-fun nextTurnStepAfterPick(step: NextTurnStep): NextTurnStep = NextTurnStep.Effort
+fun nextTurnStepAfterProviderPick(step: NextTurnStep): NextTurnStep = NextTurnStep.Models
+
+fun nextTurnStepAfterModelPick(step: NextTurnStep): NextTurnStep = NextTurnStep.Effort
 
 /**
- * Clean sheet redesign: step 1 is the saved models list — name + context
- * window only ("200k"), no presets, no explanatory text. Tapping a model
- * picks it ([onPickModel]) and opens step 2: the thinking-effort levels
- * (Minimal/Low/Medium/High/XHigh/Max), clean rows only. Picking an effort
- * applies it and dismisses the sheet. The Default row opens the effort
- * step for the main model the same way. Writes are unchanged:
- * [ChatModelChoice] for the model, `ChatState.thinkingEffort` for the effort.
+ * Modular model-picker sheet, top to bottom:
+ * 1. "Add provider" button (opens Settings › Model via [onMoreModels]),
+ *    then the configured providers list (e.g. NVIDIA, Free); Default
+ *    stays on top for main-model chats.
+ * 2. Tapping a provider shows only that provider's models (name + context).
+ * 3. Tapping a model picks it and opens a small reasoning-effort popup
+ *    ([ReasoningEffortPopup]: Minimal/Low/Medium/High/XHigh/Max); picking
+ *    one applies it and dismisses the sheet. Writes unchanged:
+ *    [ChatModelChoice] for the model, `ChatState.thinkingEffort` for effort.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NextTurnSheet(
     state: ChatState,
     defaultModel: String?,
-    options: List<ModelOption>,
+    options: List<ProviderOption>,
     thinkingLevels: List<String>,
     thinkingFromProvider: Boolean,
     globalEffort: String?,
@@ -2485,7 +2491,9 @@ fun NextTurnSheet(
 ) {
     val c = LocalShiinaColors.current
     val sheetState = rememberModalBottomSheetState()
-    var step by remember { mutableStateOf(NextTurnStep.Models) }
+    var step by remember { mutableStateOf(NextTurnStep.Providers) }
+    var openedProvider by remember { mutableStateOf<ProviderOption?>(null) }
+    var effortPopupFor by remember { mutableStateOf<String?>(null) }
     val chosenEffort = state.thinkingEffort
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
         Column(
@@ -2493,34 +2501,67 @@ fun NextTurnSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             when (step) {
-                NextTurnStep.Models -> {
+                NextTurnStep.Providers -> {
                     Text("Model", style = ShiinaType.Title, color = c.ink)
                     Spacer(Modifier.height(12.dp))
                     Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                         Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("+ Add provider", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                                Text("›", style = ShiinaType.Caption, color = c.ink3)
+                            }
+                            Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
+                            RadioRow("Default", null, selected = state.chatModel == null) {
+                                onPickModel(null)
+                                effortPopupFor = defaultModel
+                                step = nextTurnStepAfterModelPick(step)
+                            }
+                            options.forEach { provider ->
+                                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        openedProvider = provider
+                                        step = nextTurnStepAfterProviderPick(step)
+                                    }.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(provider.name, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                                    Text("${provider.models.size}", style = ShiinaType.Caption, color = c.ink3)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("›", style = ShiinaType.Caption, color = c.ink3)
+                                }
+                            }
                             if (options.isEmpty()) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                    Text("No models configured", style = ShiinaType.Body, color = c.ink)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "Providers and their models are saved in Settings › Model.",
-                                        style = ShiinaType.Caption, color = c.ink3,
-                                    )
+                                    Text("No providers configured", style = ShiinaType.Body, color = c.ink)
                                 }
-                            } else {
-                                RadioRow("Default", null, selected = state.chatModel == null) {
-                                    onPickModel(null)
-                                    step = nextTurnStepAfterPick(step)
-                                }
-                                options.forEachIndexed { idx, option ->
+                            }
+                        }
+                    }
+                }
+                NextTurnStep.Models -> {
+                    val provider = openedProvider
+                    if (provider == null) {
+                        Text("Model", style = ShiinaType.Title, color = c.ink)
+                    } else {
+                        Text(provider.name, style = ShiinaType.Title, color = c.ink)
+                        Spacer(Modifier.height(12.dp))
+                        Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                            Column {
+                                provider.models.forEachIndexed { idx, option ->
                                     RadioRow(
                                         option.model,
                                         contextWindowShortLabel(option.contextTokens),
                                         selected = state.chatModel == option.model,
-                                        first = false,
+                                        first = idx == 0,
                                     ) {
                                         onPickModel(option.model)
-                                        step = nextTurnStepAfterPick(step)
+                                        effortPopupFor = option.model
+                                        step = nextTurnStepAfterModelPick(step)
                                     }
                                 }
                             }
@@ -2528,7 +2569,7 @@ fun NextTurnSheet(
                     }
                 }
                 NextTurnStep.Effort -> {
-                    Text(state.chatModel ?: "Default", style = ShiinaType.Title, color = c.ink)
+                    Text(effortPopupFor ?: state.chatModel ?: "Default", style = ShiinaType.Title, color = c.ink)
                     Spacer(Modifier.height(12.dp))
                     Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                         Column {
@@ -2550,6 +2591,56 @@ fun NextTurnSheet(
             Spacer(Modifier.height(24.dp))
         }
     }
+    val popupModel = effortPopupFor
+    if (step == NextTurnStep.Effort && popupModel != null) {
+        ReasoningEffortPopup(
+            model = popupModel,
+            selected = chosenEffort,
+            onPick = { level ->
+                onPickEffort(level)
+                effortPopupFor = null
+                onDismiss()
+            },
+            onDismiss = { onDismiss() },
+        )
+    }
+}
+
+/**
+ * Reasoning-effort popup shown when a model is picked in the modular
+ * picker: a small dialog with Minimal/Low/Medium/High/XHigh/Max only.
+ * Picking a level applies it (host dismisses the sheet); tapping outside
+ * or Cancel dismisses without changing the effort.
+ */
+@Composable
+fun ReasoningEffortPopup(
+    model: String,
+    selected: String?,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text(model, style = ShiinaType.Title, color = c.ink) },
+        text = {
+            Column {
+                sheetEffortLevels.forEachIndexed { idx, level ->
+                    RadioRow(
+                        thinkingEffortLabel(level),
+                        null,
+                        selected = selected == level,
+                        first = idx == 0,
+                    ) { onPick(level) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink3) }
+        },
+    )
 }
 
 /** Human label for a thinking effort id (Shiina `reasoningLabel` English values). */

@@ -1210,12 +1210,13 @@ fun ChatScreen(
         )
     }
     if (showNextTurn) {
-        // Redesigned sheet: clean models list (name + context window), then
-        // the thinking-effort step on pick. Effort levels resolve from the
-        // currently selected model (declared, else manual for the manual
-        // protocols, none for Anthropic/Gemini without a declaration); the
-        // options are the models the saved providers really hold, each with
-        // its declared context window for the clean row label.
+        // Modular picker: Add provider (top) → configured providers →
+        // that provider's models → reasoning-effort popup on pick. Effort
+        // levels resolve from the currently selected model (declared, else
+        // manual for the manual protocols, none for Anthropic/Gemini
+        // without a declaration); the options are the models the saved
+        // providers really hold, grouped by provider, each with its
+        // declared context window for the clean row label.
         // IMP-008: every store read behind this sheet (thinking levels,
         // providers + per-model windows, main model, global effort, declared
         // window) runs on Dispatchers.IO via produceState — none of it
@@ -1230,19 +1231,22 @@ fun ChatScreen(
         val providers by produceState<List<com.example.shiina.settings.StoredProvider>?>(initialValue = null, showNextTurn) {
             value = withContext(Dispatchers.IO) { ProviderStore.load(context.applicationContext) }
         }
-        val optionsState by produceState<List<ModelOption>>(initialValue = emptyList(), showNextTurn, providers) {
+        val optionsState by produceState<List<ProviderOption>>(initialValue = emptyList(), showNextTurn, providers) {
             val loaded = providers.orEmpty()
             value = withContext(Dispatchers.IO) {
-                loaded.flatMap { p ->
-                    p.models.map { model ->
-                        ModelOption(
-                            model = model,
-                            provider = com.example.shiina.settings.FreeProvider.tag(p),
-                            contextTokens = runCatching {
-                                com.example.shiina.settings.ProviderModelFactory.capabilitiesForModel(p, model).contextTokens
-                            }.getOrDefault(0),
-                        )
-                    }
+                loaded.filter { it.models.isNotEmpty() }.map { p ->
+                    ProviderOption(
+                        name = com.example.shiina.settings.FreeProvider.displayName(p.name),
+                        models = p.models.map { model ->
+                            ModelOption(
+                                model = model,
+                                provider = com.example.shiina.settings.FreeProvider.tag(p),
+                                contextTokens = runCatching {
+                                    com.example.shiina.settings.ProviderModelFactory.capabilitiesForModel(p, model).contextTokens
+                                }.getOrDefault(0),
+                            )
+                        },
+                    )
                 }
             }
         }

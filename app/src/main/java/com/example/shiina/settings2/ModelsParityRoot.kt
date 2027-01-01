@@ -332,7 +332,7 @@ fun ModelsParityRoot(
         )
     }
 
-    var expanded by remember { mutableStateOf(setOf("Providers", "Roles")) }
+    var expanded by remember { mutableStateOf(setOf("Providers")) }
     fun toggle(section: String) {
         expanded = if (section in expanded) expanded - section else expanded + section
     }
@@ -560,82 +560,10 @@ fun ModelsParityRoot(
                 }
             }
         }
-        ParitySection("All models", "AllModels" in expanded, { toggle("AllModels") }) {
-            val allModels = providers.flatMap { provider ->
-                provider.models.map { model -> model to com.example.shiina.settings.FreeProvider.tag(provider) }
-            }
-            if (allModels.isEmpty()) {
-                ListRow(
-                    "No models saved",
-                    subtitle = "Models come from the provider lists you saved.",
-                    first = true, chevron = false,
-                )
-            } else {
-                allModels.forEachIndexed { idx, (model, owner) ->
-                    ListRow(
-                        title = model, subtitle = owner,
-                        value = if (model == mainModel) "Main" else null,
-                        first = idx == 0, chevron = false,
-                    )
-                }
-            }
-        }
-        ParitySection("Roles", "Roles" in expanded, { toggle("Roles") }) {
-            // M18: with no provider saved there is nothing to pick, so the role rows
-            // (main model first) are replaced by the honest "connect one" line —
-            // the same rule the onboarding step follows.
-            if (providers.isEmpty()) {
-                HonestEmptyRow(
-                    "No provider yet",
-                    "Connect a provider and the main model is picked for you; the other roles stay on the main model until then.",
-                )
-            }
-            ListRow(
-                "Main model", value = mainModel ?: "Not set",
-                first = providers.isNotEmpty(), chevron = false,
-            )
-            ListRow("Vision model", value = vision, chevron = false)
-            // Decision directly below main/vision, mirroring Models › Model:
-            // a provider pick (Settings › Model › Decision model) wins, else
-            // the specialized setting below; the Ask/Auto mode rides along.
-            ListRow(
-                "Decision model",
-                value = (
-                    SettingsPrefs.getDecisionModel(context)
-                        ?: storedDecision.takeIf { it.enabled }?.model
-                        ?: "Off"
-                    ) + " · " + SettingsPrefs.getApprovalMode(context),
-                chevron = false,
-            )
-            ListRow("Light model", value = light ?: "Use main model", chevron = false)
-            ListRow("Image model", value = imageModel ?: "—", chevron = false)
-            ListRow("Video model", value = videoModel ?: "—", chevron = false)
-            ListRow("Speech (TTS) model", value = ttsPick ?: "Not set", chevron = false)
-            RadioRow(
-                title = "None",
-                subtitle = "No dedicated speech pick; the settings TTS port stays unset.",
-                selected = ttsPick == null,
-                plain = true,
-                first = false,
-            ) {
-                ttsPick = null
-                SettingsPrefs.setTtsModel(context, null)
-            }
-            providers.flatMap { provider ->
-                provider.models.filter { it.isNotBlank() }.map { model -> model to com.example.shiina.settings.FreeProvider.tag(provider) }
-            }.forEach { (model, owner) ->
-                RadioRow(
-                    title = model,
-                    subtitle = owner,
-                    selected = ttsPick == model,
-                    plain = true,
-                    first = false,
-                ) {
-                    ttsPick = model
-                    SettingsPrefs.setTtsModel(context, model)
-                }
-            }
-        }
+        // Removed duplicates (clean-up): the flat "All models" list and the
+        // read-only "Roles" section restated what Providers detail + ModelsHub
+        // (Main/Vision/Decision/Light) + image/video/TTS pages already own.
+        // No store changed; picks stay editable in their owning forms.
         ParitySection("Fallbacks", "Fallbacks" in expanded, { toggle("Fallbacks") }) {
             ChainBuilderSection(
                 providers = providers,

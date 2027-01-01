@@ -5,17 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * JVM tests for the redesigned model-picker sheet (clean list → effort):
- * picking a model opens the effort step, the effort step offers exactly
- * Minimal/Low/Medium/High/XHigh/Max, and context windows render short.
+ * JVM tests for the modular model-picker sheet (Add provider → providers →
+ * models → effort popup): step transitions, the six effort levels, short
+ * context labels, and provider-grouped options.
  */
 class NextTurnSheetTest {
 
     @Test
-    fun pickingAModelOpensTheEffortStep() {
+    fun pickingAProviderThenAModelOpensTheEffortStep() {
+        assertEquals(NextTurnStep.Providers, NextTurnStep.valueOf("Providers"))
         assertEquals(NextTurnStep.Models, NextTurnStep.valueOf("Models"))
-        assertEquals(NextTurnStep.Effort, nextTurnStepAfterPick(NextTurnStep.Models))
-        assertEquals(NextTurnStep.Effort, nextTurnStepAfterPick(NextTurnStep.Effort))
+        assertEquals(NextTurnStep.Effort, NextTurnStep.valueOf("Effort"))
+        assertEquals(NextTurnStep.Models, nextTurnStepAfterProviderPick(NextTurnStep.Providers))
+        assertEquals(NextTurnStep.Effort, nextTurnStepAfterModelPick(NextTurnStep.Models))
+        assertEquals(NextTurnStep.Effort, nextTurnStepAfterModelPick(NextTurnStep.Providers))
     }
 
     @Test
@@ -46,5 +49,19 @@ class NextTurnSheetTest {
         val option = ModelOption(model = "m1", provider = "From sandbox", contextTokens = 200_000)
         assertEquals(200_000, option.contextTokens)
         assertEquals(0, ModelOption(model = "m2", provider = "From x").contextTokens)
+    }
+
+    @Test
+    fun providerOptionGroupsModelsUnderOneProvider() {
+        val provider = ProviderOption(
+            name = "NVIDIA NIM",
+            models = listOf(
+                ModelOption("meta/llama-3.3-70b-instruct", "From NVIDIA NIM", 128_000),
+                ModelOption("deepseek-ai/deepseek-v3.2", "From NVIDIA NIM", 128_000),
+            ),
+        )
+        assertEquals("NVIDIA NIM", provider.name)
+        assertEquals(2, provider.models.size)
+        assertEquals("128k", contextWindowShortLabel(provider.models.first().contextTokens))
     }
 }

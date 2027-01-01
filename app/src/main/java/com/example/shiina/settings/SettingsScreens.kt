@@ -117,6 +117,9 @@ data class ProviderInfo(
 
 data class CatalogModel(val id: String, val provider: String, val tags: String)
 
+/** One configured provider's models for the grouped role picker (display name + clean model rows). */
+data class RoleProviderGroup(val provider: String, val models: List<CatalogModel>)
+
 val CATALOG = listOf(
     CatalogModel("gpt-5-mini", "OpenAI", "Tools · Reasoning · 400K"),
     CatalogModel("gpt-5", "OpenAI", "Tools · Vision · Reasoning · 400K"),
@@ -131,24 +134,23 @@ val CATALOG = listOf(
 )
 
 /**
- * Model choices for [RolePickerPage]: the model ids saved on the real
- * providers (labelled with the provider name, or the catalog's tags when the
- * id is a known one) first, then the static [catalog]. Ids appear once, first
- * occurrence wins, and blank ids are dropped. Pure so the JVM tests can cover it.
+ * Model choices for [RolePickerPage], grouped by provider: ONLY the model
+ * ids saved on real providers (the static [CATALOG] is no longer appended —
+ * unconfigured ghosts like gpt-5 never appear). A saved id keeps its catalog
+ * tags (context window etc.) when known. Blank ids dropped, ids deduped
+ * globally (first provider wins). Pure so JVM tests can cover it.
  */
-fun rolePickerChoices(providers: List<ProviderInfo>, catalog: List<CatalogModel> = CATALOG): List<CatalogModel> {
+fun rolePickerChoices(providers: List<ProviderInfo>, catalog: List<CatalogModel> = CATALOG): List<RoleProviderGroup> {
     val catalogById = catalog.associateBy { it.id }
-    return (providers.flatMap { p ->
-        p.models.map { id ->
-            CatalogModel(
-                id,
-                FreeProvider.displayName(p.name),
-                catalogById[id]?.tags ?: FreeProvider.tag(p),
-            )
+    val seen = mutableSetOf<String>()
+    return providers.mapNotNull { p ->
+        val models = p.models.mapNotNull { raw ->
+            val id = raw.trim()
+            if (id.isBlank() || !seen.add(id)) null
+            else CatalogModel(id, FreeProvider.displayName(p.name), catalogById[id]?.tags ?: FreeProvider.tag(p))
         }
-    } + catalog)
-        .filter { it.id.isNotBlank() }
-        .distinctBy { it.id }
+        if (models.isEmpty()) null else RoleProviderGroup(FreeProvider.displayName(p.name), models)
+    }
 }
 
 class SettingsState {
@@ -648,9 +650,9 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
     val prefs = SettingsPrefs.load(appContext)
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
-            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true, subtitle = "Groups, keys, decision model, accounts") { onProviders() }
+            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true) { onProviders() }
             ListRow("Token usage", icon = ShiinaIcons.Chart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
-            ListRow("Recommendations", subtitle = "What your saved providers support", icon = ShiinaIcons.Star) { onOpenRecommendations() }
+            ListRow("Recommendations", icon = ShiinaIcons.Star) { onOpenRecommendations() }
         }
         GroupCard {
             if (state.mainModel != null) {
@@ -709,9 +711,8 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
             ListRow("Web search", icon = ShiinaIcons.Globe, value = state.webSearch, first = true) { onPlaceholder(Feature.WEB_SEARCH) }
         }
         GroupCard {
-            ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = ShiinaIcons.Sliders, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
+            ListRow("Advanced settings", icon = ShiinaIcons.Sliders, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
         }
-        FooterNote("Only the main model is required; the vision and decision models can wait.")
     }
 }
 
@@ -725,12 +726,6 @@ fun RolePickerPage(
     var query by remember { mutableStateOf("") }
     // IMP-073: system Back clears the picker search instead of popping the role page.
     BackHandler(enabled = query.isNotEmpty()) { query = "" }
-    val intro = when (role) {
-        "Main model" -> "Pick a model with tool calling so tasks go reliably."
-        "Vision model" -> "Optional: without it Shiina reads the screen as text."
-        "Decision model" -> "In Auto mode this model answers confirmation asks instead of you; unsure falls back to asking you."
-        else -> "Cheap and fast is best."
-    }
     val isVision = role == "Vision model"
     val isLight = role == "Light model"
     val isDecision = role == "Decision model"
@@ -749,6 +744,15 @@ fun RolePickerPage(
             ?: "Off"
         else -> "Use main model"
     }
+    val effortRole = when (role) {
+        "Vision model" -> com.example.shiina.core.model.ModelRole.Vision
+        "Light model" -> com.example.shiina.core.model.ModelRole.Light
+        "Main model" -> com.example.shiina.core.model.ModelRole.Main
+        else -> null
+    }
+    var effortPopupFor by remember { mutableStateOf<String?>(null) }
+    var effortTick by remember { mutableIntStateOf(0) }
+    @Suppress("UNUSED_EXPRESSION") effortTick
     fun pick(modelId: String) {
         when (role) {
             "Main model" -> {
@@ -759,59 +763,44 @@ fun RolePickerPage(
             "Light model" -> SettingsPrefs.setLightModel(context, modelId)
             "Decision model" -> state.decisionModel = modelId
         }
-        onBack()
-    }
-    PlainPage(title = role, onBack = onBack) {
-        Text(intro, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md))
-        // Per-role reasoning effort (Shiina parity): stored by role and read
-        // by the runner when it builds that role's model. Auto clears to the
-        // model's own default (Main falls back to the global effort).
-        val effortRole = when (role) {
-            "Vision model" -> com.example.shiina.core.model.ModelRole.Vision
-            "Light model" -> com.example.shiina.core.model.ModelRole.Light
-            "Main model" -> com.example.shiina.core.model.ModelRole.Main
-            else -> null
-        }
         if (effortRole != null) {
-        var effortTick by remember { mutableIntStateOf(0) }
-        @Suppress("UNUSED_EXPRESSION") effortTick
-        val currentEffort = com.example.shiina.chat.ThinkingChoice.effortFor(context, effortRole)
-        GroupLabel("Reasoning effort")
-        GroupCard {
-            RadioRow("Auto", "Use the model's default thinking", selected = currentEffort == null, plain = true, first = true) {
-                com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, null); effortTick++
-            }
-            for (level in listOf("minimal", "low", "medium", "high", "xhigh", "max")) {
-                RadioRow(level, null, selected = currentEffort == level, plain = true, first = false) {
-                    com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, level); effortTick++
-                }
-            }
+            effortPopupFor = modelId
+        } else {
+            onBack()
         }
-        Spacer(Modifier.height(ShiinaSpacing.lg))
+    }
+    val groups = rolePickerChoices(state.providers)
+    val totalModels = groups.sumOf { it.models.size }
+    PlainPage(title = role, onBack = onBack) {
+        val popupModel = effortPopupFor
+        if (effortRole != null && popupModel != null) {
+            com.example.shiina.chat.ReasoningEffortPopup(
+                model = popupModel,
+                selected = com.example.shiina.chat.ThinkingChoice.effortFor(context, effortRole),
+                onPick = { level ->
+                    com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, level)
+                    effortTick++
+                    effortPopupFor = null
+                    onBack()
+                },
+                onDismiss = { effortPopupFor = null; onBack() },
+            )
         }
         if (isDecision) {
-            // Ask/Auto mode first: Ask keeps every confirmation with the
-            // user; Auto lets the picked decision model answer instead
-            // (payments still go to you — they never reach the decider).
-            // Mode radios stay on this page so a model can be picked next;
-            // Off clears the provider pick and returns to Ask.
             GroupCard {
-                RadioRow("Ask", "Shiina asks you before gated actions", selected = state.approvalMode == "Ask", plain = true, first = true) {
+                RadioRow("Ask", null, selected = state.approvalMode == "Ask", plain = true, first = true) {
                     state.approvalMode = "Ask"
                 }
-                RadioRow("Auto", "Decision model decides; unsure asks you", selected = state.approvalMode == "Auto", plain = true, first = false) {
+                RadioRow("Auto", null, selected = state.approvalMode == "Auto", plain = true, first = false) {
                     state.approvalMode = "Auto"
                 }
-                RadioRow("Off", "No decision pick here; the specialized setting below still applies", selected = current == "Off", plain = true, first = false) {
+                RadioRow("Off", null, selected = current == "Off", plain = true, first = false) {
                     state.decisionModel = null
                     state.approvalMode = "Ask"
                     onBack()
                 }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
-            // IMP-190: per-app / per-action safety rules are edited on
-            // their own page; this row just opens it and shows the live
-            // rule count (read fresh, never a stale remember copy).
             GroupLabel("Per-app safety")
             GroupCard {
                 ListRow(
@@ -824,25 +813,20 @@ fun RolePickerPage(
         }
         if (isVision || isLight) {
             GroupCard {
-                RadioRow("Use main model", if (isVision) "Choose this if the main model can see images" else null, selected = current == "Use main model", plain = true, first = true) {
+                RadioRow("Use main model", null, selected = current == "Use main model", plain = true, first = true) {
                     if (isVision) state.visionChoice = "Use main model"
                     else SettingsPrefs.setLightModel(context, null)
                     onBack()
                 }
                 if (isVision) {
-                    RadioRow("None", "Reads the screen as text only", selected = current == "None", plain = true, first = false) { state.visionChoice = "None"; onBack() }
+                    RadioRow("None", null, selected = current == "None", plain = true, first = false) { state.visionChoice = "None"; onBack() }
                 }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         // Role→group binding (Shiina RoleChoice.Group parity): usable groups
         // for this role bind as a pool at build time (Main/Light/Vision).
-        val pickerRole = when (role) {
-            "Vision model" -> com.example.shiina.core.model.ModelRole.Vision
-            "Light model" -> com.example.shiina.core.model.ModelRole.Light
-            "Main model" -> com.example.shiina.core.model.ModelRole.Main
-            else -> null
-        }
+        val pickerRole = effortRole
         if (pickerRole != null) {
             val usableGroups = ModelGroupStore.load(context)
                 .filter { ModelGroupStore.usable(it, pickerRole, ProviderStore.load(context)) }
@@ -852,7 +836,7 @@ fun RolePickerPage(
                     usableGroups.forEachIndexed { idx, group ->
                         RadioRow(
                             group.name,
-                            "Group pool for ${role.lowercase()}",
+                            null,
                             selected = SettingsPrefs.getRoleGroup(context, pickerRole) == group.id,
                             plain = true,
                             first = idx == 0,
@@ -864,22 +848,15 @@ fun RolePickerPage(
                 Spacer(Modifier.height(ShiinaSpacing.lg))
             }
         }
-        // A30/#53: one field does both jobs. It appears when the choice
-        // list is long enough to need searching; typing filters provider
-        // models, and the same text can be picked exactly as a manual
-        // model id (honest label: not from a connected provider).
-        val choices = rolePickerChoices(state.providers)
-        if (choices.isEmpty() || choices.size > MODEL_SEARCH_THRESHOLD) {
+        if (totalModels == 0 || totalModels > MODEL_SEARCH_THRESHOLD) {
             Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = ShiinaSpacing.lg)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = ShiinaSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
                     Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(ShiinaSpacing.md))
-                    // IMP-037: bare inline field (the Surface above is the box);
-                    // accent cursor stays via BasicTextField cursorBrush.
                     BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
                         cursorBrush = SolidColor(c.accent),
                         textStyle = ShiinaType.Body.copy(color = c.ink),
-                        decorationBox = { inner -> Box { if (query.isEmpty()) Text("Type part of a model name", style = ShiinaType.Body, color = c.ink3); inner() } })
+                        decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search models", style = ShiinaType.Body, color = c.ink3); inner() } })
                     if (query.isNotBlank()) {
                         Text("Use typed name", style = ShiinaType.Body, color = c.accent,
                             modifier = Modifier.clickable { pick(query.trim()) }.padding(ShiinaSpacing.md))
@@ -887,18 +864,25 @@ fun RolePickerPage(
                 }
             }
         }
-        // Fetched provider models first (e.g. live NVIDIA NIM list saved by the form), then the static catalog.
-        val filtered = choices.filter { query.isBlank() || it.id.contains(query, ignoreCase = true) }
-        GroupLabel("Choose from connected providers")
-        GroupCard(note = "Tags come from the provider and are for reference only; the choice is yours.") {
-            filtered.forEachIndexed { idx, m ->
-                RadioRow(m.id, m.tags, selected = current == m.id, plain = true, first = idx == 0) { pick(m.id) }
+        val filteredGroups = groups.map { group ->
+            RoleProviderGroup(
+                group.provider,
+                group.models.filter { query.isBlank() || it.id.contains(query, ignoreCase = true) },
+            )
+        }.filter { it.models.isNotEmpty() }
+        filteredGroups.forEach { group ->
+            GroupLabel(group.provider)
+            GroupCard {
+                group.models.forEachIndexed { idx, m ->
+                    RadioRow(m.id, m.tags, selected = current == m.id, plain = true, first = idx == 0) { pick(m.id) }
+                }
             }
+            Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         GroupCard {
             ListRow("+ Add provider", icon = ShiinaIcons.Link, first = true, chevron = true) { onAddProvider() }
         }
-        if (filtered.isEmpty()) FooterNote("No models to choose from yet. Add a provider first.")
+        if (filteredGroups.isEmpty()) FooterNote("No models yet. Add a provider first.")
     }
 }
 
