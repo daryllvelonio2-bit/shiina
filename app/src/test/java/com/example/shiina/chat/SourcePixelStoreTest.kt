@@ -93,14 +93,14 @@ class SourcePixelStoreTest {
     @Test
     fun emptyFrameIsRejected() {
         // `has` is disk-aware and the disk dir is process-global (bound by
-        // diskFramesAreKeyedByRunAndRunIdIsSanitized), so an id persisted by
-        // an earlier test would still resolve if reused here. Clear both
-        // layers and use an id no other test writes, so the assertion pins
-        // empty-frame rejection itself (memory + version), not disk state.
+        // the disk tests in this class, which persist various ids), so pin
+        // on an id no test in this class ever writes non-empty, and make
+        // the in-memory assertions the primary check: an empty put is an
+        // early return — nothing stored, no version tick.
         SourcePixelStore.clear()
         val before = SourcePixelStore.version.value
-        SourcePixelStore.put(999, ByteArray(0))
-        assertFalse(SourcePixelStore.has(999))
+        SourcePixelStore.put(424242, ByteArray(0))
+        assertFalse(SourcePixelStore.has(424242))
         assertEquals(before, SourcePixelStore.version.value)
     }
 

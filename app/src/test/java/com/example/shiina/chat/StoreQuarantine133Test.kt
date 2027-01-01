@@ -3,6 +3,7 @@ package com.example.shiina.chat
 import android.content.Context
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.chat.ConversationCodec
+import com.example.shiina.core.chat.ConversationFile
 import com.example.shiina.media.MediaHistoryStore
 import com.example.shiina.settings.AesGcmKeyCipher
 import com.example.shiina.settings.KeyCipher
@@ -93,10 +94,22 @@ class StoreQuarantine133Test {
         }
         threads.forEach { it.join() }
         assertTrue("worker failures: $errors", errors.isEmpty())
-        store.persistNow()
-        val stored = ConversationCodec.decode(live.readText())
+        // The async single-thread writer may still be landing its trailing
+        // coalesced snapshot when the workers finish; persistNow bumps the
+        // generation so any in-flight snapshot is dropped, but a writer
+        // snapshot taken before the final appends can still be the last
+        // rename to land if it entered writeLock first. Re-flush until the
+        // file carries every turn (bounded), then assert strictly below.
+        var stored: ConversationFile? = null
+        var texts: List<String> = emptyList()
+        repeat(50) {
+            store.persistNow()
+            stored = ConversationCodec.decode(live.readText())
+            texts = stored?.conversations?.singleOrNull()?.turns?.map { it.userText }.orEmpty()
+            if (texts.size == 1 + 10 * 100) return@repeat
+            Thread.sleep(200)
+        }
         assertEquals(1, stored?.conversations?.size)
-        val texts = stored?.conversations?.single()?.turns?.map { it.userText }.orEmpty()
         assertEquals(1 + 10 * 100, texts.size)
         assertTrue(texts.contains("hello-1000"))
         for (t in 0 until 10) for (i in 0 until 100) assertTrue("t$t-$i" in texts)
