@@ -1210,23 +1210,41 @@ fun ChatScreen(
         )
     }
     if (showNextTurn) {
-        // Checklist #7: the one Next-turn sheet. Effort levels resolve from the
+        // Redesigned sheet: clean models list (name + context window), then
+        // the thinking-effort step on pick. Effort levels resolve from the
         // currently selected model (declared, else manual for the manual
         // protocols, none for Anthropic/Gemini without a declaration); the
-        // options are the models the saved providers really hold. Picks apply
-        // in place through the same writes the three old dialogs made.
+        // options are the models the saved providers really hold, each with
+        // its declared context window for the clean row label.
         // IMP-008: every store read behind this sheet (thinking levels,
-        // providers, main model, global effort, declared window) runs on
-        // Dispatchers.IO via produceState — none of it resolves in remember
-        // on the main thread. ProviderStore.load decrypts the sealed keys,
-        // so it was the blocking part; null = still loading, and the sheet
-        // shows its honest empty states (no models / no levels) until the
-        // reads land, exactly as it already did for a genuinely empty store.
+        // providers + per-model windows, main model, global effort, declared
+        // window) runs on Dispatchers.IO via produceState — none of it
+        // resolves in remember on the main thread. ProviderStore.load
+        // decrypts the sealed keys, so it was the blocking part; null =
+        // still loading, and the sheet shows its honest empty states (no
+        // models / no levels) until the reads land, exactly as it already
+        // did for a genuinely empty store.
         val levelsState by produceState(initialValue = Pair<List<String>, Boolean>(emptyList(), false), showNextTurn, state.chatModel) {
             value = withContext(Dispatchers.IO) { thinkingLevelsFor(context.applicationContext, state.chatModel) }
         }
         val providers by produceState<List<com.example.shiina.settings.StoredProvider>?>(initialValue = null, showNextTurn) {
             value = withContext(Dispatchers.IO) { ProviderStore.load(context.applicationContext) }
+        }
+        val optionsState by produceState<List<ModelOption>>(initialValue = emptyList(), showNextTurn, providers) {
+            val loaded = providers.orEmpty()
+            value = withContext(Dispatchers.IO) {
+                loaded.flatMap { p ->
+                    p.models.map { model ->
+                        ModelOption(
+                            model = model,
+                            provider = com.example.shiina.settings.FreeProvider.tag(p),
+                            contextTokens = runCatching {
+                                com.example.shiina.settings.ProviderModelFactory.capabilitiesForModel(p, model).contextTokens
+                            }.getOrDefault(0),
+                        )
+                    }
+                }
+            }
         }
         val mainModel by produceState<String?>(initialValue = null, showNextTurn) {
             value = withContext(Dispatchers.IO) { ProviderStore.loadMainModel(context.applicationContext) }
@@ -1241,9 +1259,7 @@ fun ChatScreen(
         NextTurnSheet(
             state = state,
             defaultModel = mainModel,
-            options = providers.orEmpty().flatMap { p ->
-                p.models.map { ModelOption(model = it, provider = com.example.shiina.settings.FreeProvider.tag(p)) }
-            },
+            options = optionsState,
             thinkingLevels = levels,
             thinkingFromProvider = fromProvider,
             globalEffort = globalEffortState,
