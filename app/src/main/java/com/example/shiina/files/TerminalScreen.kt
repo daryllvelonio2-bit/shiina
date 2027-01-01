@@ -935,61 +935,10 @@ private fun TerminalTabSession(
             }
         }
         if (liveShell != null) {
-            // IMP-087 compact bar: A-/A+ rescale termTextStyle (hence
-            // measuredCols/Rows + PTY winsize), Copy/Paste use the system
-            // clipboard, Exit detaches this tab's shell (the "Open shell"
-            // row below is the re-open path). Workspace switching already
-            // lives in TerminalTabBar above; the back arrow there is the
-            // screen exit, this Exit only ends the shell.
-            Row(
-                modifier = Modifier.fillMaxWidth().background(c.surface)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "A-",
-                    style = ShiinaType.Label.copy(color = if (fontScaleStep > TERMINAL_FONT_STEP_MIN) c.accent else c.ink3),
-                    modifier = Modifier.clickable(enabled = fontScaleStep > TERMINAL_FONT_STEP_MIN) {
-                        fontScaleStep = (fontScaleStep - 1).coerceIn(TERMINAL_FONT_STEP_MIN, TERMINAL_FONT_STEP_MAX)
-                    }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    maxLines = 1,
-                )
-                Text(
-                    "A+",
-                    style = ShiinaType.Label.copy(color = if (fontScaleStep < TERMINAL_FONT_STEP_MAX) c.accent else c.ink3),
-                    modifier = Modifier.clickable(enabled = fontScaleStep < TERMINAL_FONT_STEP_MAX) {
-                        fontScaleStep = (fontScaleStep + 1).coerceIn(TERMINAL_FONT_STEP_MIN, TERMINAL_FONT_STEP_MAX)
-                    }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    maxLines = 1,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "Copy",
-                    style = ShiinaType.Label.copy(color = c.accent),
-                    modifier = Modifier.clickable { copyTerminalText() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    maxLines = 1,
-                )
-                Text(
-                    "Paste",
-                    style = ShiinaType.Label.copy(color = c.accent),
-                    modifier = Modifier.clickable { pasteTerminalText() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    maxLines = 1,
-                )
-                Text(
-                    "Exit",
-                    style = ShiinaType.Label.copy(color = c.accent),
-                    modifier = Modifier.clickable {
-                        runCatching { liveShell?.close() }
-                        liveShell = null
-                        inputLine = TextFieldValue("")
-                        ctrlArmed = false
-                        altArmed = false
-                    }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    maxLines = 1,
-                )
-            }
+            // No sub-header bar (clean terminal): the surface follows the tab
+            // bar directly. Font step / clipboard / shell-exit controls were
+            // removed from here; the tab bar (back, workspace, Packages,
+            // New tab) is the only header chrome.
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
             // Termux-style surface: tap anywhere here to focus the input
             // editor and type straight into the shell (the shell echoes).
