@@ -4,7 +4,7 @@ display: GitHub
 description: Code-hosting and collaboration website: browse repositories, code, issues and pull requests
 domains: ["github.com"]
 aliases: ["GitHub", "github"]
-apps: ["github"]
+apps: ["github-app"]
 open: github.com
 mode: desktop
 ---

@@ -1,5 +1,5 @@
 ---
-name: github
+name: github-app
 display: GitHub
 packages: ["com.github.android"]
 aliases: ["GitHub", "github"]
