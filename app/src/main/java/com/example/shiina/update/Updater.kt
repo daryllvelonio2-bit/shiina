@@ -1252,6 +1252,7 @@ private fun downloadFailureText(e: UpdateError): String = when (e) {
  * Every state says what actually happened (check failed, checksum mismatch,
  * install permission missing) instead of pretending success.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     val context = LocalContext.current
@@ -1374,62 +1375,28 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     val keptCached = cachedApks.firstOrNull { it.isKept }
 
     PlainPage(title = "Update", onBack = onBack) {
-        // Checklist #101: the single update pipeline. The check-status line
-        // and the mirrors entry below carry over the former Releases-page
-        // section's honest reporting (up-to-date via which mirror, and the
-        // first-answer-wins order) without the second pipeline that used to
-        // sit there; the download + install below is unchanged.
-        GroupCard {
-            ListRow("This build", subtitle = BuildConfig.VERSION_NAME, chevron = false, first = true)
-            ListRow(
-                title = when (val r = result) {
-                    null -> "Checked against the release mirrors in order"
-                    is UpdateCheckResult.UpToDate -> "Up to date (${r.tagName} via ${r.mirror})"
-                    is UpdateCheckResult.Available -> "Version ${r.release.tagName} is available"
-                    is UpdateCheckResult.Failed ->
-                        "Check failed on every mirror - this does not mean you are up to date"
-                },
-                chevron = false,
-            )
-            if (onOpenMirrors != null) {
-                ListRow("Update mirrors", subtitle = "Release sources, checked in order") { onOpenMirrors() }
-            }
+        // Clean design (update-design.html mockup, note line excluded):
+        // one status card, one primary button, one channel row, notes
+        // collapsed behind a row, cache only when something is cached.
+        // Check/download/install logic below is unchanged.
+        val channelLabel = if (channel == UpdateChannel.PRERELEASE) "Pre-release" else "Stable"
+        val statusTitle = when {
+            busy -> "Downloading\u2026"
+            checking -> "Checking for updates\u2026"
+            result is UpdateCheckResult.Failed -> "Couldn't check for updates"
+            available != null -> "${available.release.tagName} is available"
+            upToDate != null -> "You're up to date"
+            else -> "Checking for updates\u2026"
         }
-        Spacer(Modifier.height(16.dp))
-
-        // IMP-176 channel toggle: Stable (default) never offers a
-        // pre-release; Pre-release also counts them. Toggling re-checks.
-        GroupLabel("Release channel")
         GroupCard {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (channel == UpdateChannel.PRERELEASE) "Pre-release" else "Stable",
-                        style = ShiinaType.Body, color = LocalShiinaColors.current.ink,
-                    )
-                    Text(
-                        if (channel == UpdateChannel.PRERELEASE) {
-                            "Also offers pre-releases when they are newer."
-                        } else {
-                            "Only finished releases are offered."
-                        },
-                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-                    )
-                }
-                // One control, not two: this switch is the toggle. The two
-                // chips would read as a second, competing control, so they
-                // are not offered alongside it.
-                ShiinaSwitch(
-                    checked = channel == UpdateChannel.PRERELEASE,
-                    onCheckedChange = { on ->
-                        channel = if (on) UpdateChannel.PRERELEASE else UpdateChannel.STABLE
-                        UpdateChannelStore.save(context, channel)
-                        checked = false
-                        check()
-                    },
+            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Text(statusTitle, style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "v${BuildConfig.VERSION_NAME} \u00B7 $channelLabel",
+                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
                 )
             }
-            Spacer(Modifier.height(6.dp))
         }
         Spacer(Modifier.height(16.dp))
 
@@ -1464,6 +1431,32 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                 { check() },
                 large = false,
             )
+        }
+
+        // Channel: one quiet row under the button (clean design).
+        Spacer(Modifier.height(16.dp))
+        GroupCard {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Pre-release builds",
+                        style = ShiinaType.Body, color = LocalShiinaColors.current.ink,
+                    )
+                    Text(
+                        "Off = stable only",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                }
+                ShiinaSwitch(
+                    checked = channel == UpdateChannel.PRERELEASE,
+                    onCheckedChange = { on ->
+                        channel = if (on) UpdateChannel.PRERELEASE else UpdateChannel.STABLE
+                        UpdateChannelStore.save(context, channel)
+                        checked = false
+                        check()
+                    },
+                )
+            }
         }
 
         // IMP-127: surface the download/check state on the page itself —
@@ -1570,93 +1563,58 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             )
         }
 
-        // IMP-176 changelog viewer: notes for the newest release on the
-        // chosen channel, shown whether an update is available or the
-        // build is already current. Collapsed it shows title plus a short
-        // preview; expanded it renders the full body through the shared
-        // MarkdownText. The auto-prompt dialog shows the same notes.
+        // Release notes: collapsed behind one row (clean design). State
+        // (available/up-to-date/pre-release) is in the heading only.
         if (notesRelease != null) {
             Spacer(Modifier.height(16.dp))
-            val heading = when {
-                available != null -> "What's new in ${notesRelease.tagName}"
+            val notesHeading = when {
+                available != null -> "Release notes \u00B7 ${notesRelease.tagName}"
                 notesRelease.prerelease -> "Current pre-release ${notesRelease.tagName}"
-                else -> "Release notes for ${notesRelease.tagName}"
+                else -> "Release notes \u00B7 ${notesRelease.tagName}"
             }
-            GroupLabel(heading)
             GroupCard {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    if (notesRelease.title.isNotBlank() && notesRelease.title != notesRelease.tagName) {
-                        Text(notesRelease.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    if (available == null) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { notesExpanded = !notesExpanded }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            "You are up to date on the ${if (channel == UpdateChannel.PRERELEASE) "pre-release" else "stable"} channel.",
-                            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                            notesHeading,
+                            style = ShiinaType.Body, color = LocalShiinaColors.current.ink,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Text("\u203A", style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3)
                     }
-                    if (notesRelease.prerelease) {
-                        Text(
-                            "Pre-release",
-                            style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    if (!notes.isNullOrBlank()) {
-                        if (notesExpanded) {
-                            com.example.shiina.chat.MarkdownText(notes)
-                        } else {
-                            Text(
-                                notes.take(280).trimEnd() + if (notes.length > 280) "\u2026" else "",
-                                style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
-                            )
-                        }
-                        if (notes.length > 280 || notesRelease.htmlUrl.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    if (notesExpanded) "Show less" else "Read full notes",
-                                    style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
-                                    modifier = Modifier.clickable { notesExpanded = !notesExpanded }
-                                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                                )
-                                if (notesRelease.htmlUrl.startsWith("http")) {
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        "View release online", style = ShiinaType.Caption,
-                                        color = LocalShiinaColors.current.accent,
-                                        modifier = Modifier.clickable {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(notesRelease.htmlUrl))
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                )
-                                            }
-                                        }.padding(horizontal = 4.dp, vertical = 6.dp),
-                                    )
-                                }
+                    if (notesExpanded) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            if (notesRelease.title.isNotBlank() && notesRelease.title != notesRelease.tagName) {
+                                Text(notesRelease.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
+                                Spacer(Modifier.height(6.dp))
                             }
-                        }
-                    } else {
-                        Text(
-                            "No release notes were provided for this version.",
-                            style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
-                        )
-                        if (notesRelease.htmlUrl.startsWith("http")) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "View release online", style = ShiinaType.Caption,
-                                color = LocalShiinaColors.current.accent,
-                                modifier = Modifier.clickable {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(notesRelease.htmlUrl))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                        )
-                                    }
-                                }.padding(vertical = 4.dp),
-                            )
+                            if (!notes.isNullOrBlank()) {
+                                com.example.shiina.chat.MarkdownText(notes)
+                            } else {
+                                Text(
+                                    "No release notes were provided for this version.",
+                                    style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
+                                )
+                            }
+                            if (notesRelease.htmlUrl.startsWith("http")) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "View release online", style = ShiinaType.Caption,
+                                    color = LocalShiinaColors.current.accent,
+                                    modifier = Modifier.clickable {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(notesRelease.htmlUrl))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    }.padding(vertical = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1673,19 +1631,13 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             }
         }
 
-        // IMP-176 cached-APK cleaner: lists each cached file with its size,
-        // marks the ready update as kept, and frees everything else.
-        Spacer(Modifier.height(16.dp))
-        GroupLabel("Cached updates")
+        // Cached updates: only rendered when APKs are actually cached
+        // (clean design — no dead empty card / disabled Clear button).
+        if (cachedApks.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("Cached updates")
         GroupCard {
-            if (cachedApks.isEmpty()) {
-                ListRow(
-                    title = "Downloaded APKs on this phone",
-                    subtitle = "Nothing cached right now.",
-                    chevron = false, first = true,
-                )
-            } else {
-                cachedApks.forEachIndexed { idx, cached ->
+            cachedApks.forEachIndexed { idx, cached ->
                     val suffix = when {
                         cached.isKept -> " \u00B7 kept (ready to install)"
                         cached.isPartial -> " \u00B7 partial download"
@@ -1706,7 +1658,6 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                     },
                     chevron = false,
                 )
-            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ShiinaButton(
                     "Clear cached APKs",
@@ -1751,6 +1702,7 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                 )
             }
             Spacer(Modifier.height(6.dp))
+        }
         }
     }
 }
