@@ -353,7 +353,7 @@ fun recordedTools(): ToolIndex = legacyNames().let { legacy -> ToolIndex(allTool
 
 /** Shiina All tools Shiina may provide, in the order sent to the model. */
 internal fun allTools(): List<AgentTool> =
-    GeneralGroup.tools + PhoneCapability.tools() + WebGroup.tools + SandboxGroup.tools + com.example.shiina.core.cap.audio.AudioGroup.tools + com.example.shiina.core.cap.transcribe.TranscribeGroup.tools + com.example.shiina.core.cap.image.ImageGroup.tools + com.example.shiina.core.cap.video.VideoGroup.tools + com.example.shiina.core.miniapp.MiniAppGroup.tools + RootGroup.tools + com.example.shiina.core.calls.callAgentTools + com.example.shiina.core.cap.phonedata.PhoneDataGroup.tools + CopyMediaToWorkspace + helperFileTools + com.example.shiina.core.cap.channel.channelOwnerAgentTools
+    GeneralGroup.tools + PhoneCapability.tools() + WebGroup.tools + SandboxGroup.tools + com.example.shiina.core.cap.audio.AudioGroup.tools + com.example.shiina.core.cap.transcribe.TranscribeGroup.tools + com.example.shiina.core.cap.image.ImageGroup.tools + com.example.shiina.core.cap.video.VideoGroup.tools + com.example.shiina.core.miniapp.MiniAppGroup.tools + RootGroup.tools + com.example.shiina.core.calls.callAgentTools + com.example.shiina.core.cap.phonedata.PhoneDataGroup.tools + CopyMediaToWorkspace + helperFileTools + com.example.shiina.core.cap.channel.channelOwnerAgentTools + com.example.shiina.core.cap.github.GithubGroup.tools
 
 /** Shiina Declarations of all tools Shiina may provide. */
 fun knownTools(): ToolIndex = ToolIndex(allTools())

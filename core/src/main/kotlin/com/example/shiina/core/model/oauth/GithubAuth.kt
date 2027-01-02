@@ -26,6 +26,8 @@ class GithubAuth(
     private val clientId: String = CLIENT_ID,
     /** Allowed host for device/token/user endpoints. github.com only by default; replaced with localhost in tests. */
     private val issuerHosts: Set<String> = setOf(HOST),
+    /** Allowed hosts for the verification page opened for the user; tests replace with the loopback host. */
+    private val verifyHosts: Set<String> = setOf(HOST),
     /** Test seams: device/token/user URLs (defaults are the live GitHub endpoints). */
     private val deviceUrl: String = DEVICE_URL,
     private val tokenUrl: String = TOKEN_URL,
@@ -103,11 +105,11 @@ class GithubAuth(
     }
 
     private fun DeviceChallenge.withVerifiedHosts(): DeviceChallenge {
-        val verify = if (OauthUrls.allowed(verificationUri, VERIFY_HOSTS)) verificationUri else FALLBACK_VERIFY
-        if (!OauthUrls.allowed(verify, VERIFY_HOSTS)) {
+        val verify = if (OauthUrls.allowed(verificationUri, verifyHosts)) verificationUri else FALLBACK_VERIFY
+        if (!OauthUrls.allowed(verify, verifyHosts)) {
             throw AccountSignInException(AccountSignInFailure.BadIssuer, "verify")
         }
-        val complete = verificationUriComplete?.takeIf { OauthUrls.allowed(it, VERIFY_HOSTS) }
+        val complete = verificationUriComplete?.takeIf { OauthUrls.allowed(it, verifyHosts) }
         return copy(verificationUri = verify, verificationUriComplete = complete)
     }
 
@@ -124,7 +126,6 @@ class GithubAuth(
         const val TOKEN_URL = "https://github.com/login/oauth/access_token"
         const val USER_URL = "https://api.github.com/user"
         const val VERIFY_HOST = "github.com"
-        private val VERIFY_HOSTS = setOf(HOST)
         private const val FALLBACK_VERIFY = "https://github.com/login/device"
         /** Minimal scopes for PR/issue/CI/release work (mirrors the documented `gh` minimum, plus workflow). */
         const val SCOPES = "repo workflow read:org"

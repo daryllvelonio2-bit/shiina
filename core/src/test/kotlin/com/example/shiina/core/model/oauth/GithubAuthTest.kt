@@ -30,6 +30,7 @@ class GithubAuthTest {
     private fun github() = GithubAuth(
         http,
         issuerHosts = setOf(host),
+        verifyHosts = setOf(host),
         deviceUrl = "$origin/login/device/code",
         tokenUrl = "$origin/login/oauth/access_token",
         userUrl = "$origin/user",
