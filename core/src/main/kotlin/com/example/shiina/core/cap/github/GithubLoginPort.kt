@@ -23,8 +23,8 @@ data class GithubChallenge(
     val expiresInMinutes: Long,
 )
 
-/** Challenge + opaque grant from [GithubLoginPort.begin]; only the challenge reaches the chat tool. */
+/** Challenge + opaque grant from [GithubLoginPort.begin]; only the challenge reaches the chat tool. The grant stays opaque (the port implementation casts it back). */
 class GithubBegin(
     val challenge: GithubChallenge,
-    internal val grant: Any,
+    val grant: Any,
 )
