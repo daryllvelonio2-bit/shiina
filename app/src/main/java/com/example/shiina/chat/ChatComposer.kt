@@ -148,6 +148,10 @@ fun DockedComposer(
     }
     var fillTask167 by remember { mutableStateOf<com.example.shiina.tasks.SavedTask?>(null) }
     var manageTemplates167 by remember { mutableStateOf(false) }
+    // Session agent picker (Agent chip beside Models): open while picking
+    // who answers this conversation; creating a worker here binds it too.
+    var showAgentPicker by remember(conversationId) { mutableStateOf(false) }
+    var agentWorkersTick by remember { mutableStateOf(0) }
     // IMP-167: the composer owns its TextFieldValue so a palette pick can
     // land the cursor after the inserted text (or on its first blank).
     // state.draft stays the single source for the text itself; every write
@@ -684,6 +688,31 @@ fun DockedComposer(
             onOpenSlash = { openSlashPalette() },
             onDismissSlash = { slashDismissedFor = SlashQuery.parse(state.draft)?.query; slashDismissed = true },
             onJumpBlank = { forward -> jumpToBlank(forward) },
+            onShowAgent = { showAgentPicker = true },
+        )
+    }
+    if (showAgentPicker) {
+        val workers = remember(context, agentWorkersTick, showAgentPicker) {
+            runCatching { WorkerStore.load(context) }.getOrDefault(emptyList())
+        }
+        SessionAgentSheet(
+            workers = workers,
+            boundWorkerId = state.boundWorkerId,
+            onDismiss = { showAgentPicker = false },
+            onPickShiina = {
+                state.setBoundWorker(null)
+                showAgentPicker = false
+            },
+            onPickWorker = { worker ->
+                state.setBoundWorker(worker.id)
+                showAgentPicker = false
+            },
+            onCreateWorker = { name, description ->
+                val created = WorkerStore.create(context, name, description)
+                state.setBoundWorker(created.id)
+                agentWorkersTick++
+                showAgentPicker = false
+            },
         )
     }
     fillTask167?.let { task ->
@@ -1319,10 +1348,13 @@ private fun ComposerBar(
     onDismissSlash: () -> Unit = {},
     /** IMP-167: Tab/Shift-Tab jump between inline `{{blank}}` markers. */
     onJumpBlank: (forward: Boolean) -> Unit = {},
+    /** Session agent: open the picker for who answers this conversation. */
+    onShowAgent: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
-    val placeholder = ChatLogic.placeholder(state.hasHistory, state.working, state.needsAnswer, hasVoice = true)
+    val placeholder = state.boundWorker?.let { "Message ${it.name.ifBlank { "Worker" }}…" }
+        ?: ChatLogic.placeholder(state.hasHistory, state.working, state.needsAnswer, hasVoice = true)
     Surface(
         color = c.surface, shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
@@ -1332,6 +1364,8 @@ private fun ComposerBar(
             // The text field must keep the same slot in the composition in both layouts.
             // Focusing flips `twoLines`, and moving the field from one branch to the other
             // would recreate it mid-focus, so the keyboard would close as it opened.
+            // When the chip row below shows the buttons inline, the field-row
+            // slots collapse to zero so no duplicate buttons appear.
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 InlineSlot(visible = !twoLines) { PlusButton(onShowPlus) }
                 InlineSlot(visible = !twoLines) { SlashButton(onOpenSlash) }
@@ -1339,12 +1373,21 @@ private fun ComposerBar(
                 InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic, holdSession) }
                 InlineSlot(visible = !twoLines) { SendOrStop(state) }
             }
-            if (twoLines) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            // The chip row (Agent + Models) is ALWAYS composed, in both
+            // layouts: hiding it behind focus/draft state made it vanish on
+            // fresh sessions until the keyboard opened. Only the Models
+            // chip's own × clears its overrides; focus changes never hide it.
+            // In the single-line layout the buttons live in the field row
+            // above, so this row carries only the chips.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                if (twoLines) {
                     PlusButton(onShowPlus)
                     SlashButton(onOpenSlash)
-                    NextTurnChip(state, conversationId, onShowNextTurn)
-                    Spacer(Modifier.weight(1f))
+                }
+                AgentChip(state, onShowAgent)
+                NextTurnChip(state, conversationId, onShowNextTurn)
+                Spacer(Modifier.weight(1f))
+                if (twoLines) {
                     MicButton(state, voice, onRequestMic, holdSession)
                     SendOrStop(state)
                 }
@@ -1649,6 +1692,152 @@ private fun SendOrStop(state: ChatState) {
 }
 
 /**
+ * Session-agent chip beside [NextTurnChip]: names who answers this
+ * conversation (Shiina by default, or the bound worker). Tapping opens
+ * [SessionAgentSheet]; picking binds/unbinds via [ChatState.setBoundWorker].
+ */
+@Composable
+private fun AgentChip(state: ChatState, onShowAgent: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val bound = state.boundWorker
+    val label = "Agent: ${bound?.name?.ifBlank { "Worker" } ?: "Shiina"}"
+    Surface(
+        color = if (bound != null) c.accent.copy(alpha = 0.16f) else c.neutralSoft,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.padding(start = 4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp).height(28.dp)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onShowAgent() },
+        ) {
+            Text("◎", style = ShiinaType.Hint, color = if (bound != null) c.accent else c.ink2)
+            Spacer(Modifier.width(4.dp))
+            Text(
+                label, style = ShiinaType.Hint, color = if (bound != null) c.ink else c.ink2,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text("▾", style = ShiinaType.Hint, color = c.ink2)
+        }
+    }
+}
+
+/**
+ * Session-agent picker: Shiina (front desk) or one persistent worker
+ * answers this conversation until changed. Picking a worker is the
+ * user's go-ahead for this session (no per-send ask); "New worker…"
+ * creates one with name + when-to-use-it and binds it immediately.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionAgentSheet(
+    workers: List<Worker>,
+    boundWorkerId: String?,
+    onDismiss: () -> Unit,
+    onPickShiina: () -> Unit,
+    onPickWorker: (Worker) -> Unit,
+    onCreateWorker: (name: String, description: String) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    var creating by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newDesc by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("Session agent", style = ShiinaType.Title, color = c.ink)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onPickShiina() }
+                    .padding(vertical = 12.dp, horizontal = 4.dp),
+            ) {
+                Text("✦", style = ShiinaType.Body, color = c.ink2)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Shiina", style = ShiinaType.Body, color = c.ink)
+                    Text("Front desk — normal chat (default)", style = ShiinaType.Caption, color = c.ink3)
+                }
+                if (boundWorkerId == null) Text("✓", style = ShiinaType.Body, color = c.accent)
+            }
+            workers.forEach { worker ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { onPickWorker(worker) }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                ) {
+                    Text("⌘", style = ShiinaType.Body, color = c.ink2)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(worker.name.ifBlank { "Worker" }, style = ShiinaType.Body, color = c.ink)
+                        val sub = worker.description.trim()
+                        if (sub.isNotBlank()) {
+                            Text(sub, style = ShiinaType.Caption, color = c.ink3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (boundWorkerId == worker.id) {
+                        Text("✓", style = ShiinaType.Body, color = c.accent)
+                    } else {
+                        Text("›", style = ShiinaType.Body, color = c.ink3)
+                    }
+                }
+            }
+            if (boundWorkerId != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { onPickShiina() }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                ) {
+                    Text("Turn off agent — back to Shiina", style = ShiinaType.Body, color = c.bad)
+                }
+            }
+            if (!creating) {
+                TextButton(onClick = { creating = true }) {
+                    Text("New worker…", color = c.accent)
+                }
+            } else {
+                BasicTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 8.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (newName.isEmpty()) Text("Worker name", style = ShiinaType.Body, color = c.ink3)
+                            inner()
+                        }
+                    },
+                )
+                BasicTextField(
+                    value = newDesc,
+                    onValueChange = { newDesc = it },
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 8.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (newDesc.isEmpty()) Text("When to use it (e.g. use when coding the Shiina app)", style = ShiinaType.Body, color = c.ink3)
+                            inner()
+                        }
+                    },
+                )
+                TextButton(
+                    onClick = { onCreateWorker(newName.trim().ifBlank { "Worker" }, newDesc.trim()) },
+                    enabled = newName.isNotBlank(),
+                ) {
+                    Text("Create and use", color = c.accent)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/**
  * Checklist #7 (+ entry-point fix): the one next-turn chip. Always visible
  * so a default chat can still set its first model/effort/context; with no
  * overrides it reads "Next turn · defaults" and only opens the sheet.
@@ -1676,7 +1865,7 @@ private fun NextTurnChip(
             Spacer(Modifier.width(4.dp))
             Text(
                 label, style = ShiinaType.Hint, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 180.dp)
+                modifier = Modifier.widthIn(max = 104.dp)
                     .clickable(role = androidx.compose.ui.semantics.Role.Button) { onShowNextTurn() },
             )
             if (hasOverride) {

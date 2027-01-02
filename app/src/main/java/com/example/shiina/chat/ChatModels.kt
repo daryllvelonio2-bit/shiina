@@ -310,6 +310,51 @@ class ChatState(
 
     private fun bumpWorkerRevision() { workerRevision++ }
 
+    // --- Session agents: a worker bound to the OPEN conversation answers it ---
+    //
+    // While [boundWorkerId] is set, sends in this conversation bypass the
+    // desk and go to that worker (start/answer/steer/queue via
+    // [sendToWorker]); its live card/steps paint inline here and its
+    // finished answer mirrors into this chat (the worker conversation
+    // stays the canonical transcript — see [persistWorkerResult]).
+    // Unbinding only clears the binding; a running job keeps going.
+
+    /** Bump when the open conversation's bound worker changes. */
+    var sessionAgentRevision by mutableIntStateOf(0)
+        private set
+
+    /** Worker bound to the open conversation, by id; null = Shiina (desk) answers. */
+    var boundWorkerId by mutableStateOf<String?>(null)
+        private set
+
+    /** The bound worker's registry row (name/description for the chip), or null. */
+    var boundWorker by mutableStateOf<Worker?>(null)
+        private set
+
+    /** Re-read the open conversation's binding (after a switch, delete, or picker pick). */
+    fun refreshBoundWorker() {
+        val id = SessionAgents.workerFor(appContext, activeId)
+        val row = id?.let { wid -> WorkerStore.load(appContext).firstOrNull { it.id == wid } }
+        boundWorkerId = row?.id
+        boundWorker = row
+        sessionAgentRevision++
+    }
+
+    /** Bind [workerId] (null = back to Shiina) as the open conversation's agent. */
+    fun setBoundWorker(workerId: String?) {
+        val convId = activeId ?: return
+        SessionAgents.set(appContext, convId, workerId)
+        refreshBoundWorker()
+    }
+
+    /** True when [workerId]'s live job should paint into the open chat (it is this session's agent). */
+    private fun isBoundHere(workerId: String?): Boolean =
+        workerId != null && workerId == boundWorkerId && activeId != null && activeId != workerId
+
+    /** Conversations (other than the worker's own) currently bound to [workerId]. */
+    private fun boundChatsFor(workerId: String): List<String> =
+        SessionAgents.load(appContext).filterValues { it == workerId }.keys.toList()
+
     /** Page-side store edits (description, allow-switch) live outside ChatState; bump so the pages recompose. */
     fun bumpWorkersForUi() = bumpWorkerRevision()
 
@@ -780,7 +825,8 @@ class ChatState(
 
     /** This session belongs to the open conversation (a null conversation id counts as the open one). */
     private fun TaskSession.inActiveConversation(): Boolean =
-        conversationId == null || conversationId == activeId
+        conversationId == null || conversationId == activeId ||
+            (workerId != null && isBoundHere(workerId))
 
     private fun runningTask(): TaskSession? =
         tasksById.values.lastOrNull { !it.finished && it.inActiveConversation() && it.stateFlow.value !is TaskState.Idle }
@@ -1516,6 +1562,57 @@ class ChatState(
             )
             return
         }
+        // Session agent: a worker bound to THIS conversation answers it.
+        // The words are already stored as this chat's pending row; the
+        // worker router turns them into start/answer/steer/queue, and
+        // completion mirrors back into [convId] (see persistWorkerResult
+        // callers + mirrorBoundWorkerResult) while the worker conversation
+        // keeps the canonical task turn. Attachments fold into the goal
+        // lines the same way direct tasks carry them.
+        val boundWorker = SessionAgents.workerFor(appContext, convId)
+        if (boundWorker != null && !isGuestConversation(convId) && convId != boundWorker) {
+            val workerName = WorkerStore.load(appContext).firstOrNull { it.id == boundWorker }?.name
+                ?: boundWorker
+            val goal = if (atts.isEmpty()) text else {
+                val attachmentLines = attachmentSend?.lines.orEmpty()
+                val base = text.ifBlank { atts.joinToString(", ") { it.name } }
+                if (attachmentLines.isEmpty()) base
+                else com.example.shiina.core.agent.AttachmentLines.compose(base, attachmentLines.map { line ->
+                    line.removePrefix("Attachment:").let { rest ->
+                        val size = rest.substringAfterLast('(', "").removeSuffix(")")
+                        rest.substringBeforeLast('(') to size
+                    }
+                })
+            }
+            if (goal.isNotBlank()) {
+                when (val outcome = sendToWorker(boundWorker, goal)) {
+                    WorkerSend.NoModel -> {
+                        val notice = "Add a model provider first, then the worker can work.\nSettings › Model › Providers › + Add provider."
+                        persistCompletion(convId, userMsgAtMs, Turn(goal, notice, DeskTurn.STATUS, runId = newDeskRunId(), atMs = userMsgAtMs), altOriginTurnIndex)
+                        if (convId == activeId) {
+                            items += ChatItem.Msg(ChatMsg(role = Role.Assistant, text = notice, timeMs = System.currentTimeMillis(), isError = true))
+                        }
+                    }
+                    WorkerSend.Started, WorkerSend.Answered, WorkerSend.Steered, WorkerSend.Queued -> {
+                        // The pending row in this chat is replaced by the
+                        // worker's answer at finish (mirrorBoundWorkerResult);
+                        // until then show the handoff so the send is never silent.
+                        if (convId == activeId) {
+                            val handoff = when (outcome) {
+                                WorkerSend.Started -> "$workerName is on it."
+                                WorkerSend.Answered -> "Sent to $workerName as its answer."
+                                WorkerSend.Steered -> "Sent to $workerName while it works."
+                                else -> "$workerName is busy — queued as its next job."
+                            }
+                            items += ChatItem.Msg(ChatMsg(role = Role.Assistant, text = handoff, timeMs = System.currentTimeMillis()))
+                        }
+                    }
+                    WorkerSend.Blank -> Unit
+                }
+                refreshBusy()
+                return
+            }
+        }
         // Attachments bypass the desk (Shiina sendFiles): straight to a task.
         // The goal carries the AttachmentLines the inbox copy produced (P68).
         if (atts.isNotEmpty()) {
@@ -1561,6 +1658,10 @@ class ChatState(
     private fun waitingTaskIn(conversationId: String?): TaskSession? {
         val target = conversationId ?: activeId
         return tasksById.values.lastOrNull { s ->
+            // A bound worker job waits in its own (worker) conversation but
+            // answers this chat — routeSentTurn's bound branch owns it, and
+            // deliverToTask would fall back to the desk on a refused steer.
+            if (s.workerId != null && isBoundHere(s.workerId)) return@lastOrNull false
             !s.finished && s.effectiveConversation() == target && s.stateFlow.value.let {
                 it is TaskState.WaitingInput || it is TaskState.WaitingConfirmation || it is TaskState.WaitingTakeover
             }
@@ -1581,6 +1682,15 @@ class ChatState(
         // the running task), so the origin only matters on the desk fallback.
         altOriginTurnIndex: Int = -1,
     ) {
+        // Session agent: a bound worker job never falls back to the desk —
+        // its words go through the worker router (answer/steer/queue).
+        if (session.workerId != null && isBoundHere(session.workerId)) {
+            if (text.isNotBlank()) {
+                sendToWorker(session.workerId, text)
+                refreshBusy()
+            }
+            return
+        }
         val r = session.runner ?: run { enqueueDesk(text, conversationId, generation, pendingAtMs, altOriginTurnIndex = altOriginTurnIndex); return }
         scope.launch {
             val st = session.stateFlow.value
@@ -3106,6 +3216,7 @@ class ChatState(
         activeId = id
         if (Looper.myLooper() == Looper.getMainLooper()) conversationId = id else main.post { conversationId = id }
         if (Looper.myLooper() == Looper.getMainLooper()) chatPinsRevision++ else main.post { chatPinsRevision++ }
+        refreshBoundWorker()
     }
 
     private fun newDeskRunId(): String = DeskTurn.RUN_PREFIX + UUID.randomUUID()
@@ -3774,6 +3885,13 @@ class ChatState(
     // --- Shiina ChatReduce semantics, adapted to TaskCard/ChatItem UI state ---
 
     private fun reduceTask(session: TaskSession, s: TaskState) {
+        // Session agent: a bound worker's live job paints into the chat it
+        // answers (its own conversationId is the worker's, never this page).
+        // Mirror the same reduction the open-page path runs below.
+        if (session.workerId != null && isBoundHere(session.workerId) && !session.isLiveHere()) {
+            reduceBoundWorkerTask(session, s)
+            return
+        }
         if (!session.isLiveHere()) {
             // User switched away: keep terminal persistence to the owning
             // conversation, but never paint cards/bubbles into the open page.
@@ -3905,6 +4023,170 @@ class ChatState(
         refreshBusy()
     }
 
+    /**
+     * Session-agent reduction: a bound worker's job painting into the chat
+     * it answers. Mirrors the open-page branches above (card, preview,
+     * needs-you) without desk/report machinery — finish lands via
+     * [mirrorBoundWorkerResult] + the canonical worker turn.
+     */
+    private fun reduceBoundWorkerTask(session: TaskSession, s: TaskState) {
+        when (s) {
+            TaskState.Idle -> Unit
+            is TaskState.Running -> {
+                val progressText = when (val p = s.progress) {
+                    is RunProgress.Task -> p.display.takeIf { it.isNotBlank() }
+                    is RunProgress.Replay -> "Step ${p.step}/${p.total}"
+                    is RunProgress.Batch -> "Batch of ${p.steps} steps"
+                    is RunProgress.WaitingForApp -> "Waiting for ${p.app}"
+                    null -> null
+                }
+                val subText = s.subStatus?.text?.takeIf { it.isNotBlank() }
+                val said = (s.narration ?: s.reason)?.takeIf { it.isNotBlank() }
+                val preview = s.preview
+                session.thinkingNow = preview == null && s.tool == null && said == null && progressText == null && subText == null
+                val label = subText ?: progressText ?: said
+                if (label != null) session.liveLabel = label
+                val shownPreview = preview?.trim().takeUnless { it.isNullOrEmpty() }
+                if (shownPreview != null) {
+                    session.thinkingNow = false
+                    upsertTaskStream(session, shownPreview)
+                }
+                if (session.cardId != null) {
+                    updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
+                } else if (s.tool != null) {
+                    ensureTaskCard(session, TaskPhase.Running)
+                }
+            }
+            is TaskState.Held -> when {
+                s.reason.queued -> {
+                    session.thinkingNow = false
+                    if (s.reason.why.isNotBlank()) session.liveLabel = s.reason.why
+                    ensureTaskCard(session, TaskPhase.Queued)
+                }
+                s.reason.needsYou -> {
+                    session.thinkingNow = false
+                    ensureTaskCard(session, TaskPhase.NeedsYou, needTitle = s.reason.why.ifBlank { "Needs you" })
+                }
+                else -> {
+                    session.thinkingNow = false
+                    if (s.reason.why.isNotBlank()) session.liveLabel = s.reason.why
+                    if (session.cardId != null) {
+                        updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
+                    }
+                }
+            }
+            is TaskState.WaitingInput -> {
+                session.thinkingNow = false
+                ensureTaskCard(
+                    session, TaskPhase.NeedsYou,
+                    needTitle = "Needs your answer",
+                    needBody = s.prompt,
+                    needOptions = s.options.orEmpty(),
+                    needPrimary = s.options?.lastOrNull(),
+                )
+            }
+            is TaskState.WaitingConfirmation -> {
+                session.thinkingNow = false
+                val req = s.request
+                val money = req.action == com.example.shiina.core.safety.gate.IrrevAction.pay
+                val body = buildList {
+                    add("${req.action.name} · ${req.content}")
+                    if (req.target.isNotBlank()) add(req.target)
+                    req.amount?.let { add(it) }
+                    if (req.app.isNotBlank()) add(req.app)
+                }.joinToString("\n")
+                ensureTaskCard(
+                    session, TaskPhase.NeedsYou,
+                    needTitle = "Needs your confirmation",
+                    needBody = body,
+                    needOptions = if (s.taskWide && !money) {
+                        listOf("Refuse", "Allow this once", "Allow for this task")
+                    } else {
+                        listOf("Refuse", "Allow this once")
+                    },
+                    needPrimary = "Allow this once",
+                )
+            }
+            is TaskState.WaitingTakeover -> {
+                session.thinkingNow = false
+                val body = buildList {
+                    add(s.message)
+                    s.item?.let { add(it) }
+                    s.amount?.let { add(it) }
+                    s.address?.let { add(it) }
+                }.joinToString("\n")
+                ensureTaskCard(
+                    session, TaskPhase.NeedsYou,
+                    needTitle = "Needs you",
+                    needBody = body,
+                    needOptions = listOf("Skip", "I'll handle it"),
+                    needPrimary = "I'll handle it",
+                )
+            }
+            is TaskState.Succeeded -> { session.sources = s.sources; finishTaskSucceeded(session, s.answer) }
+            is TaskState.Failed -> finishTaskFailed(session, s.reason)
+            TaskState.Cancelled -> finishTaskCancelled(session)
+        }
+        refreshBusy()
+    }
+
+    /**
+     * Mirror a finished bound-worker job into every chat bound to that
+     * worker: replace the send's pending STATUS row there with the
+     * completed turn and paint/promote the answer bubble when that chat is
+     * open. The worker conversation keeps its own canonical task turn
+     * ([persistWorkerResult]); this is the session-agent copy.
+     */
+    private fun mirrorBoundWorkerResult(session: TaskSession, outcome: String, status: String, systemType: String?) {
+        val workerId = session.workerId ?: return
+        boundChatsFor(workerId).forEach { chatId ->
+            if (chatId == workerId) return@forEach
+            val pending = store.turns(chatId).lastOrNull {
+                it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.userText == session.words
+            }
+            val landed = Turn(
+                userText = session.words,
+                outcome = outcome,
+                // Worker task status (succeeded/failed/cancelled): renderTurns
+                // restores it as a task turn + collapsed card, like the
+                // canonical worker turn — not a desk STATUS row.
+                status = status,
+                runId = session.runId,
+                atMs = System.currentTimeMillis(),
+                deskTasks = listOf(session.taskId),
+                outcomeSystemType = systemType,
+                keptPage = keptPageHost(),
+                audios = session.audios,
+                photos = session.photos,
+                videos = session.videos,
+                steers = session.steerWords.toList(),
+            )
+            if (pending != null && pending.atMs != null) {
+                val replaced = store.removeTurnAt(chatId) {
+                    it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == pending.atMs && it.userText == session.words
+                }
+                if (replaced) store.appendTurn(chatId, landed.copy(atMs = pending.atMs)) else store.appendTurn(chatId, landed)
+            } else {
+                store.appendTurn(chatId, landed)
+            }
+            if (chatId == activeId) {
+                val bubble = ChatMsg(
+                    role = Role.Assistant, text = outcome, timeMs = System.currentTimeMillis(),
+                    audios = session.audios, videos = session.videos,
+                    hasScreenshot = session.photos.isNotEmpty(),
+                    evidence = evidenceSource(session.events.toList()),
+                    evidenceTaskId = session.taskId,
+                    isError = systemType == "failed",
+                )
+                if (!promoteTaskStream(session, bubble)) {
+                    items += ChatItem.Msg(bubble)
+                    session.resultMsgId = bubble.id
+                }
+                speakReply(outcome)
+            }
+        }
+    }
+
     private fun onTaskActivity(session: TaskSession, a: RunEvent.Activity) {
         val label = a.label.ifBlank { a.kind }
         val step = TaskStep(
@@ -3915,6 +4197,14 @@ class ChatState(
         // so the card rebuilt on return shows the whole run; only the UI
         // painting below is for the open page.
         if (session.steps.lastOrNull() != step) session.steps += step
+        if (session.workerId != null && isBoundHere(session.workerId) && !session.isLiveHere()) {
+            if (session.cardId != null && !needsAnswerFor(session)) {
+                updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
+            } else if (session.cardId == null) {
+                ensureTaskCard(session, TaskPhase.Running)
+            }
+            return
+        }
         if (!session.isLiveHere()) return
         if (session.cardId != null && !needsAnswerFor(session)) {
             updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
@@ -3967,6 +4257,7 @@ class ChatState(
         // turn in the worker conversation IS the record (and next job's seed).
         if (session.workerId != null) {
             persistWorkerResult(session, answer, "succeeded", "succeeded")
+            mirrorBoundWorkerResult(session, answer, "succeeded", "succeeded")
             promoteNextWorkerJob(session.workerId)
             refreshBusy()
             return
@@ -3993,6 +4284,7 @@ class ChatState(
         if (session.workerId != null) {
             val text = if (reason.isBlank()) "Not finished" else "Not finished\n$reason"
             persistWorkerResult(session, text, "failed", "failed")
+            mirrorBoundWorkerResult(session, text, "failed", "failed")
             promoteNextWorkerJob(session.workerId)
             refreshBusy()
             return
@@ -4097,6 +4389,7 @@ class ChatState(
         if (session.workerId != null) {
             val account = session.runner?.loop?.stopSummaryText?.takeIf { it.isNotBlank() }
             persistWorkerResult(session, account ?: "Cancelled", "cancelled", "cancelled")
+            mirrorBoundWorkerResult(session, account ?: "Cancelled", "cancelled", "cancelled")
             promoteNextWorkerJob(session.workerId)
             refreshBusy()
             return
@@ -4359,6 +4652,16 @@ class ChatState(
 
     /** Card option tap, dispatched to whatever the loop is actually waiting on. */
     fun resolveNeed(option: String) {
+        // Session agent: a bound worker's live card paints in this chat, so
+        // its buttons answer the worker (waitingTaskIn excludes it — typed
+        // sends route through routeSentTurn's bound branch instead).
+        boundWorkerId?.let { wid ->
+            val s = workerSession(wid)
+            if (s != null && needsAnswerFor(s)) {
+                resolveNeedFor(s, option)
+                return
+            }
+        }
         resolveNeedFor(waitingTask(), option)
     }
 
@@ -5204,6 +5507,12 @@ class ChatState(
                 ensureTaskCard(s, TaskPhase.Running)
             }
             reduceTask(s, st)
+        }
+        // Session agent: the bound worker's live job paints here too.
+        boundWorkerId?.let { wid ->
+            val s = workerSession(wid) ?: return
+            val st = s.stateFlow.value
+            if (st !is TaskState.Idle) reduceTask(s, st)
         }
     }
 

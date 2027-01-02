@@ -190,6 +190,7 @@ fun WorkersRoot(
                     state.stopWorker(worker.id)
                     state.dropWorkerRamQueue(worker.id)
                     ConversationStore.of(context).delete(worker.id)
+                    SessionAgents.dropWorker(context, worker.id)
                     WorkerStore.remove(context, worker.id)
                     refresh()
                 }) { Text("Delete", color = c.bad) }
