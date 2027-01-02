@@ -1010,54 +1010,9 @@ fun ChatScreen(
                 .onGloballyPositioned { aboveComposerPx = it.size.height },
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            // IMP-188: offer the newest checkpoint of an interrupted run
-            // ("Resume from step N" + a dismiss that clears the file).
-            // Hidden while this conversation is working — the live task
-            // owns the screen (and its own checkpoint is the live one).
-            val resumable = remember(state.checkpointRevision, state.conversationId, state.working) {
-                if (state.working) emptyList() else state.availableCheckpoints()
-            }
-            resumable.firstOrNull()?.let { cp ->
-                Surface(
-                    color = c.surface,
-                    shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                cp.goal.take(80),
-                                style = ShiinaType.Body, color = c.ink, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val age = state.checkpointAgeLabel()
-                            Text(
-                                listOfNotNull(
-                                    if (cp.note.isNotBlank()) "${cp.resumeLabel()} · ${cp.note.take(60)}" else cp.resumeLabel(),
-                                    age,
-                                ).joinToString(" · "),
-                                style = ShiinaType.Hint, color = c.ink3, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(onClick = { state.resumeCheckpoint(cp) }) {
-                            Text(cp.resumeLabel(), color = c.accent)
-                        }
-                        IconButton(onClick = { state.dismissCheckpoint(cp) }) {
-                            Icon(
-                                ShiinaIcons.Close,
-                                contentDescription = "Dismiss interrupted task resume",
-                                tint = c.ink3,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            // Pin-screen pill + resume-from-step card removed (clean chat):
+            // neither is offered above the composer anymore. Pin/resume
+            // state logic is untouched; it simply never surfaces here.
             state.runningTaskCard()?.let { card ->
                 val cardIndex = state.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
                 val cardVisible by remember(cardIndex) {
@@ -1068,25 +1023,6 @@ fun ChatScreen(
                         onTakeOver = { state.takeoverRequested = true },
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                 }
-            }
-            // Opt-in agent screen: once this task's screen has opened, offer
-            // Pin screen. Tapping pins the live preview below; ignoring it
-            // changes nothing — the task runs either way.
-            val pinCard = state.runningTaskCard() ?: state.lastTaskCard()
-            // Card evidence (screenshots/sources/kept page) counts too: the
-            // latch resets when another tracked task takes over, but a finished
-            // screen task's card still proves a screen existed.
-            if (pinCard != null && (state.pipScreenSeen ||
-                    pinCard.screenshotIds.isNotEmpty() || pinCard.sources.isNotEmpty() ||
-                    pinCard.keptPage != null)
-            ) {
-                PinScreenPill(
-                    pinned = state.pinnedTaskId == pinCard.id,
-                    onClick = {
-                        if (state.pinnedTaskId == pinCard.id) state.unpinScreen() else state.pinScreen(pinCard.id)
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-                )
             }
             QuoteChip(state)
             EditMessageBanner(state)
