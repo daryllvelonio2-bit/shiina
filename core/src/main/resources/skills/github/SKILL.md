@@ -2,7 +2,7 @@
 name: github
 display: GitHub (repos, PRs, issues, CI)
 description: Work with GitHub: pull requests, issues, Actions runs and logs, releases, and repo/code search. Reads are free; writes need the user's explicit go-ahead.
-aliases: ["github", "pull request", "open a PR", "check CI", "actions run", "release notes"]
+aliases: ["github", "pull request", "open a PR", "actions run", "release notes"]
 terms: ["github", "gh", "pull request", "pr", "issue", "actions", "ci", "release", "repo", "workflow"]
 ---
 

@@ -51,7 +51,7 @@ class PromptLayoutTest {
     /** Each entry tool (provided even when its capability group is withheld) has one short description and no extras; short descriptions name only tools registered for this task. */
     @Test fun everyEntryToolHasShortDescription() {
         val entries = allTools().filter { it.entry != null }.map { it.name }
-        assertEquals(setOf("phone_system_command", "phone_launch_app", "phone_list_apps", "phone_set_alarm", "phone_set_timer", "phone_add_calendar_event", "phone_calendar_bulk_insert", "web_navigate", "web_read_page", "run_command", "list_folder_files", "audio_generate", "audio_transcribe", "speak", "image_generate", "video_frames", "video_generate", "phone_data_read", "phone_take_user_app", "miniapp_open"), entries.toSet())
+        assertEquals(setOf("phone_system_command", "phone_launch_app", "phone_list_apps", "phone_set_alarm", "phone_set_timer", "phone_add_calendar_event", "phone_calendar_bulk_insert", "web_navigate", "web_read_page", "run_command", "list_folder_files", "audio_generate", "audio_transcribe", "speak", "image_generate", "video_frames", "video_generate", "phone_data_read", "phone_take_user_app", "miniapp_open", "github_login"), entries.toSet())
         assertEquals(entries.map { "$it.md" }.toSet(), files("entries"))
         for (e in entries) {
             val text = File(root, "entries/$e.md").readText()

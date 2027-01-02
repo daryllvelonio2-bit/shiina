@@ -37,7 +37,7 @@ internal object GuideRecommender {
 
     /** Knowledge and skills each under their own heading; null when neither exists. Personal skills are only those in use and on trial (see [GuideCatalog.items]). */
     fun index(catalog: GuideCatalog, task: String, contextTokens: Int? = null): String? {
-        val knowledge = catalog.find(task, limit = RECOMMEND_COUNT, minScore = RECOMMEND_MIN_SCORE).filter { it.kind in KNOWLEDGE_KINDS }
+        val knowledge = catalog.find(task, limit = RECOMMEND_COUNT, minScore = RECOMMEND_MIN_SCORE, among = KNOWLEDGE_KINDS)
         val skills = catalog.items.filter { it.kind in SKILL_KINDS && it.indexed }.sortedWith(compareBy({ rank(it) }, { it.name }))
         val parts = listOfNotNull(
             knowledge.takeIf { it.isNotEmpty() }?.let { KNOWLEDGE_INDEX_HEADER + "\n" + it.joinToString("\n", transform = ::line) },

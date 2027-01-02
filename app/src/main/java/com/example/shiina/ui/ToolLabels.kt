@@ -192,6 +192,7 @@ class ToolLabels(tools: () -> ToolIndex = ::knownTools, legacy: () -> LegacyName
             Verb.TaskMemoryStep to "View one step of an earlier task",
             Verb.ListDeviceDirectoryHints to "View phone directories",
             Verb.UpdateDeviceDirectoryDescription to "Update directory description",
+            Verb.GithubLogin to "Sign in to GitHub",
         )
     }
 }

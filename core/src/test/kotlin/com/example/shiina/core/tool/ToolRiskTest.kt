@@ -74,7 +74,7 @@ class ToolRiskTest {
                 "video_frames", "video_info", "video_save", "video_generate", "channel_send_owner",
                 "phone_data_read", "phone_data_write", "sms_send", "copy_media_to_workspace",
                 "miniapp_open", "miniapp_query", "miniapp_run", "miniapp_undo", "miniapp_save",
-                "send_to_worker", "create_worker")
+                "send_to_worker", "create_worker", "github_login")
         assertEquals(refused, allTools().filter { !it.readOnly }.map { it.name }.toSet())
         // root commands and the call tool are registered only when their port is given: give each one, and every tool is present
         val d = allCapabilitiesDispatcher()
