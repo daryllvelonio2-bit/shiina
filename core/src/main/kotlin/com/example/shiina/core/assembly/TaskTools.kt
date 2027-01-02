@@ -208,6 +208,8 @@ fun toolDispatcher(
     miniapps: com.example.shiina.core.miniapp.MiniAppPort? = null,
     /** Download skills shared by others; when given, provides skill_import. */
     skillFetch: com.example.shiina.core.learn.skills.SkillFetch? = null,
+    /** GitHub chat sign-in port; when given, github_login is offered. The token never enters this layer. */
+    githubLogin: com.example.shiina.core.cap.github.GithubLoginPort? = null,
 ): ToolDispatcher {
     // Device files and authorized folders: the owner's own tasks (on the phone, private-chat channels, scheduled) can all use them
     val ownerTask = runSpec.provenance.ownerTask
@@ -246,7 +248,12 @@ fun toolDispatcher(
             override fun open(spec: RunSpec) =
                 channelOwner?.let { com.example.shiina.core.cap.channel.ChannelOwnerCapability(it) }
         },
-    ) + listOfNotNull(video?.let { port ->
+    ) + listOfNotNull(githubLogin?.let { port ->
+        object : CapabilityProvider {
+            override val id = com.example.shiina.core.cap.github.GITHUB
+            override fun open(spec: RunSpec) = com.example.shiina.core.cap.github.GithubCapability(port)
+        }
+    }) + listOfNotNull(video?.let { port ->
         object : CapabilityProvider {
             override val id = com.example.shiina.core.cap.video.VIDEO
             override fun open(spec: RunSpec) = com.example.shiina.core.cap.video.VideoCapability(port, videoGeneration, videoMaxPerTask, videoDurationSec, videoAspect, videoResolution)

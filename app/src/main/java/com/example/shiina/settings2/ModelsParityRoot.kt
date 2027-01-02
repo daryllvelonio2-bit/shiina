@@ -918,6 +918,29 @@ fun ModelsParityRoot(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
             ShiinaButton(
+                if (accountBusy) "Signing in…" else "Sign in with GitHub (device code)",
+                onClick = {
+                    signIn("GitHub") { onChallenge ->
+                        val session = AccountStore.signInGithub(
+                            context,
+                            ProviderModelFactory.httpClient(),
+                            openBrowser = { openBrowser(it) },
+                            onChallenge = { challenge ->
+                                onChallenge(
+                                    "GitHub: open " +
+                                        (challenge.verificationUriComplete ?: challenge.verificationUri) +
+                                        " and enter code ${challenge.userCode}",
+                                )
+                            },
+                        )
+                        "Signed in to GitHub (${session.label.ifBlank { session.accountId }})."
+                    }
+                },
+                enabled = !accountBusy,
+                large = false,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ShiinaButton(
                 if (accountBusy) "Signing in…" else "Sign in with OpenRouter",
                 onClick = {
                     signIn("OpenRouter") {

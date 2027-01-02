@@ -1239,6 +1239,8 @@ class ChatLoopRunner(
             // (history_read) — all over the real app stores above.
             personalSkills = personalSkills,
             skillFetch = SkillFetch(mediaHttp()),
+            // GitHub chat sign-in (device code in chat, sealed save on approval).
+            githubLogin = if (guest) null else AndroidGithubLoginPort(context.applicationContext),
             scheduleTrigger = { definition -> schedulePlanTrigger(context.applicationContext)(definition) },
             scheduleAdmin = AndroidScheduleAdmin(context.applicationContext),
             runRecords = runRecords,

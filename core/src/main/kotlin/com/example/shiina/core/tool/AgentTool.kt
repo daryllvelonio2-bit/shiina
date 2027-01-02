@@ -47,6 +47,7 @@ enum class Verb {
     SendWorker, CreateWorker,
     SelfStatus, SelfOpenScreen, SelfOpenFile, SelfNotify, SelfCopy,
     SelfOpenBrowser, SelfSearch, SelfSites, SelfLogin, SelfConfirmLogin, SelfFavorites, SelfUserPage,
+    GithubLogin,
 }
 
 /** A tool declaration that can be looked up by name. */

@@ -8,17 +8,23 @@ terms: ["github", "gh", "pull request", "pr", "issue", "actions", "ci", "release
 
 ## Entry
 
-Work with GitHub through the official `gh` CLI in the sandbox shell (`run_command`). Shiina has no built-in GitHub login yet (see Authentication below), so treat the skill as read-first: it works fully for public repos and anonymous reads today, and the same commands light up for private/owned repos once in-app sign-in lands.
+Work with GitHub through the official `gh` CLI in the sandbox shell (`run_command`). Shiina signs in by device code — in chat (`github_login`) or in Settings › Models › Accounts — and the token stays sealed on-device; your commands stay identical either way (see Authentication below). Public repos also work anonymously for reads.
 
 First decide what the user wants: **read** (view a PR/issue/run/release/repo, search) or **write** (comment, create/edit/close/merge, dispatch a workflow, release). Reads you may do directly. Writes only after the user explicitly asked for that exact action, and say what you are about to do before running it.
 
-## Authentication status (future in-app login — TODO seam)
+## Authentication (built in — device code)
 
-There is **no GitHub sign-in inside Shiina yet**. Do not ask the user to paste a token into chat, and never print, echo, or log a token.
+Shiina signs in to GitHub itself; you never handle the token. Two doors, same sealed session:
 
-- Public data works anonymously today: `gh pr view`, `gh issue view`, `gh release view`, `gh repo view`, `gh search …`, and `gh run view … --log-failed` on public repos need no login.
-- Private repos and any write return `HTTP 401` / `HTTP 404` until sign-in exists. When that happens, stop and tell the user plainly: *"GitHub sign-in isn't built into Shiina yet — I can read public repos, but private repos and writes need it."* Offer the owner/repo public link instead; do not loop retrying with credentials.
-- **Future seam (when in-app GitHub login is added):** the app will store the user's credential once (sealed on-device, like provider keys), and this skill's commands stay byte-for-byte identical — `gh` will pick the credential up from the app-provided environment. If `gh auth status` starts reporting logged-in, use it normally; if it reports not logged in, apply the rule above. Never invent a login flow in chat.
+- **In chat:** call `github_login`. Shiina shows a short code + the `github.com/login/device` link in chat; the user approves on GitHub and taps Done, then Shiina polls and saves the token sealed on-device. No answer = cancelled, nothing saved.
+- **In Settings:** Settings › Models › Accounts › “Sign in with GitHub (device code)” opens the same flow in the browser.
+
+Rules:
+
+- Never ask the user to paste a token or password into chat, and never print, echo, or log a token. Device-code only.
+- Public data works anonymously too: `gh pr view`, `gh issue view`, `gh release view`, `gh repo view`, `gh search …`, and `gh run view … --log-failed` on public repos need no login.
+- Before private-repo or write work, make sure the user is signed in (ask them to run `github_login` in chat, or point them to Settings). If a command returns `HTTP 401` / `HTTP 404`, stop and say sign-in is needed — do not loop retrying, and do not invent a login flow in chat.
+- The app stores the credential once (sealed, like provider keys) and `gh` picks it up from the app-provided environment; `gh auth status` reporting logged-in is expected after sign-in.
 
 ## Setup check
 
@@ -134,8 +140,8 @@ gh api -X POST repos/{owner}/{repo}/issues/<number>/comments -f body="..."
 
 ## Troubleshooting
 
-- **`HTTP 401`:** no credential, or expired/revoked. In-app sign-in does not exist yet — say so (see Authentication). Never ask for a token in chat.
-- **`HTTP 404` on a private repo:** confirm owner/repo spelling; without sign-in, private repos are simply unreachable — say that plainly instead of retrying.
+- **`HTTP 401`:** no credential, or expired/revoked. Point the user to `github_login` in chat or Settings › Models › Accounts to sign in again. Never ask for a token in chat.
+- **`HTTP 404` on a private repo:** confirm owner/repo spelling; without sign-in, private repos are unreachable — say that plainly (offer `github_login`) instead of retrying.
 - **`HTTP 403` rate limit:** `gh api rate_limit --jq .resources.core`, then wait for reset.
 - **`HTTP 403` on GraphQL writes:** retry with the REST endpoint above.
 - **`gh auth status` odd but reads work:** trust the read result (`gh api user` decides), never inspect or print tokens.

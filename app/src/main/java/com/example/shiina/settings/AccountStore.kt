@@ -6,6 +6,7 @@ import com.example.shiina.core.model.chatgpt.ChatGptSession
 import com.example.shiina.core.model.chatgpt.signInWithChatGpt
 import com.example.shiina.core.model.oauth.AccountSession
 import com.example.shiina.core.model.oauth.DeviceChallenge
+import com.example.shiina.core.model.oauth.GithubAuth
 import com.example.shiina.core.model.oauth.OpenRouterAuth
 import com.example.shiina.core.model.oauth.XaiAuth
 import com.example.shiina.core.model.oauth.signInWithOpenRouter
@@ -115,6 +116,7 @@ data class StoredAccountSession(
 const val PROVIDER_CHATGPT: String = "chatgpt"
 const val PROVIDER_XAI: String = "xai"
 const val PROVIDER_OPENROUTER: String = "openrouter"
+const val PROVIDER_GITHUB: String = "github"
 
 /** Serializes accounts; with [cipher] tokens are written only as `*Sealed` values. Pure. */
 fun accountsToJson(accounts: List<StoredAccountSession>, cipher: KeyCipher? = null): String {
@@ -330,5 +332,38 @@ object AccountStore {
             page = { error -> page(error?.reason?.name) },
         )
         return StoredAccountSession.openRouterKey(key).also { save(context, it) }
+    }
+
+    /**
+     * GitHub device-code sign-in (Settings flow): [onChallenge] publishes
+     * the user code and verification page; [openBrowser] opens that page.
+     * The session is persisted (sealed) before this returns.
+     */
+    suspend fun signInGithub(
+        context: Context,
+        http: OkHttpClient,
+        openBrowser: (String) -> Unit,
+        onChallenge: (DeviceChallenge) -> Unit,
+    ): StoredAccountSession {
+        val session = GithubAuth(http).signIn(openBrowser, onChallenge)
+        return StoredAccountSession.fromCore(session).also { save(context, it) }
+    }
+
+    /**
+     * GitHub device-code sign-in (chat flow): begin a grant for the caller
+     * to show via ask_user, then [finishGithubLogin] polls after approval.
+     * Kept in-memory only until the user approves; the sealed save happens
+     * in [finishGithubLogin] so a cancelled chat never stores a half grant.
+     */
+    suspend fun beginGithubLogin(http: OkHttpClient): com.example.shiina.core.model.oauth.DeviceGrant =
+        GithubAuth(http).begin()
+
+    suspend fun finishGithubLogin(
+        context: Context,
+        http: OkHttpClient,
+        grant: com.example.shiina.core.model.oauth.DeviceGrant,
+    ): StoredAccountSession {
+        val session = GithubAuth(http).finish(grant)
+        return StoredAccountSession.fromCore(session).also { save(context, it) }
     }
 }
