@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel
 import com.example.shiina.phoneops.PhoneRecoverySection
 import com.example.shiina.phoneops.PhoneSplashAndScreenOffSection
 import com.example.shiina.settings.SettingsState
@@ -33,7 +32,6 @@ import com.example.shiina.settings2.SettingsFocusKey
 import com.example.shiina.setup.rememberPhoneChecks
 import com.example.shiina.setup.wirelessDebuggingSupported
 import com.example.shiina.ui.components.GroupCard
-import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
@@ -56,8 +54,8 @@ import com.example.shiina.ui.theme.ShiinaType
  * Skip-splash-ads switch writing the same `SettingsPrefs.skipSplashAds`
  * field as the Phone operations page and `Feature.SKIP_ADS` (#93).
  *
- * After: status card + "Finish setup" (only while not ready) → "Shiina's
- * screen" live panel → ONE Wireless debugging row from the wizard's live
+ * After: status card + "Finish setup" (only while not ready) → ONE
+ * Wireless debugging row from the wizard's live
  * checks (`rememberPhoneChecks`, tri-state On/Off/Not-on-this-phone, the
  * same read `phoneReadyNow` agrees with; row inert when unsupported) →
  * the #70-moved splash / screen-off group (single owner of the skip-ads
@@ -120,10 +118,10 @@ fun PhoneControlRoot(
             }
         }
 
-        // The virtual-display panel (live frame + Turn on/button menu):
-        // this status page is its home, as painted on the old page.
-        GroupLabel("Shiina's screen")
-        VirtualScreenPanel()
+        // "Shiina's screen" live panel removed (clean page): the full-width
+        // preview box + type bar are gone from Phone control. The panel code
+        // (VirtualScreenPanel) stays for the floating agent screen; this
+        // page is status + setup + wireless + splash/recovery only.
 
         // The one wireless read: support-aware tri-state from the live
         // checks. Tap opens setup only where wireless debugging exists;
