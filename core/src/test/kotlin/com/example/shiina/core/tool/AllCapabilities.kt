@@ -44,7 +44,15 @@ internal fun allCapabilitiesDispatcher() = toolDispatcher(FakeScreen(), web = Fa
         }, mediaImporter = com.example.shiina.core.cap.phonedata.MediaImporter { _, _ -> error("read call reached media import") }, channelOwner = object : com.example.shiina.core.cap.channel.ChannelOwnerPort {
             override fun channels() = emptyList<String>()
             override suspend fun send(text: String, channel: String?) = com.example.shiina.core.cap.channel.ChannelOwnerResult(com.example.shiina.core.cap.channel.ChannelOwnerResult.Status.Unavailable)
-        }, miniapps = NoMiniApps)
+        }, miniapps = NoMiniApps, githubLogin = NoGithubLogin)
+
+private object NoGithubLogin : com.example.shiina.core.cap.github.GithubLoginPort {
+        override fun currentLogin(): String? = null
+        override suspend fun begin(): com.example.shiina.core.cap.github.GithubBegin =
+            error("read call reached github login")
+        override suspend fun finish(begin: com.example.shiina.core.cap.github.GithubBegin): String =
+            error("read call reached github login")
+    }
 
 private object NoVideoPort : com.example.shiina.core.cap.video.VideoPort {
         override suspend fun info(path: String) = com.example.shiina.core.cap.video.VideoInfo(path, null, 0, 0, "video/mp4", 0, false)
